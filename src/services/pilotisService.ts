@@ -146,6 +146,7 @@ const FINANCIAL_AUDIT_FIELDS: Record<string, FinancialAuditFieldMeta> = {
 const AUDIT_TEXT_LIMIT = 16_000;
 
 const RECORD_AUDIT_LABELS: Record<string, string> = {
+  invoiceIssuerUrl: 'URL do emissor da prefeitura', invoiceAlertDays: 'Dias para alerta de nota fiscal',
   name: 'Nome', title: 'Título', description: 'Descrição', notes: 'Observações', origin: 'Origem',
   referredBy: 'Quem indicou', city: 'Localidade', phone: 'Telefone', email: 'E-mail',
   referralsCount: 'Indicações', testimonialStatus: 'Depoimento', status: 'Situação',

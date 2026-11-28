@@ -11,8 +11,8 @@ test('recebimento com parcela é contado uma vez e emissão remove valor e alert
   const parcel = { id: 'parcel', transactionId: 'tx', projectId: 'Empresa', label: '01', amount: 50.25,
     status: 'Recebida', invoiceStatus: 'A emitir', receivedDate: '2026-11-25' } as Installment;
   const tx = { id: 'tx', installmentId: 'parcel', projectId: 'Empresa', amount: 50.25,
-    invoiceStatus: 'A emitir', date: '2026-11-25', entryKind: 'income', status: 'Recebido', description: 'Parcela 01' } as FinancialTransaction;
-  const forecast = { ...tx, id: 'forecast', installmentId: '', status: 'A vencer', isForecast: true, amount: 100 };
+    invoiceStatus: 'A emitir', date: '2026-11-24', entryKind: 'income', status: 'Recebido', description: 'Parcela 01' } as FinancialTransaction;
+  const forecast: FinancialTransaction = { ...tx, id: 'forecast', installmentId: '', status: 'A vencer', isForecast: true, amount: 100 };
   const data: PilotisDataState = { settings: { invoiceAlertDays: 3 } as CompanySettings,
     installments: [parcel], transactions: [tx, forecast], clients: [], quotes: [], projects: [],
     stages: [], debts: [], dailyLogs: [], employees: [], allocations: [], pops: [], complianceItems: [], tenders: [],

@@ -198,7 +198,7 @@ export function FinancialView({
   const invoiceByParcel = new Map(invoices.flatMap((row) => row.target.installmentId ? [[row.target.installmentId, row] as const] : []));
   const invoiceByTransaction = new Map(invoices.flatMap((row) => row.target.transactionId ? [[row.target.transactionId, row] as const] : []));
   const receivedWithoutInvoice = invoices.length ? sumPendingInvoices(pendingInvoiceReceipts(invoices)) : null;
-  const invoiceActions = (receipt?: InvoiceReceipt) => receipt && <InvoiceReceiptActions receipt={receipt}
+  const invoiceActions = (receipt?: InvoiceReceipt) => receipt && receipt.invoiceStatus !== 'Não se aplica' && <InvoiceReceiptActions receipt={receipt}
     issuer={data.settings?.invoiceIssuerUrl} onEdit={() => setReceiptInvoice(receipt)} />;
   const [reversalTarget, setReversalTarget] = useState<ReversalTarget | null>(null);
   const [visibleTransactions, setVisibleTransactions] = useState(15);

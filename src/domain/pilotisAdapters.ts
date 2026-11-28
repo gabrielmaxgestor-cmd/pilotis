@@ -59,7 +59,7 @@ import {
   installmentProgress,
   signedCashAmount,
 } from './financeiro';
-import { addDaysISO, addMonthsISO, diffDaysISO, monthKey, roundCents, todayISO } from './formatters';
+import { addDaysISO, addMonthsISO, diffDaysISO, isValidISODate, monthKey, roundCents, todayISO } from './formatters';
 import { planMonthlyPayroll } from './teamPlanning';
 import {
   indicadoresDashboard,
@@ -604,12 +604,13 @@ export function calcularAlertasSistema(
       mensagem: 'Material do cliente em atraso · ' + row.item.description + ' · ' + project.name,
     }));
   });
-  const receivedParcels = new Set(data.installments.filter((row) => row.status === 'Recebida').map((row) => row.id));
+  const receivedParcels = new Map(data.installments.filter((row) => row.status === 'Recebida').map((row) => [row.id, row.receivedDate]));
   const threshold = invoiceAlertDays(data.settings);
   const invoiceAlerts: AlertaDominio[] = pendingInvoiceReceipts(getInvoiceReceipts(data.transactions, data.installments))
     .flatMap((row): AlertaDominio[] => {
       const id = row.target.installmentId;
-      const days = daysWithoutInvoice(row.date, dataReferencia, threshold);
+      const receivedDate = id ? receivedParcels.get(id) : undefined;
+      const days = daysWithoutInvoice(receivedDate && isValidISODate(receivedDate) ? receivedDate : row.date, dataReferencia, threshold);
       return id && receivedParcels.has(id) && days !== null ? [{
         id: 'invoice-' + id, categoria: 'notaFiscal', nivel: 'Atenção', modulo: 'financial', referenciaId: id,
         mensagem: 'Parcela recebida sem nota há ' + days + (days === 1 ? ' dia · ' : ' dias · ') + row.description,
