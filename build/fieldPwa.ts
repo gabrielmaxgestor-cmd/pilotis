@@ -66,6 +66,23 @@ self.addEventListener('activate', event => {
   })());
 });
 
+self.addEventListener('push', event => {
+  let data;
+  try { data = event.data && event.data.json().data; } catch { return; }
+  if (data?.pilotisNotice !== '1' || typeof data.title !== 'string' || typeof data.path !== 'string') return;
+  const url = new URL(data.path, ROOT);
+  if (url.origin !== self.location.origin || !['/financeiro', '/conformidade', '/obras'].includes(url.pathname)) return;
+  event.waitUntil(self.registration.showNotification(data.title, { icon: new URL('pwa-192.png', ROOT).href,
+    tag: 'pilotis-' + data.key, data: { pilotisUrl: url.href } }));
+});
+
+self.addEventListener('notificationclick', event => {
+  const target = event.notification.data?.pilotisUrl;
+  if (!target || new URL(target).origin !== self.location.origin) return;
+  event.notification.close();
+  event.waitUntil(self.clients.openWindow(target));
+});
+
 self.addEventListener('fetch', event => {
   const request = event.request;
   if (request.method !== 'GET' || !request.url.startsWith(ROOT) ||

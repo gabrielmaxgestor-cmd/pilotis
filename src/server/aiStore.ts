@@ -55,7 +55,7 @@ function needs(topics: Set<AiTopic>, ...requested: AiTopic[]) {
   return requested.some((topic) => topics.has(topic));
 }
 
-async function readCompanyData(db: Firestore, uid: string, topics: Set<AiTopic>): Promise<PilotisDataState> {
+export async function readCompanyData(db: Firestore, uid: string, topics: Set<AiTopic>): Promise<PilotisDataState> {
   async function rows<T>(collection: string, required: boolean, fields?: string[]): Promise<T[]> {
     if (!required) return [];
     const result: T[] = [];
@@ -73,7 +73,7 @@ async function readCompanyData(db: Firestore, uid: string, topics: Set<AiTopic>)
     await Promise.all([
       needs(topics, 'forecast', 'payroll') ? db.collection('companySettings').doc(uid).get() : undefined,
       rows<PilotisDataState['projects'][number]>('projects', needs(topics, 'finance', 'forecast', 'invoices', 'projects', 'stages', 'team', 'payroll', 'compliance'), [
-        'name', 'type', 'contractKind', 'status', 'startDate', 'closureDate', 'warrantyStartDate', 'contractValue',
+        'name', 'type', 'contractKind', 'status', 'startDate', 'closureDate', 'warrantyStartDate', 'contractValue', 'archive',
         'budgetedLabor', 'budgetedSubcontract', 'budgetedEquipment', 'budgetedTax', 'budgetedBdi',
       ]),
       rows<PilotisDataState['transactions'][number]>('transactions', needs(topics, 'finance', 'forecast', 'invoices', 'projects'), [

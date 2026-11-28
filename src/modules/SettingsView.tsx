@@ -1,3 +1,4 @@
+import { NoticeSettings } from './NoticeSettings';
 import { invoiceAlertDays, safeInvoiceUrl } from '../domain/receiptInvoices';
 import { whatsappTemplates, WHATSAPP_MODELS, WHATSAPP_MODEL_KEYS, WHATSAPP_TEMPLATE_LIMIT } from '../domain/whatsapp';
 import { useEffect, useMemo, useState } from 'react';
@@ -69,6 +70,7 @@ const SETTINGS_TABS = [
   'Dados da empresa',
   'WhatsApp',
   'Notas fiscais',
+  'Avisos externos',
   'Encargos e meta',
   'Importar dados',
   'Segurança e auditoria',
@@ -894,6 +896,8 @@ export function SettingsView({
           <Button type="submit" disabled={saving} className="justify-self-start">{saving ? 'Salvando…' : 'Salvar modelos'}</Button>
         </form>
       </Card>}
+
+      {tab === 'Avisos externos' && <NoticeSettings uid={uid} settings={data.settings} />}
 
       {tab === 'Notas fiscais' && <Card title="Emissor e alerta de nota fiscal">
         <form className="grid max-w-xl gap-4" onSubmit={async (event) => {

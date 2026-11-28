@@ -113,6 +113,7 @@ async function loadConfirmationService(db) {
       ...await import('../src/server/recordDeletion.ts'),
       ...await import('../src/server/workReportStore.ts'),
       ...await import('../src/server/workReportRoutes.ts'),
+      ...await import('../src/server/externalNotices.ts'),
       ...await import('../src/domain/pdfDocument.ts'),
     };
   } finally {
@@ -141,7 +142,7 @@ test('a confirmação grava obra, PDF, parcelas e checklist no banco nomeado', {
       markInstallmentReceived, reverseFinancialMovement, undoInstallmentReceipt, setRecordArchived,
       prepareEditUndo, permanentRecordDeletion, saveCustomerMaterials, saveProjectStage, linkProjectClient,
       recordWhatsAppSend, upsertCompanySettings, whatsappTemplates, createWorkReportStore, createWorkReportRouter,
-      showSharedWorkReport, pdfText, recordAccountingPackageExport } =
+      showSharedWorkReport, pdfText, recordAccountingPackageExport, createExternalNoticeRouter } =
       await loadConfirmationService(db);
     const meta = {
       ownerUid: uid, createdBy: actor, updatedBy: actor, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
@@ -413,6 +414,62 @@ test('a confirmação grava obra, PDF, parcelas e checklist no banco nomeado', {
     const admin = initializeAdmin({ projectId: 'demo-pilotis' }, 'record-lifecycle');
     try {
       const adminDb = getAdminFirestore(admin, config.firestore[0].database);
+      const noticeParcelId = 'external-notice-parcel';
+      const noticeDate = '2030-11-29';
+      const preferences = { email: true, push: true, time: '08:00', leadDays: 1,
+        types: { due: true, overdue: false, certificates: false, cash: false } };
+      const uniqueSecret = 's'.repeat(40);
+      let now = new Date('2030-11-28T10:59:00Z');
+      let pushes = [];
+      const transport = (await import('express')).default();
+      const router = createExternalNoticeRouter({
+        database: () => adminDb, authorizedEmail: 'gabrielmaxgestor@gmail.com',
+        verifyToken: async (token) => ({ uid, email: 'gabrielmaxgestor@gmail.com', email_verified: token === 'company' }),
+        companyUser: async () => ({ uid, email: 'gabrielmaxgestor@gmail.com', email_verified: true }),
+        settings: () => ({ secret: uniqueSecret, origin: 'https://pilotis.example.invalid' }),
+        now: () => now, push: async (_token, notice) => pushes.push(notice),
+      });
+      transport.use('/api/notifications', router);
+      const noticeServer = transport.listen(0, '127.0.0.1');
+      try {
+        if (!noticeServer.listening) await new Promise((resolve) => noticeServer.once('listening', resolve));
+        const base = 'http://127.0.0.1:' + noticeServer.address().port + '/api/notifications/';
+        const post = (path, key, body) => fetch(base + path, {
+          method: 'POST', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+          ...(body ? { body: JSON.stringify(body) } : {}),
+        });
+        await adminDb.collection('parcelas').doc(noticeParcelId).set({ ownerUid: uid, status: 'A vencer',
+          amount: 1345.67, dueDate: noticeDate, label: 'Nome privado', projectId: 'work' });
+        const prefs = doc(db, 'companySettings', uid);
+        await updateDoc(prefs, { noticePreferences: preferences, updatedBy: actor, updatedAt: serverTimestamp() });
+        await assert.rejects(updateDoc(prefs, { noticePreferences: { ...preferences, time: '25:00' },
+          updatedAt: serverTimestamp() }), { code: 'permission-denied' });
+        assert.equal((await post('run', 'wrong-secret')).status, 401);
+        assert.equal((await post('device', 'company', { token: 'x'.repeat(40), enabled: true, actor })).status, 204);
+        const early = await (await post('run', uniqueSecret)).json();
+        assert.equal(early.email, null);
+        assert.equal(early.pushed, 1);
+        now = new Date('2030-11-28T11:00:00Z');
+        const [a, b] = await Promise.all([post('run', uniqueSecret), post('run', uniqueSecret)]);
+        const reports = await Promise.all([a.json(), b.json()]);
+        const mail = reports.filter((row) => row.email);
+        assert.equal(mail.length, 1, JSON.stringify(reports));
+        assert.match(mail[0].email.body, /^Parcela a receber vence amanhã\nhttps:\/\/pilotis\.example\.invalid/);
+        assert.doesNotMatch(mail[0].email.body, /1345|Nome privado/);
+        assert.equal(pushes.length, 1);
+        const next = await (await post('run', uniqueSecret)).json();
+        assert.deepEqual(next, { email: null, pushed: 0 });
+        await updateDoc(prefs, { noticePreferences: { ...preferences, types: { ...preferences.types, due: false } },
+          updatedBy: actor, updatedAt: serverTimestamp() });
+        await adminDb.collection('parcelas').doc(noticeParcelId + '-next').set({ ownerUid: uid, status: 'A vencer',
+          amount: 1, dueDate: '2030-11-30', label: 'Parcela', projectId: 'work' });
+        now = new Date('2030-11-29T11:00:00Z');
+        assert.deepEqual(await (await post('run', uniqueSecret)).json(), { email: null, pushed: 0 });
+        await adminDb.collection('parcelas').doc(noticeParcelId).delete();
+        await adminDb.collection('parcelas').doc(noticeParcelId + '-next').delete();
+      } finally {
+        await new Promise((resolve) => noticeServer.close(resolve));
+      }
       await recordAccountingPackageExport(uid, actor, '2026-11-01', '2026-11-30');
       const exportLog = await adminDb.collection('auditLogs').where('ownerUid', '==', uid)
         .where('entityType', '==', 'accountingPackage').get();

@@ -1,3 +1,4 @@
+import type { NoticePreferences } from '../domain/externalNotices';
 import type { Bytes } from 'firebase/firestore';
 
 export type ActorRole = 'Sócio' | 'Responsável administrativo';
@@ -48,6 +49,7 @@ export interface CompanySettings extends AuditMeta {
   whatsappTemplates?: WhatsAppTemplates;
   invoiceIssuerUrl?: string;
   invoiceAlertDays?: number;
+  noticePreferences?: NoticePreferences;
   inssRate: number;
   fgtsRate: number;
   vacationRate: number;

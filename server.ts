@@ -1,3 +1,5 @@
+import { getMessaging } from 'firebase-admin/messaging';
+import { createExternalNoticeRouter } from './src/server/externalNotices.ts';
 import dotenv from 'dotenv';
 import express, { type NextFunction, type Request, type Response, type Router } from 'express';
 import fs from 'fs';
@@ -317,6 +319,21 @@ export function createApiApp(options: AiChatRouterOptions = {}): express.Express
         return content;
       });
     },
+  }));
+  app.use('/api/notifications', createExternalNoticeRouter({
+    database: () => getFirestore(adminApp(), loadFirebaseTarget().databaseId),
+    authorizedEmail: getAuthorizedCompanyEmail(options.authorizedCompanyEmail),
+    verifyToken: options.verifyIdToken ?? ((token) => getAuth(adminApp()).verifyIdToken(token)),
+    companyUser: async () => {
+      const user = await getAuth(adminApp()).getUserByEmail(getAuthorizedCompanyEmail(options.authorizedCompanyEmail));
+      return { uid: user.uid, email: user.email, email_verified: user.emailVerified && !user.disabled };
+    },
+    push: (token, notice) => getMessaging(adminApp()).send({
+      token, data: { pilotisNotice: '1', title: notice.title, path: notice.path, key: notice.key },
+      webpush: { headers: { TTL: '3600', Urgency: 'high' } },
+    }),
+    settings: () => ({ secret: process.env.PILOTIS_NOTICE_SECRET, origin: process.env.PILOTIS_PUBLIC_URL,
+      vapidKey: process.env.PILOTIS_FCM_VAPID_KEY }),
   }));
   app.use('/api', (_req, res) => { res.status(404).json({ error: 'Rota da API indisponível.' }); });
   return app;

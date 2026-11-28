@@ -1,3 +1,4 @@
+import { validNoticePreferences } from '../domain/externalNotices';
 import { resolveReceiptInvoiceTarget, safeInvoiceUrl } from '../domain/receiptInvoices';
 import { prepareComplianceDraft, type ComplianceDraft } from '../domain/complianceAttachments';
 import { customerMaterialTemplate, describeMaterialDates, MATERIAL_STATUSES, withMaterialHold } from '../domain/customerMaterials';
@@ -438,6 +439,9 @@ export async function upsertCompanySettings(
 ): Promise<void> {
   const ref = doc(db, 'companySettings', uid);
   const auditRef = doc(db, 'auditLogs', generateId('aud'));
+  if (data.noticePreferences !== undefined && !validNoticePreferences(data.noticePreferences)) {
+    throw new Error('Confira as preferências de avisos externos.');
+  }
   if ((data.invoiceIssuerUrl && !safeInvoiceUrl(data.invoiceIssuerUrl)) ||
     (data.invoiceAlertDays !== undefined && (!Number.isInteger(data.invoiceAlertDays) || data.invoiceAlertDays < 0 || data.invoiceAlertDays > 365))) {
     throw new Error('Informe uma URL HTTPS válida e um prazo de 0 a 365 dias.');
@@ -468,6 +472,7 @@ export async function upsertCompanySettings(
         popPdfHeader: clampStr(data.popPdfHeader || '', 120),
         popPdfFooter: clampStr(data.popPdfFooter || '', 120),
         ...(data.whatsappTemplates ? { whatsappTemplates: data.whatsappTemplates } : {}),
+        ...(data.noticePreferences ? { noticePreferences: data.noticePreferences } : {}),
         ...(data.invoiceIssuerUrl !== undefined ? { invoiceIssuerUrl: data.invoiceIssuerUrl } : {}),
         ...(data.invoiceAlertDays !== undefined ? { invoiceAlertDays: data.invoiceAlertDays } : {}),
         inssRate: data.inssRate ?? 0,
@@ -496,6 +501,7 @@ export async function upsertCompanySettings(
         summary = 'Parâmetros financeiros e encargos atualizados';
       } else {
         const changedLabels: string[] = [];
+        if (data.noticePreferences !== undefined) summary = 'Preferências de avisos externos atualizadas';
         if (data.invoiceIssuerUrl !== undefined || data.invoiceAlertDays !== undefined) summary = 'Configurações de notas fiscais atualizadas';
         if (data.whatsappTemplates) {
           summary = 'Modelos do WhatsApp atualizados';

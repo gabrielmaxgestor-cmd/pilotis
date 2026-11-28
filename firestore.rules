@@ -95,11 +95,19 @@ service cloud.firestore {
         && isValidNonEmptyStr(templates.testimonial, 500);
     }
 
+    function validNoticePreferences(n) {
+      return n is map && n.keys().hasOnly(['email', 'push', 'time', 'leadDays', 'types'])
+        && n.email is bool && n.push is bool && n.time is string && n.time.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')
+        && n.leadDays is int && n.leadDays >= 0 && n.leadDays <= 30
+        && n.types is map && n.types.keys().hasOnly(['due', 'overdue', 'certificates', 'cash'])
+        && n.types.due is bool && n.types.overdue is bool && n.types.certificates is bool && n.types.cash is bool;
+    }
+
     function isValidCompanySettings(data) {
       return data.keys().hasAll(['ownerUid', 'companyName', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt'])
         && data.keys().hasOnly([
           'ownerUid', 'companyName', 'cnpj', 'fiscalAddress', 'city', 'email', 'phone',
-          'accentColor', 'logoDataUrl', 'pdfShowLogo', 'popPdfHeader', 'popPdfFooter', 'whatsappTemplates', 'invoiceIssuerUrl', 'invoiceAlertDays', 'inssRate', 'fgtsRate', 'vacationRate',
+          'accentColor', 'logoDataUrl', 'pdfShowLogo', 'popPdfHeader', 'popPdfFooter', 'whatsappTemplates', 'invoiceIssuerUrl', 'invoiceAlertDays', 'noticePreferences', 'inssRate', 'fgtsRate', 'vacationRate',
           'thirteenthRate', 'targetMarginPct', 'taxParamsEffectiveDate', 'taxParamsSource',
           'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
         ])
@@ -118,6 +126,7 @@ service cloud.firestore {
         && (!('whatsappTemplates' in data) || validWhatsAppTemplates(data.whatsappTemplates))
         && (!('invoiceIssuerUrl' in data) || (isValidStr(data.invoiceIssuerUrl, 500) &&
           (data.invoiceIssuerUrl == '' || data.invoiceIssuerUrl.matches('^https://[^[:space:]]+$'))))
+        && (!('noticePreferences' in data) || validNoticePreferences(data.noticePreferences))
         && (!('invoiceAlertDays' in data) || (data.invoiceAlertDays is int && data.invoiceAlertDays >= 0 && data.invoiceAlertDays <= 365))
         && (!('inssRate' in data) || isValidNonNegNum(data.inssRate))
         && (!('fgtsRate' in data) || isValidNonNegNum(data.fgtsRate))

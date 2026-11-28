@@ -85,6 +85,17 @@ No planejamento da obra, abra **Relatórios**, escolha o mês e selecione as fot
 
 O servidor grava o PDF em `projects/{projectId}/workReports/{reportId}/pdf` e as aprovações em `projects/{projectId}/clientApprovals`. O link de leitura vale 30 dias, pode ser revogado e é resolvido pelo hash do token em `workReportShares`. Após enviar o PDF ou o link ao cliente, confirme em **Registrar envio**. Geração, gestão de links e confirmação de envio ficam na auditoria. Abertura de links exige o backend publicado. Quando as fotos estão no Firebase Storage, a conta de serviço do Cloud Run precisa de acesso de leitura aos objetos do diário.
 
+## Avisos externos
+
+Em **Configurações → Avisos externos**, habilite cada canal, selecione os tipos, informe a antecedência e defina o horário do resumo em Brasília. Os canais começam desativados. O e-mail diário reúne apenas avisos novos. O push é reservado para itens vencidos, vencimentos até amanhã e caixa negativo. Cada vencimento é registrado uma vez por canal e, no push, por aparelho. Os avisos contêm título genérico e link para o Pilotis.
+
+1. No backend publicado em HTTPS, configure `PILOTIS_PUBLIC_URL` com a origem do app e `PILOTIS_NOTICE_SECRET` com um segredo aleatório de pelo menos 32 caracteres. Guarde o segredo nas configurações privadas do backend, nunca na interface.
+2. Na conta da empresa, crie um projeto no Google Apps Script com o conteúdo de `scripts/pilotisNotices.gs`. Nas **Propriedades do script**, configure `PILOTIS_URL` e o mesmo `PILOTIS_NOTICE_SECRET`. Rode `installPilotisNotices` uma vez e autorize as permissões de chamada HTTP e de envio por e-mail. O acionador consulta o backend a cada 15 minutos. O resumo sai na primeira consulta após o horário escolhido e a revisão de urgências ocorre uma vez por hora.
+3. No Firebase, configure as credenciais de Web Push da seção Cloud Messaging e coloque a chave **pública** em `PILOTIS_FCM_VAPID_KEY` no backend. A conta de execução precisa consultar o usuário autorizado, acessar o Firestore e enviar mensagens FCM no projeto. Abra a PWA instalada no celular e escolha **Ativar push neste aparelho**. No iPhone, use o app adicionado à tela inicial em iOS 16.4 ou posterior.
+4. Publique as regras do Firestore e o novo service worker junto com o backend. Teste com uma conta a pagar com vencimento amanhã e execute o acionador duas vezes. Ao desligar um canal ou tipo nas preferências, o servidor deixa de selecionar os avisos correspondentes.
+
+O Apps Script usa a cota de envio da conta. O servidor reserva os avisos antes do envio para evitar repetição em reexecuções. Caso haja falha no transporte depois da reserva, o aviso não é reenviado automaticamente. O código não provisiona Cloud Scheduler, Cloud Functions nem serviço de e-mail pago.
+
 ## Notas de recebimentos
 
 Em **Configurações → Notas fiscais**, cadastre a URL HTTPS do emissor municipal e o prazo do alerta (7 dias por padrão). Em **Financeiro → A receber** ou **Conformidade → Notas fiscais**, use **Emitir nota** para abrir o emissor. Depois, registre o número no Pilotis e, se disponível, informe a data, o link ou anexe o arquivo da nota. O número atualiza a situação da parcela e do lançamento associado. O Dashboard contabiliza os recebimentos realizados com nota pendente e alerta sobre as parcelas que atingiram o prazo configurado.
