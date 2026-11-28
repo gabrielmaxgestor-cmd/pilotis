@@ -1,3 +1,4 @@
+import { receivedWithoutInvoiceTotal } from './complianceWorkflows';
 import { weeksToCalendarDays } from './customerMaterials';
 import type { PilotisDataState, Project, Quote } from '../types/pilotis';
 import { addDaysISO, addMonthsISO, formatMonthLabelBR, isValidISODate, monthKey } from './formatters';
@@ -90,6 +91,7 @@ export function calcularPainelDashboard(data: PilotisDataState, referenceDate = 
   const forecast = calcularPrevisaoCaixa(data, DASHBOARD_MONTHS_AHEAD + 1, referenceDate);
   return {
     metrics,
+    receivedWithoutInvoice: receivedWithoutInvoiceTotal(data.transactions, data.installments),
     referenceDate,
     isEmpty,
     openQuotes,

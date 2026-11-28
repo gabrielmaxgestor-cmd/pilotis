@@ -46,6 +46,8 @@ export interface CompanySettings extends AuditMeta {
   popPdfHeader?: string;
   popPdfFooter?: string;
   whatsappTemplates?: WhatsAppTemplates;
+  invoiceIssuerUrl?: string;
+  invoiceAlertDays?: number;
   inssRate: number;
   fgtsRate: number;
   vacationRate: number;
@@ -257,6 +259,13 @@ export interface DailyLog extends AuditMeta {
 
 export type TransactionKind = 'income' | 'expense' | 'loan';
 export type TransactionStatus = 'Recebido' | 'Pago' | 'A vencer' | 'Em atraso' | 'Não é receita' | 'Estornado' | 'Estorno';
+export interface ReceiptInvoice {
+  number: string;
+  issuedDate: string;
+  url: string;
+  file?: { id: string; name: string; mimeType: string; sizeBytes: number; sha256: string };
+}
+
 export type InvoiceStatus = 'Emitida' | 'A emitir' | 'Não emitida' | 'Não se aplica';
 export type TransactionSource = 'manual' | 'orcamento' | 'planilha' | 'extrato' | 'folha';
 
@@ -275,6 +284,7 @@ export interface Installment extends AuditMeta {
   amount: number;
   status: InstallmentStatus;
   invoiceStatus: InvoiceStatus;
+  invoiceDetails?: ReceiptInvoice;
   receivedDate: string;
   transactionId: string;
   receiptReversalAuditId?: string;
@@ -306,6 +316,7 @@ export interface FinancialTransaction extends AuditMeta {
   payrollProvisions?: number;
   status: TransactionStatus;
   invoiceStatus: InvoiceStatus;
+  invoiceDetails?: ReceiptInvoice;
   paymentMethod: string;
   receiptRef?: string;
   receiptFile?: { name: string; mimeType: string; content: Bytes };

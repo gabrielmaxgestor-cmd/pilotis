@@ -1,9 +1,12 @@
+import type { InvoiceReceiptTarget } from '../domain/complianceWorkflows.ts';
+import { planningTodayISO } from '../domain/pilotisAdapters.ts';
+import { resolveReceiptInvoiceTarget, validateReceiptInvoice } from '../domain/receiptInvoices.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { FieldPath, FieldValue, type Firestore, type Timestamp } from 'firebase-admin/firestore';
 import type { getStorage } from 'firebase-admin/storage';
 import { COMPLIANCE_ID, COMPLIANCE_LEGACY_MAX_BYTES, COMPLIANCE_MAX_BYTES, complianceStoragePath, isComplianceMime,
   prepareComplianceDraft, sanitizeComplianceFilename, type ComplianceDraft, type ComplianceMime, type ComplianceVersion } from '../domain/complianceAttachments.ts';
-import type { ActorRole, ComplianceItem } from '../types/pilotis.ts';
+import type { ActorRole, ComplianceItem, FinancialTransaction, Installment, ReceiptInvoice } from '../types/pilotis.ts';
 import { detectComplianceMime } from './complianceAttachmentContent.ts';
 
 type Bucket = ReturnType<ReturnType<typeof getStorage>['bucket']>;
@@ -79,7 +82,85 @@ export function createComplianceAttachmentStore(db: Firestore, bucket: Bucket) {
       summary, beforeValue, afterValue, createdAt: serverTime() };
   }
 
+  async function resolveInvoice(uid: string, target: InvoiceReceiptTarget, tx?: FirebaseFirestore.Transaction) {
+    const read = (path: string) => tx ? tx.get(db.doc(path)) : db.doc(path).get();
+    try {
+      const row = await resolveReceiptInvoiceTarget(uid, target, {
+        transaction: async (id) => (await read('transactions/' + id)).data() as FinancialTransaction | undefined,
+        installment: async (id) => (await read('parcelas/' + id)).data() as Installment | undefined,
+      });
+      if ((row.transaction?.invoiceStatus ?? row.installment?.invoiceStatus) === 'Não se aplica') {
+        throw new Error('Este recebimento está registrado como “Não se aplica”.');
+      }
+      return row;
+    } catch (error) { throw new ComplianceFileError(409, error instanceof Error ? error.message : 'Recebimento indisponível.'); }
+  }
+
+  function invoicePath(row: Awaited<ReturnType<typeof resolveInvoice>>) {
+    return { project: row.projectId === 'Empresa' ? '' : row.projectId, id: row.installmentId || row.transactionId };
+  }
+
   return {
+    async saveInvoice(uid: string, actor: ActorRole, target: InvoiceReceiptTarget, draft: Omit<ReceiptInvoice, 'file'>,
+      upload?: { name: string; bytes: Buffer }) {
+      let fields: Omit<ReceiptInvoice, 'file'>;
+      try { fields = validateReceiptInvoice(draft, planningTodayISO()); }
+      catch (error) { throw new ComplianceFileError(400, error instanceof Error ? error.message : 'Confira a nota.'); }
+
+      let uploaded: ReturnType<typeof storageVersion> | undefined;
+      let uploadedId = '';
+      if (upload) {
+        const mime = detectComplianceMime(upload.bytes);
+        if (!mime || upload.bytes.length > COMPLIANCE_MAX_BYTES) throw new ComplianceFileError(400, 'Anexe um PDF, PNG, JPEG ou DOCX de até 10 MB.');
+        const row = await resolveInvoice(uid, target);
+        const path = invoicePath(row);
+        uploadedId = 'invoice_' + randomUUID().replace(/-/g, '');
+        uploaded = storageVersion(uid, path.project, path.id, uploadedId, sanitizeComplianceFilename(upload.name, mime), mime, upload.bytes);
+        await writeObject(uploaded, upload.bytes, false);
+      }
+
+      try {
+        return await db.runTransaction(async (tx) => {
+          const row = await resolveInvoice(uid, target, tx);
+          const path = invoicePath(row);
+          if (uploaded && uploaded.storagePath !== complianceStoragePath(uid, path.project, path.id, uploadedId, uploaded.name)) {
+            throw new ComplianceFileError(409, 'O vínculo do recebimento mudou. Reabra a nota antes de salvar.');
+          }
+          const previous = row.installment?.invoiceDetails ?? row.transaction?.invoiceDetails;
+          const file = uploaded ? { id: uploadedId, name: uploaded.name, mimeType: uploaded.mimeType,
+            sizeBytes: uploaded.sizeBytes, sha256: uploaded.sha256 } : previous?.file;
+          const invoiceDetails = { ...fields, ...(file ? { file } : {}) };
+          const patch = { invoiceDetails, invoiceStatus: 'Emitida', updatedBy: actor, updatedAt: serverTime() };
+          if (row.transaction) tx.update(db.doc('transactions/' + row.transactionId), patch);
+          if (row.installment) tx.update(db.doc('parcelas/' + row.installmentId), patch);
+          tx.create(db.collection('auditLogs').doc(), {
+            ownerUid: uid, registeredBy: actor, action: 'Atualização',
+            entityType: row.installment ? 'parcelas' : 'transactions', entityId: path.id,
+            summary: 'Nota fiscal registrada', beforeValue: previous?.number ?? 'Sem número', afterValue: fields.number, createdAt: serverTime(),
+          });
+          return invoiceDetails;
+        });
+      } catch (error) {
+        if (uploaded && error instanceof ComplianceFileError) await bucket.file(uploaded.storagePath).delete({ ignoreNotFound: true }).catch(() => undefined);
+        throw error;
+      }
+    },
+
+    async downloadInvoice(uid: string, target: InvoiceReceiptTarget) {
+      const row = await resolveInvoice(uid, target);
+      const file = (row.installment?.invoiceDetails ?? row.transaction?.invoiceDetails)?.file;
+      if (!file || !COMPLIANCE_ID.test(file.id) || !isComplianceMime(file.mimeType) ||
+        file.name !== sanitizeComplianceFilename(file.name, file.mimeType)) throw new ComplianceFileError(404, 'Arquivo da nota indisponível.');
+      const path = invoicePath(row);
+      let bytes: Buffer;
+      try { [bytes] = await bucket.file(complianceStoragePath(uid, path.project, path.id, file.id, file.name)).download(); }
+      catch { throw new ComplianceFileError(503, 'Não foi possível ler o arquivo da nota no Storage.'); }
+      if (bytes.length !== file.sizeBytes || bytes.length > COMPLIANCE_MAX_BYTES || digest(bytes) !== file.sha256) {
+        throw new ComplianceFileError(422, 'Não foi possível validar a integridade do arquivo da nota.');
+      }
+      return { bytes, name: file.name, mimeType: file.mimeType };
+    },
+
     async saveVersion(uid: string, actor: ActorRole, itemId: string, editing: boolean, expectedAttachment: string, draft: ComplianceDraft,
       originalName: string, bytes: Buffer) {
       if (!bytes.length || bytes.length > COMPLIANCE_MAX_BYTES) throw new ComplianceFileError(400, 'Anexe um arquivo de até 10 MB.');

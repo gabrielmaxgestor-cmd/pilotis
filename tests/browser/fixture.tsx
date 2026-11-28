@@ -81,7 +81,8 @@ function Fixture() {
   const fromMaterials = params.get('materials') === 'delayed';
   const fromWhatsApp = params.get('finance') === 'whatsapp';
   const fromAgenda = params.get('agenda') === 'events';
-  const agendaData: PilotisDataState = fromAgenda || fromMaterials || fromWhatsApp ? {
+  const fromInvoices = params.get('invoices') === 'pending';
+  const agendaData: PilotisDataState = fromAgenda || fromMaterials || fromWhatsApp || fromInvoices ? {
     ...planningData,
     projects: [...planningData.projects, {
       ...planningData.projects[0], id: 'closed', name: 'Obra encerrada', status: 'Concluída',
@@ -143,7 +144,12 @@ function Fixture() {
       mandatory: true, status: 'Anexado', notes: '',
     }],
   } : agendaData;
-  const finance = fromWhatsApp ? whatsappData : fromAgenda ? agendaData : params.get('finance') === 'charts' ? chartData : params.get('finance') === 'empty' ? data : financeData;
+  const fiscalData: PilotisDataState = fromInvoices ? {
+    ...agendaData,
+    settings: { invoiceIssuerUrl: 'https://example.invalid/emissor', invoiceAlertDays: 2 } as PilotisDataState['settings'],
+    installments: [{ ...agendaData.installments[0], status: 'Recebida', receivedDate: '2026-11-20' }],
+  } : data;
+  const finance = fromInvoices ? fiscalData : fromWhatsApp ? whatsappData : fromAgenda ? agendaData : params.get('finance') === 'charts' ? chartData : params.get('finance') === 'empty' ? data : financeData;
   const title = route === 'financial' ? 'Financeiro' : route === 'planning' ? 'Obras'
      : route === 'settings' ? 'Configurações' : route === 'agenda' ? 'Agenda' : route === 'more' ? 'Mais' : 'Dashboard';
   return (
@@ -152,12 +158,12 @@ function Fixture() {
       <MobileTopBar onSearch={showSearch} title={title} onGoHome={() => navigate('dashboard')} onGoMore={() => navigate('more')} />
       <main id="main-content" tabIndex={-1} className="flex-1 min-w-0 px-4 py-4 pb-24 md:px-8 md:py-6 md:pb-8 max-w-[1360px]">
         <div className="hidden md:flex md:justify-end"><SearchButton onClick={showSearch} /></div>
-        {route === 'dashboard' && <DashboardView data={materialsData} onNavigate={navigate}
+        {route === 'dashboard' && <DashboardView data={fromInvoices ? fiscalData : materialsData} onNavigate={navigate}
           onOpenProject={noAction} onOpenNewTransaction={() => { navigate('financial'); setNewExpense(true); }}
           onOpenNewQuote={noAction} />}
         {route === 'more' && <MaisView onSelect={navigate} onLogout={noAction} />}
         {route === 'agenda' && <AgendaView data={agendaData} onOpen={(target) => navigate(target.module, target.tab, target.params)} />}
-        {route === 'compliance' && <ComplianceView uid="browser-test" data={complianceData} />}
+        {route === 'compliance' && <ComplianceView uid="browser-test" data={fromInvoices ? fiscalData : complianceData} />}
         {route === 'financial' && <FinancialView uid="browser-test" data={finance} externalNewTxOpen={newExpense}
           onCloseExternalNewTx={() => setNewExpense(false)} />}
         {route === 'planning' && <ProjectPlanningView uid="browser-test" data={fromMaterials ? materialsData : fromAgenda ? agendaData : planningData}

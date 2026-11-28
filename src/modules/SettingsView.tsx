@@ -1,3 +1,4 @@
+import { invoiceAlertDays, safeInvoiceUrl } from '../domain/receiptInvoices';
 import { whatsappTemplates, WHATSAPP_MODELS, WHATSAPP_MODEL_KEYS, WHATSAPP_TEMPLATE_LIMIT } from '../domain/whatsapp';
 import { useEffect, useMemo, useState } from 'react';
 import {
@@ -67,6 +68,7 @@ import {
 const SETTINGS_TABS = [
   'Dados da empresa',
   'WhatsApp',
+  'Notas fiscais',
   'Encargos e meta',
   'Importar dados',
   'Segurança e auditoria',
@@ -94,6 +96,12 @@ export function SettingsView({
     initialTab && SETTINGS_TABS.includes(initialTab) ? initialTab : 'Dados da empresa'
   );
   const [saving, setSaving] = useState(false);
+  const [issuerUrl, setIssuerUrl] = useState(data.settings?.invoiceIssuerUrl ?? '');
+  const [invoiceDays, setInvoiceDays] = useState(String(invoiceAlertDays(data.settings)));
+  const [invoiceActor, setInvoiceActor] = useState<ActorRole>('Responsável administrativo');
+  const configuredIssuer = data.settings?.invoiceIssuerUrl ?? '';
+  const configuredInvoiceDays = invoiceAlertDays(data.settings);
+  useEffect(() => { setIssuerUrl(configuredIssuer); setInvoiceDays(String(configuredInvoiceDays)); }, [configuredIssuer, configuredInvoiceDays]);
   const savedWhatsApp = data.settings?.whatsappTemplates;
   const [messages, setMessages] = useState(() => whatsappTemplates(savedWhatsApp));
   const [messageActor, setMessageActor] = useState<ActorRole>('Sócio');
@@ -884,6 +892,37 @@ export function SettingsView({
           </label>)}
           <RegisteredBySelect id="whatsapp-templates-actor" value={messageActor} onChange={setMessageActor} />
           <Button type="submit" disabled={saving} className="justify-self-start">{saving ? 'Salvando…' : 'Salvar modelos'}</Button>
+        </form>
+      </Card>}
+
+      {tab === 'Notas fiscais' && <Card title="Emissor e alerta de nota fiscal">
+        <form className="grid max-w-xl gap-4" onSubmit={async (event) => {
+          event.preventDefault();
+          if (saving) return;
+          setSaving(true); setFeedback(null);
+          try {
+            const normalized = safeInvoiceUrl(issuerUrl);
+            if (issuerUrl.trim() && !normalized) throw new Error('Informe uma URL HTTPS válida para o emissor.');
+            if (invoiceDays.trim() === '') throw new Error('Informe o prazo do alerta.');
+            await upsertCompanySettings(uid, invoiceActor, data.settings, {
+              invoiceIssuerUrl: normalized, invoiceAlertDays: Number(invoiceDays),
+            });
+            setFeedback({ tone: 'ok', title: 'Configurações salvas', text: 'O emissor e o prazo do alerta foram atualizados.' });
+          } catch (error) {
+            setFeedback({ tone: 'bad', title: 'Verifique os dados', text: error instanceof Error ? error.message : 'Não foi possível salvar as configurações.' });
+          } finally { setSaving(false); }
+        }}>
+          <label className="grid gap-1.5 text-sm font-semibold">URL do emissor da prefeitura
+            <input className="min-w-0 rounded-lg border border-[#E4E1DA] p-2 text-sm font-normal focus-visible:ring-2 focus-visible:ring-[#1F3A5F]"
+              type="url" maxLength={500} value={issuerUrl} onChange={(event) => setIssuerUrl(event.target.value)} />
+          </label>
+          <label className="grid gap-1.5 text-sm font-semibold">Dias para alertar sobre parcela recebida sem nota
+            <input className="w-28 rounded-lg border border-[#E4E1DA] p-2 text-sm font-normal focus-visible:ring-2 focus-visible:ring-[#1F3A5F]"
+              type="number" min={0} max={365} step={1} required value={invoiceDays} onChange={(event) => setInvoiceDays(event.target.value)} />
+            <span className="text-xs font-normal text-[#424D5D]">Use 0 para alertar no dia do recebimento.</span>
+          </label>
+          <RegisteredBySelect id="invoice-settings-actor" value={invoiceActor} onChange={setInvoiceActor} />
+          <Button type="submit" disabled={saving} className="justify-self-start">{saving ? 'Salvando…' : 'Salvar configurações de notas'}</Button>
         </form>
       </Card>}
 

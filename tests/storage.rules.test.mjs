@@ -133,6 +133,36 @@ test('anexos de conformidade usam Storage privado com versões e migração veri
 
     const oldPath = other + '/old-test-attachment';
     assert.deepEqual(Buffer.from(await (await request(oldPath)).arrayBuffer()), legacy);
+    const receiptId = 'fiscal-receipt';
+    const parcelId = 'fiscal-parcel';
+    const receiptRef = db.doc('transactions/' + receiptId);
+    const parcelRef = db.doc('parcelas/' + parcelId);
+    await receiptRef.set({ ...meta, projectId: project, amount: 120, entryKind: 'income',
+      status: 'Recebido', installmentId: parcelId, invoiceStatus: 'A emitir' });
+    await parcelRef.set({ ...meta, projectId: project, amount: 120, status: 'Recebida', transactionId: receiptId, invoiceStatus: 'A emitir' });
+    const invoicePath = 'invoice/parcelas/' + parcelId;
+    const fields = { actor, number: '000033', issuedDate: '2026-01-02', url: 'https://example.invalid/nota/33',
+      file: { name: 'Nota de emissão.pdf', base64: legacy.toString('base64') } };
+    assert.equal((await request(invoicePath, fields, 'foreign')).status, 401);
+    assert.equal((await request(invoicePath, { ...fields, number: '' })).status, 400);
+    const invoiceResponse = await request(invoicePath, fields);
+    assert.equal(invoiceResponse.status, 200, await invoiceResponse.clone().text());
+    const invoice = await invoiceResponse.json();
+    assert.equal(invoice.number, '000033');
+    assert.equal(invoice.file.name, 'Nota-de-emissao.pdf');
+    for (const record of [parcelRef, receiptRef]) {
+      const snapshot = await record.get();
+      assert.equal(snapshot.get('invoiceStatus'), 'Emitida');
+      assert.deepEqual(snapshot.get('invoiceDetails'), invoice);
+    }
+    for (const endpoint of [invoicePath, 'invoice/recebimentos/' + receiptId]) {
+      const note = await request(endpoint);
+      assert.equal(note.status, 200);
+      assert.match(note.headers.get('Content-Disposition'), /Nota-de-emissao.pdf/);
+      assert.deepEqual(Buffer.from(await note.arrayBuffer()), legacy);
+    }
+    assert.equal((await request(invoicePath, undefined, 'isolated')).status, 409);
+
     const dryRun = await store.migrate(uid, actor, false);
     assert.equal(dryRun.totals.ready, 1);
     assert.ok((await db.doc('complianceFiles/old-test-attachment').get()).get('content'));

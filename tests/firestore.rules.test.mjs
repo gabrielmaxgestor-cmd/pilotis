@@ -363,6 +363,10 @@ test('a confirmação grava obra, PDF, parcelas e checklist no banco nomeado', {
     const templates = { ...whatsappTemplates(), installmentDue: 'Olá, {cliente}. A parcela vence em {vencimento}.' };
     await upsertCompanySettings(uid, actor, settings, { whatsappTemplates: templates });
     assert.deepEqual((await getDocFromServer(settingsRef)).data().whatsappTemplates, templates);
+    await upsertCompanySettings(uid, actor, settings, { invoiceIssuerUrl: 'https://example.invalid/emissor', invoiceAlertDays: 4 });
+    assert.equal((await getDocFromServer(settingsRef)).data().invoiceAlertDays, 4);
+    await assert.rejects(updateDoc(settingsRef, { invoiceAlertDays: -1, updatedAt: serverTimestamp() }), denial);
+    await assert.rejects(updateDoc(settingsRef, { invoiceIssuerUrl: 'javascript:alert(1)', updatedAt: serverTimestamp() }), denial);
     await assert.rejects(updateDoc(settingsRef, { 'whatsappTemplates.unexpected': 'x', updatedAt: serverTimestamp() }), denial);
 
     await linkProjectClient(uid, actor, modeledProjectId, clientRef.id);

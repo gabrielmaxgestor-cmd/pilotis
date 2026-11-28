@@ -10,6 +10,7 @@ export type AlertaCategoria =
   | 'caixa'
   | 'vencimento'
   | 'tributo'
+  | 'notaFiscal'
   | 'certidao'
   | 'treinamento'
   | 'planejamento'

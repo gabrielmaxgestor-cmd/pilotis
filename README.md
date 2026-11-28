@@ -85,6 +85,10 @@ No planejamento da obra, abra **Relatórios**, escolha o mês e selecione as fot
 
 O servidor grava o PDF em `projects/{projectId}/workReports/{reportId}/pdf` e as aprovações em `projects/{projectId}/clientApprovals`. O link de leitura vale 30 dias, pode ser revogado e é resolvido pelo hash do token em `workReportShares`. Após enviar o PDF ou o link ao cliente, confirme em **Registrar envio**. Geração, gestão de links e confirmação de envio ficam na auditoria. Abertura de links exige o backend publicado. Quando as fotos estão no Firebase Storage, a conta de serviço do Cloud Run precisa de acesso de leitura aos objetos do diário.
 
+## Notas de recebimentos
+
+Em **Configurações → Notas fiscais**, cadastre a URL HTTPS do emissor municipal e o prazo do alerta (7 dias por padrão). Em **Financeiro → A receber** ou **Conformidade → Notas fiscais**, use **Emitir nota** para abrir o emissor. Depois, registre o número no Pilotis e, se disponível, informe a data, o link ou anexe o arquivo da nota. O número atualiza a situação da parcela e do lançamento associado. O Dashboard contabiliza os recebimentos realizados com nota pendente e alerta sobre as parcelas que atingiram o prazo configurado.
+
 ## Pacote para o contador
 
 Em **Financeiro → Pacote para o contador**, informe as datas inicial e final e quem registrou a operação. O ZIP contém uma planilha Excel e um CSV equivalente para cada aba, incluindo o resumo. Mesmo um período sem registros gera os arquivos com cabeçalhos fixos e **Sem dados**. A auditoria guarda o responsável, a data da geração e o recorte.

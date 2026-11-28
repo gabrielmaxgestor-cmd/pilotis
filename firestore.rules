@@ -99,7 +99,7 @@ service cloud.firestore {
       return data.keys().hasAll(['ownerUid', 'companyName', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt'])
         && data.keys().hasOnly([
           'ownerUid', 'companyName', 'cnpj', 'fiscalAddress', 'city', 'email', 'phone',
-          'accentColor', 'logoDataUrl', 'pdfShowLogo', 'popPdfHeader', 'popPdfFooter', 'whatsappTemplates', 'inssRate', 'fgtsRate', 'vacationRate',
+          'accentColor', 'logoDataUrl', 'pdfShowLogo', 'popPdfHeader', 'popPdfFooter', 'whatsappTemplates', 'invoiceIssuerUrl', 'invoiceAlertDays', 'inssRate', 'fgtsRate', 'vacationRate',
           'thirteenthRate', 'targetMarginPct', 'taxParamsEffectiveDate', 'taxParamsSource',
           'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
         ])
@@ -116,6 +116,9 @@ service cloud.firestore {
         && (!('popPdfHeader' in data) || isValidStr(data.popPdfHeader, 120))
         && (!('popPdfFooter' in data) || isValidStr(data.popPdfFooter, 120))
         && (!('whatsappTemplates' in data) || validWhatsAppTemplates(data.whatsappTemplates))
+        && (!('invoiceIssuerUrl' in data) || (isValidStr(data.invoiceIssuerUrl, 500) &&
+          (data.invoiceIssuerUrl == '' || data.invoiceIssuerUrl.matches('^https://[^[:space:]]+$'))))
+        && (!('invoiceAlertDays' in data) || (data.invoiceAlertDays is int && data.invoiceAlertDays >= 0 && data.invoiceAlertDays <= 365))
         && (!('inssRate' in data) || isValidNonNegNum(data.inssRate))
         && (!('fgtsRate' in data) || isValidNonNegNum(data.fgtsRate))
         && (!('vacationRate' in data) || isValidNonNegNum(data.vacationRate))
@@ -240,7 +243,7 @@ service cloud.firestore {
       ])
         && data.keys().hasOnly([
           'ownerUid', 'projectId', 'projectName', 'quoteId', 'clientId', 'clientName',
-          'number', 'label', 'dueDate', 'amount', 'status', 'invoiceStatus', 'receivedDate',
+          'number', 'label', 'dueDate', 'amount', 'status', 'invoiceStatus', 'invoiceDetails', 'receivedDate',
           'transactionId', 'receiptReversalAuditId', 'reminderMessageId', 'reminderSentAt', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
         ])
         && hasAuditFields(data)
@@ -331,7 +334,7 @@ service cloud.firestore {
       ])
         && data.keys().hasOnly([
           'ownerUid', 'date', 'dueDate', 'description', 'entryKind', 'category', 'projectId', 'projectName',
-          'amount', 'isForecast', 'wasForecast', 'statementKey', 'status', 'invoiceStatus', 'paymentMethod', 'receiptRef', 'receiptFile', 'installmentLabel',
+          'amount', 'isForecast', 'wasForecast', 'statementKey', 'status', 'invoiceStatus', 'invoiceDetails', 'paymentMethod', 'receiptRef', 'receiptFile', 'installmentLabel',
           'installmentId', 'quoteId', 'debtId', 'source', 'payrollEmployeeId', 'payrollPeriod',
           'payrollBase', 'payrollCharges', 'payrollProvisions',
           'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
@@ -831,7 +834,7 @@ service cloud.firestore {
       allow create: if isValidId(installmentId) && isSignedIn() && isValidInstallment(incoming())
         && validNewReference(incoming(), 'clients', 'clientId')
         && validNewReference(incoming(), 'quotes', 'quoteId')
-        && !incoming().keys().hasAny(['receiptReversalAuditId', 'reminderMessageId', 'reminderSentAt'])
+        && !incoming().keys().hasAny(['receiptReversalAuditId', 'reminderMessageId', 'reminderSentAt', 'invoiceDetails'])
         && incoming().createdAt == request.time && incoming().updatedAt == request.time
         && installmentProjectBelongsToCompany(incoming().projectId);
       allow update: if isValidId(installmentId) && isSignedIn() && existing().ownerUid == request.auth.uid
@@ -844,7 +847,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (existing().status == 'Recebida' && incoming().status == 'A vencer'
           ? receiptRestoration(installmentId)
-          : !incoming().diff(existing()).affectedKeys().hasAny(['reminderMessageId', 'reminderSentAt'])
+          : !incoming().diff(existing()).affectedKeys().hasAny(['reminderMessageId', 'reminderSentAt', 'invoiceDetails'])
             && isValidInstallment(incoming()) && incoming().get('receiptReversalAuditId', '') == existing().get('receiptReversalAuditId', '')
             && (existing().status != 'Recebida' || incoming().diff(existing()).affectedKeys().hasOnly([
               'invoiceStatus', 'updatedBy', 'updatedAt'
@@ -1138,7 +1141,7 @@ service cloud.firestore {
         && incoming().createdAt == request.time && incoming().updatedAt == request.time
         && (incoming().status == 'Estorno'
           ? validInverse(txId, incoming())
-          : isValidTransaction(incoming()) && !hasReversalFields(incoming())
+          : !('invoiceDetails' in incoming()) && isValidTransaction(incoming()) && !hasReversalFields(incoming())
             && validNewReference(incoming(), 'projects', 'projectId')
             && validNewReference(incoming(), 'quotes', 'quoteId')
             && validNewReference(incoming(), 'employees', 'payrollEmployeeId'));
@@ -1150,7 +1153,8 @@ service cloud.firestore {
         && (incoming().status == 'Estornado'
           ? validReversalUpdate(txId, existing(), incoming())
           : !hasReversalFields(existing()) && !hasReversalFields(incoming())
-            && (existing().isForecast || incoming().diff(existing()).affectedKeys().hasOnly(['invoiceStatus', 'updatedBy', 'updatedAt']))
+            && ((existing().isForecast && !('invoiceDetails' in incoming()))
+              || incoming().diff(existing()).affectedKeys().hasOnly(['invoiceStatus', 'updatedBy', 'updatedAt']))
             && isValidTransaction(incoming())
             && validChangedReference('projects', 'projectId')
             && validChangedReference('quotes', 'quoteId')

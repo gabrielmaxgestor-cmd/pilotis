@@ -1,6 +1,7 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { COMPLIANCE_ID, COMPLIANCE_MAX_BYTES, type ComplianceDraft } from '../domain/complianceAttachments.ts';
 import { ComplianceFileError, type ComplianceAttachmentStore } from './complianceAttachmentStore.ts';
+import type { InvoiceReceiptTarget } from '../domain/complianceWorkflows.ts';
 import type { ActorRole } from '../types/pilotis.ts';
 
 type Options = {
@@ -34,6 +35,20 @@ function draftOf(value: unknown): ComplianceDraft {
   return row as ComplianceDraft;
 }
 
+function invoiceTarget(kind: string, value: unknown): InvoiceReceiptTarget {
+  if (kind === 'parcelas') return { installmentId: id(value) };
+  if (kind === 'recebimentos') return { transactionId: id(value) };
+  throw new ComplianceFileError(404, 'Recebimento indisponível.');
+}
+
+function fileUpload(base64: unknown, name: unknown) {
+  if (typeof base64 !== 'string' || !base64.length || base64.length > base64Limit || base64.length % 4 !== 0 ||
+    !/^[A-Za-z0-9+/]+={0,2}$/.test(base64) || typeof name !== 'string' || !name || name.length > 255) {
+    throw new ComplianceFileError(400, 'Escolha um PDF, PNG, JPEG ou DOCX de até 10 MB.');
+  }
+  return { name, bytes: Buffer.from(base64, 'base64') };
+}
+
 function route(handle: (req: Request, res: Response) => Promise<void>) {
   return (req: Request, res: Response, next: NextFunction) => void handle(req, res).catch(next);
 }
@@ -53,6 +68,22 @@ export function createComplianceAttachmentRouter(options: Options) {
     next();
   })().catch(next));
 
+  router.get('/invoice/:kind/:receiptId', route(async (req, res) => {
+    const file = await options.store().downloadInvoice(res.locals.uid, invoiceTarget(req.params.kind, req.params.receiptId));
+    res.set('Content-Disposition', 'attachment; filename="' + file.name + '"');
+    res.type(file.mimeType).send(file.bytes);
+  }));
+  router.post('/invoice/:kind/:receiptId', express.json({ limit: base64Limit + 8192 }), route(async (req, res) => {
+    const { number, issuedDate, url, file } = req.body ?? {};
+    if (typeof number !== 'string' || typeof issuedDate !== 'string' || typeof url !== 'string') {
+      throw new ComplianceFileError(400, 'Confira os dados da nota fiscal.');
+    }
+    const invoice = await options.store().saveInvoice(res.locals.uid, actor(req.body.actor),
+      invoiceTarget(req.params.kind, req.params.receiptId), { number, issuedDate, url },
+      file === undefined ? undefined : fileUpload(file?.base64, file?.name));
+    res.json(invoice);
+  }));
+
   router.get('/:itemId', route(async (req, res) => {
     const after = req.query.after === undefined ? undefined : id(req.query.after);
     res.json(await options.store().list(res.locals.uid, id(req.params.itemId), after));
@@ -64,13 +95,12 @@ export function createComplianceAttachmentRouter(options: Options) {
   }));
   router.post('/:itemId', express.json({ limit: base64Limit + 8192 }), route(async (req, res) => {
     const { base64, name, editing, expectedAttachment } = req.body ?? {};
-    if (typeof base64 !== 'string' || !base64.length || base64.length > base64Limit || base64.length % 4 !== 0 ||
-      !/^[A-Za-z0-9+/]+={0,2}$/.test(base64) || typeof name !== 'string' || !name || name.length > 255 ||
-      typeof editing !== 'boolean' || typeof expectedAttachment !== 'string') {
+    if (typeof editing !== 'boolean' || typeof expectedAttachment !== 'string') {
       throw new ComplianceFileError(400, 'Escolha um PDF, PNG, JPEG ou DOCX de até 10 MB.');
     }
+    const upload = fileUpload(base64, name);
     const row = await options.store().saveVersion(res.locals.uid, actor(req.body.actor), id(req.params.itemId), editing,
-      expectedAttachment ? id(expectedAttachment) : '', draftOf(req.body.draft), name, Buffer.from(base64, 'base64'));
+      expectedAttachment ? id(expectedAttachment) : '', draftOf(req.body.draft), upload.name, upload.bytes);
     res.status(201).json(row);
   }));
   router.post('/:itemId/:attachmentId/remove', express.json({ limit: '1kb' }), route(async (req, res) => {

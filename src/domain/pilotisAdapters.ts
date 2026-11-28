@@ -1,3 +1,4 @@
+import { daysWithoutInvoice, invoiceAlertDays } from './receiptInvoices';
 import { materialScheduleRows, materialStartConstraints, weeksToCalendarDays, withMaterialHold } from './customerMaterials';
 import type { CustomerMaterial } from '../types/pilotis';
 import { effectiveTransactions } from './recordLifecycle';
@@ -18,7 +19,7 @@ import type {
   TransactionKind,
   WarrantyCall,
 } from '../types/pilotis';
-import { getInvoiceReceipts, normalizeTenderCategory, pendingInvoiceReceipts, resolveCertificateCategory, sumPendingInvoices } from './complianceWorkflows';
+import { getInvoiceReceipts, normalizeTenderCategory, pendingInvoiceReceipts, receivedWithoutInvoiceTotal, resolveCertificateCategory } from './complianceWorkflows';
 import { alertas, type AlertaDominio } from './alertas';
 import { previsaoCaixa, type PrevisaoCaixaResult } from './caixa';
 import {
@@ -580,8 +581,7 @@ export function calcularResumoConformidade(
   installments: Installment[] = [],
 ): ResumoConformidadeResult {
   const summary = resumoConformidade(toDomainComplianceItems(items), [], dataReferencia);
-  const receipts = getInvoiceReceipts(transactions, installments);
-  return { ...summary, receitaSemNotaPendente: receipts.length ? sumPendingInvoices(pendingInvoiceReceipts(receipts)) : null };
+  return { ...summary, receitaSemNotaPendente: receivedWithoutInvoiceTotal(transactions, installments) };
 }
 
 export function calcularAlertasSistema(
@@ -604,7 +604,18 @@ export function calcularAlertasSistema(
       mensagem: 'Material do cliente em atraso · ' + row.item.description + ' · ' + project.name,
     }));
   });
-  return [...materialAlerts, ...alertas(
+  const receivedParcels = new Set(data.installments.filter((row) => row.status === 'Recebida').map((row) => row.id));
+  const threshold = invoiceAlertDays(data.settings);
+  const invoiceAlerts: AlertaDominio[] = pendingInvoiceReceipts(getInvoiceReceipts(data.transactions, data.installments))
+    .flatMap((row): AlertaDominio[] => {
+      const id = row.target.installmentId;
+      const days = daysWithoutInvoice(row.date, dataReferencia, threshold);
+      return id && receivedParcels.has(id) && days !== null ? [{
+        id: 'invoice-' + id, categoria: 'notaFiscal', nivel: 'Atenção', modulo: 'financial', referenciaId: id,
+        mensagem: 'Parcela recebida sem nota há ' + days + (days === 1 ? ' dia · ' : ' dias · ') + row.description,
+      }] : [];
+    });
+  return [...materialAlerts, ...invoiceAlerts, ...alertas(
     {
       lancamentos: toDomainTransactions(data.transactions),
       parcelas: toDomainInstallments(data.installments),

@@ -1,3 +1,4 @@
+import { InvoiceReceiptActions, InvoiceReceiptDialog } from '../components/ui/InvoiceReceiptDialog';
 import { ComplianceAttachmentsDialog } from '../components/ui/ComplianceAttachmentsDialog';
 import { COMPLIANCE_FILE_ACCEPT } from '../domain/complianceAttachments';
 import { useState } from 'react';
@@ -13,7 +14,7 @@ import {
   resolverStatusConformidade, resolveWorkDocumentCategory, sumPendingInvoices, TENDER_CATEGORIES,
   toDomainComplianceItems, WORK_DOCUMENT_TYPES, type InvoiceReceipt,
 } from '../domain';
-import { markReceiptInvoiceIssued, saveComplianceItem } from '../services/pilotisService';
+import { saveComplianceItem } from '../services/pilotisService';
 import type { ActorRole, ComplianceItem, ComplianceKind, ComplianceStatus, PilotisDataState } from '../types/pilotis';
 
 const tabs = ['Obrigações', 'Certidões', 'Documentos por obra', 'Notas fiscais', 'Licitações'];
@@ -232,14 +233,14 @@ export function ComplianceView({ uid, data, companyEmail, initialTab }: {
 
   const records = (rows: ComplianceItem[], kind: ComplianceKind) =>
     <Records rows={visibleRecords(rows)} kind={kind} today={today} sort={recordList.sort} onEdit={openEdit} onFile={(row) => setAttachmentItemId(row.id)} />;
-  const openInvoice = (row: InvoiceReceipt) => { setInvoice(row); setError(''); };
+  const invoiceActions = (row: InvoiceReceipt) => <InvoiceReceiptActions receipt={row} issuer={data.settings?.invoiceIssuerUrl}
+    onEdit={() => setInvoice(row)} />;
   const invoiceColumns: DataListColumn<InvoiceReceipt>[] = [
     { key: 'name', header: 'Recebimento', render: (row) => <strong className="break-words">{row.description}</strong> },
     { key: 'project', header: 'Obra ou empresa', render: invoicePlace },
     { key: 'date', header: 'Data do recebimento', render: (row) => formatDateBR(row.date) },
     { key: 'amount', header: 'Valor recebido', numeric: true, align: 'right', render: (row) => formatBRL(row.amount) },
-    { key: 'status', header: 'Nota fiscal', render: (row) => <StatusBadge label={row.invoiceStatus} tone="warn" /> },
-    { key: 'action', header: 'Ação', render: (row) => <button type="button" className={button} onClick={() => openInvoice(row)}>Marcar como emitida</button> },
+    { key: 'status', header: 'Nota fiscal', render: invoiceActions },
   ];
 
   return (
@@ -324,10 +325,10 @@ export function ComplianceView({ uid, data, companyEmail, initialTab }: {
         <DataList rows={invoiceList.rows} columns={invoiceColumns} sort={invoiceList.sort} keyExtractor={(row) => row.key}
           emptyTitle="Sem recebimentos pendentes de nota no recorte" emptyDescription="Os registros vêm dos recebimentos realizados no Financeiro."
           renderMobileCard={(row) => <article className={panel}>
-            <div className="flex flex-wrap items-start justify-between gap-2"><strong className="break-words text-sm">{row.description}</strong><StatusBadge label={row.invoiceStatus} tone="warn" /></div>
+            <div className="flex flex-wrap items-start justify-between gap-2"><strong className="break-words text-sm">{row.description}</strong></div>
             <p className={note}>{invoicePlace(row)} · {formatDateBR(row.date)}</p>
             <strong className="text-sm">{formatBRL(row.amount)}</strong>
-            <button type="button" className={button + ' justify-self-start'} onClick={() => openInvoice(row)}>Marcar como emitida</button>
+            {invoiceActions(row)}
           </article>} />
       </>}
 
@@ -438,22 +439,10 @@ export function ComplianceView({ uid, data, companyEmail, initialTab }: {
         </form>}
       </Modal>
 
-      <Modal open={Boolean(invoice)} onClose={() => setInvoice(null)} title="Confirmar emissão de nota">
-        {invoice && <form className="grid gap-3" onSubmit={async (event) => {
-          event.preventDefault();
-          setSaving(true); setError('');
-          try {
-            await markReceiptInvoiceIssued(uid, actor, invoice.target);
-            setInvoice(null); setFeedback({ tone: 'ok', text: 'Nota marcada como emitida no Financeiro e na Conformidade.' });
-          } catch (err) { setError(err instanceof Error ? err.message : 'Não foi possível confirmar a emissão.'); }
-          finally { setSaving(false); }
-        }}>
-          <p className="break-words text-sm">{invoice.description} · {formatDateBR(invoice.date)} · {formatBRL(invoice.amount)}</p>
-          <RegisteredBySelect id="compliance-invoice-actor" value={actor} onChange={setActor} />
-          {error && <p role="alert" className="text-sm text-[#B42318]">{error}</p>}
-          <button type="submit" className={primary + ' justify-self-end'} disabled={saving}>{saving ? 'Atualizando...' : 'Confirmar emissão'}</button>
-        </form>}
-      </Modal>
+      {invoice && <InvoiceReceiptDialog receipt={invoice} issuer={data.settings?.invoiceIssuerUrl}
+        onClose={() => setInvoice(null)} onSaved={() => {
+          setInvoice(null); setFeedback({ tone: 'ok', text: 'Nota fiscal registrada.' });
+        }} />}
     </div>
   );
 }

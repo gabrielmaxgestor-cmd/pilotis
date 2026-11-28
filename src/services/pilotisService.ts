@@ -1,3 +1,4 @@
+import { resolveReceiptInvoiceTarget, safeInvoiceUrl } from '../domain/receiptInvoices';
 import { prepareComplianceDraft, type ComplianceDraft } from '../domain/complianceAttachments';
 import { customerMaterialTemplate, describeMaterialDates, MATERIAL_STATUSES, withMaterialHold } from '../domain/customerMaterials';
 import { validateWhatsAppTemplate, WHATSAPP_MODEL_KEYS } from '../domain/whatsapp';
@@ -436,6 +437,10 @@ export async function upsertCompanySettings(
 ): Promise<void> {
   const ref = doc(db, 'companySettings', uid);
   const auditRef = doc(db, 'auditLogs', generateId('aud'));
+  if ((data.invoiceIssuerUrl && !safeInvoiceUrl(data.invoiceIssuerUrl)) ||
+    (data.invoiceAlertDays !== undefined && (!Number.isInteger(data.invoiceAlertDays) || data.invoiceAlertDays < 0 || data.invoiceAlertDays > 365))) {
+    throw new Error('Informe uma URL HTTPS válida e um prazo de 0 a 365 dias.');
+  }
   if (data.whatsappTemplates !== undefined) {
     const templates = data.whatsappTemplates;
     data = { ...data, whatsappTemplates: Object.fromEntries(WHATSAPP_MODEL_KEYS.map((model) =>
@@ -462,6 +467,8 @@ export async function upsertCompanySettings(
         popPdfHeader: clampStr(data.popPdfHeader || '', 120),
         popPdfFooter: clampStr(data.popPdfFooter || '', 120),
         ...(data.whatsappTemplates ? { whatsappTemplates: data.whatsappTemplates } : {}),
+        ...(data.invoiceIssuerUrl !== undefined ? { invoiceIssuerUrl: data.invoiceIssuerUrl } : {}),
+        ...(data.invoiceAlertDays !== undefined ? { invoiceAlertDays: data.invoiceAlertDays } : {}),
         inssRate: data.inssRate ?? 0,
         fgtsRate: data.fgtsRate ?? 0,
         vacationRate: data.vacationRate ?? 0,
@@ -488,6 +495,7 @@ export async function upsertCompanySettings(
         summary = 'Parâmetros financeiros e encargos atualizados';
       } else {
         const changedLabels: string[] = [];
+        if (data.invoiceIssuerUrl !== undefined || data.invoiceAlertDays !== undefined) summary = 'Configurações de notas fiscais atualizadas';
         if (data.whatsappTemplates) {
           summary = 'Modelos do WhatsApp atualizados';
           changedLabels.push('Modelos do WhatsApp');
@@ -1720,36 +1728,10 @@ export async function settleFinancialTransaction(uid: string, actor: ActorRole, 
 
 export async function markReceiptInvoiceIssued(uid: string, actor: ActorRole, target: InvoiceReceiptTarget): Promise<void> {
   await runTransaction(db, async (tx) => {
-    const readTransaction = async (id: string) => {
-      const row = (await tx.get(doc(db, 'transactions', id))).data() as FinancialTransaction | undefined;
-      if (!row || row.ownerUid !== uid || !isActualReceipt(row)) throw new Error('O lançamento precisa ser um recebimento realizado.');
-      return row;
-    };
-    const readInstallment = async (id: string) => {
-      const row = (await tx.get(doc(db, 'parcelas', id))).data() as Installment | undefined;
-      if (!row || row.ownerUid !== uid || row.status !== 'Recebida') throw new Error('A parcela precisa estar recebida no Financeiro.');
-      return row;
-    };
-
-    let transactionId = target.transactionId ?? '';
-    let installmentId = target.installmentId ?? '';
-    let transaction = transactionId ? await readTransaction(transactionId) : undefined;
-    let installment = installmentId ? await readInstallment(installmentId) : undefined;
-    if (!installment && transaction?.installmentId) {
-      installmentId = transaction.installmentId;
-      installment = await readInstallment(installmentId);
-    }
-    if (!transaction && installment?.transactionId) {
-      transactionId = installment.transactionId;
-      transaction = await readTransaction(transactionId);
-    }
-    if (!transaction && !installment) throw new Error('Selecione um recebimento válido.');
-    if (transaction && installment && (
-      transaction.projectId !== installment.projectId
-      || (transaction.installmentId && transaction.installmentId !== installmentId)
-      || (installment.transactionId && installment.transactionId !== transactionId)
-      || (transaction.installmentId !== installmentId && installment.transactionId !== transactionId)
-    )) throw new Error('Confira o vínculo entre a parcela e o lançamento no Financeiro.');
+    const { transaction, installment, transactionId, installmentId } = await resolveReceiptInvoiceTarget(uid, target, {
+      transaction: async (id) => (await tx.get(doc(db, 'transactions', id))).data() as FinancialTransaction | undefined,
+      installment: async (id) => (await tx.get(doc(db, 'parcelas', id))).data() as Installment | undefined,
+    });
 
     const previous = transaction?.invoiceStatus ?? installment?.invoiceStatus;
     if (previous === 'Não se aplica') throw new Error('A nota está registrada como “Não se aplica” no Financeiro.');

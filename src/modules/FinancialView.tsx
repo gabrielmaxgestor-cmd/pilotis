@@ -1,3 +1,5 @@
+import { InvoiceReceiptActions, InvoiceReceiptDialog } from '../components/ui/InvoiceReceiptDialog';
+import { getInvoiceReceipts, pendingInvoiceReceipts, sumPendingInvoices, type InvoiceReceipt } from '../domain/complianceWorkflows';
 import { AccountingPackageView } from './financial/AccountingPackageView';
 import { installmentWhatsAppContext } from '../domain/whatsapp';
 import { formatTimestampBR } from '../domain/formatters';
@@ -191,6 +193,13 @@ export function FinancialView({
   const linkedDebt = !selectedRecord && tab === 'Dívidas e crédito' ? data.debts.find((row) => row.id === recordId) : undefined;
   const selectedInstallment = selectedRecord && data.installments.find((row) =>
     row.status === 'Recebida' && (row.transactionId === selectedRecord.id || row.id === selectedRecord.installmentId));
+  const [receiptInvoice, setReceiptInvoice] = useState<InvoiceReceipt | null>(null);
+  const invoices = useMemo(() => getInvoiceReceipts(data.transactions, data.installments), [data.transactions, data.installments]);
+  const invoiceByParcel = new Map(invoices.flatMap((row) => row.target.installmentId ? [[row.target.installmentId, row] as const] : []));
+  const invoiceByTransaction = new Map(invoices.flatMap((row) => row.target.transactionId ? [[row.target.transactionId, row] as const] : []));
+  const receivedWithoutInvoice = invoices.length ? sumPendingInvoices(pendingInvoiceReceipts(invoices)) : null;
+  const invoiceActions = (receipt?: InvoiceReceipt) => receipt && <InvoiceReceiptActions receipt={receipt}
+    issuer={data.settings?.invoiceIssuerUrl} onEdit={() => setReceiptInvoice(receipt)} />;
   const [reversalTarget, setReversalTarget] = useState<ReversalTarget | null>(null);
   const [visibleTransactions, setVisibleTransactions] = useState(15);
 
@@ -778,13 +787,9 @@ export function FinancialView({
             />
             <KpiCard
               label="Receita sem nota emitida"
-              value={
-                periodSummary.possuiReceitasComNf
-                  ? formatBRL(periodSummary.receitaSemNota)
-                  : 'Sem dados'
-              }
+              value={formatBRL(receivedWithoutInvoice)}
               subtext="Sincronizado com Conformidade"
-              isEmpty={!periodSummary.possuiReceitasComNf}
+              isEmpty={receivedWithoutInvoice === null}
             />
           </div>
 
@@ -1054,13 +1059,9 @@ export function FinancialView({
             />
             <KpiCard
               label="Sem nota emitida"
-              value={
-                periodSummary.possuiReceitasComNf
-                  ? formatBRL(periodSummary.receitaSemNota)
-                  : 'Sem dados'
-              }
+              value={formatBRL(receivedWithoutInvoice)}
               subtext="Recebimentos sem NF"
-              isEmpty={!periodSummary.possuiReceitasComNf}
+              isEmpty={receivedWithoutInvoice === null}
             />
           </div>
 
@@ -1092,7 +1093,7 @@ export function FinancialView({
                     { key: 'description', header: 'Parcela', render: (row) => row.label },
                     { key: 'date', header: 'Vencimento', render: (row) => formatDateBR(row.dueDate) },
                     { key: 'amount', header: 'Valor', numeric: true, align: 'right', render: (row) => formatBRL(row.amount) },
-                    { key: 'invoice', header: 'Nota fiscal', render: (row) => <StatusBadge label={row.invoiceStatus || 'A emitir'} /> },
+                    { key: 'invoice', header: 'Nota fiscal', render: (row) => invoiceActions(invoiceByParcel.get(row.id)) || <StatusBadge label={row.invoiceStatus || 'A emitir'} /> },
                     { key: 'status', header: 'Status', render: (row) => <StatusBadge label={resolverStatusParcela({ status: row.status, vencimento: row.dueDate }, todayStr)} /> },
                     { key: 'receipt', header: 'Recebimento', render: (row) => <div className="grid justify-items-start gap-1">
                       {row.status === 'Recebida' ? <>
@@ -1119,6 +1120,7 @@ export function FinancialView({
                       { key: 'status', header: 'Situação', render: (tx) => <StatusBadge label={resolverStatusLancamento({
                         tipo: 'receita', status: tx.status, previsto: tx.isForecast, vencimento: tx.dueDate || tx.date, data: tx.date,
                       }, todayStr)} /> },
+                      { key: 'invoice', header: 'Nota fiscal', render: (tx) => invoiceActions(invoiceByTransaction.get(tx.id)) },
                       { key: 'action', header: 'Ação', render: (tx) => tx.status !== 'Recebido' && <button type="button"
                           className="rounded-md border border-[#E4E1DA] px-2.5 py-1 text-xs font-semibold text-[#1F3A5F] hover:bg-[#F0EEE9]"
                           onClick={() => {
@@ -1569,6 +1571,7 @@ export function FinancialView({
           {linkedInstallment.status !== 'Recebida' && <button type="button"
             className="justify-self-start font-semibold text-[#1F3A5F] underline"
             onClick={() => { setRecordId(''); openInstallmentReceipt(linkedInstallment); }}>Receber parcela</button>}
+          {invoiceActions(invoiceByParcel.get(linkedInstallment.id))}
           <div className="grid justify-items-start gap-1">{renderInstallmentReminder(linkedInstallment)}</div>
         </div>}
       </Modal>
@@ -1597,6 +1600,7 @@ export function FinancialView({
             <div><dt>Nota fiscal</dt><dd>{selectedRecord.invoiceStatus || 'Sem dados'}</dd></div>
             <div><dt>Forma</dt><dd>{selectedRecord.paymentMethod || 'Sem dados'}</dd></div>
           </dl>
+          {invoiceActions(invoiceByTransaction.get(selectedRecord.id))}
           {selectedRecord.receiptFile ? <button type="button" className="justify-self-start font-semibold text-[#1F3A5F] underline"
             onClick={() => selectedRecord.receiptFile && downloadReceipt(selectedRecord.receiptFile)}>Baixar comprovante</button>
             : selectedRecord.receiptRef && <p>Comprovante · {selectedRecord.receiptRef}</p>}
@@ -1615,6 +1619,8 @@ export function FinancialView({
         </div>}
       </Modal>
 
+      {receiptInvoice && <InvoiceReceiptDialog receipt={receiptInvoice} issuer={data.settings?.invoiceIssuerUrl}
+        onClose={() => setReceiptInvoice(null)} onSaved={() => setReceiptInvoice(null)} />}
       {reversalTarget && <ReversalDialog uid={uid} target={reversalTarget} onClose={() => setReversalTarget(null)} />}
 
       {/* Modal: Novo lançamento com validação estrita de Empréstimo != Receita e comprovante */}
@@ -1772,7 +1778,7 @@ export function FinancialView({
                   className="rounded-lg border border-[#E4E1DA] px-3.5 py-2.5 text-sm bg-white"
                 >
                   <option value="A emitir">A emitir</option>
-                  <option value="Emitida">Emitida</option>
+                  {txKind === 'expense' && <option value="Emitida">Emitida</option>}
                   <option value="Não emitida">Não emitida</option>
                   {txKind === 'expense' && <option value="Não se aplica">Não se aplica</option>}
                 </select>

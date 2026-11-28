@@ -79,6 +79,32 @@ for (const width of [390, 1440]) {
       await checkPageWidth(page);
     });
 
+    test('Dashboard destaca a parcela sem nota e abre o cadastro fiscal no Financeiro', async ({ page }) => {
+      await page.clock.setFixedTime(new Date('2026-11-28T12:00:00Z'));
+      await page.route((url) => url.pathname === '/src/lib/firebase.ts', (route) => route.fulfill({
+        contentType: 'application/javascript',
+        body: "export const auth = { currentUser: { getIdToken: async () => 'browser-test' } }; export const db = {}; export const OperationType = {}; export function handleFirestoreError(error) { throw error; }",
+      }));
+      let submitted;
+      await page.route('**/api/compliance-attachments/invoice/parcelas/agenda-parcel', (route) => {
+        submitted = route.request().postDataJSON();
+        return route.fulfill({ status: 200, json: submitted });
+      });
+      await page.goto('/tests/browser/index.html?invoices=pending');
+      await expect(page.getByText('Recebido sem nota', { exact: true })).toBeVisible();
+      await page.getByRole('button', { name: /Parcela recebida sem nota há 8 dias/ }).click();
+      const parcel = page.getByRole('dialog', { name: 'Parcela · 01/04' });
+      await parcel.getByRole('button', { name: 'Registrar nota fiscal' }).click();
+      const dialog = page.getByRole('dialog', { name: 'Nota fiscal do recebimento' });
+      await expect(dialog.getByRole('link', { name: 'Emitir nota' })).toHaveAttribute('href', 'https://example.invalid/emissor');
+      await dialog.getByLabel('Número da nota').fill('0008');
+      await dialog.getByLabel('Data de emissão').fill('2026-11-28');
+      await dialog.getByLabel('Link da nota').fill('https://example.invalid/nota/8');
+      await dialog.getByRole('button', { name: 'Salvar nota fiscal' }).click();
+      await expect(dialog).toHaveCount(0);
+      expect(submitted).toMatchObject({ number: '0008', issuedDate: '2026-11-28', url: 'https://example.invalid/nota/8' });
+    });
+
     test('Financeiro gera ZIP com planilha e CSVs mesmo em período sem dados', async ({ page }) => {
       await page.route((url) => url.pathname === '/src/services/pilotisService.ts', async (route) => {
         const response = await route.fetch();
