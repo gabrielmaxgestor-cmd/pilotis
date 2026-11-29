@@ -1,3 +1,4 @@
+import { cashWarningPolicy, MAX_CASH_MINIMUM, MAX_CASH_WARNING_MONTHS, validCashMinimum, validCashWarningMonths } from '../domain/cashWarnings';
 import { NoticeSettings } from './NoticeSettings';
 import { invoiceAlertDays, safeInvoiceUrl } from '../domain/receiptInvoices';
 import { whatsappTemplates, WHATSAPP_MODELS, WHATSAPP_MODEL_KEYS, WHATSAPP_TEMPLATE_LIMIT } from '../domain/whatsapp';
@@ -71,6 +72,7 @@ const SETTINGS_TABS = [
   'WhatsApp',
   'Notas fiscais',
   'Avisos externos',
+  'Caixa mínimo',
   'Encargos e meta',
   'Importar dados',
   'Segurança e auditoria',
@@ -98,6 +100,14 @@ export function SettingsView({
     initialTab && SETTINGS_TABS.includes(initialTab) ? initialTab : 'Dados da empresa'
   );
   const [saving, setSaving] = useState(false);
+  const { minimum, monthsAhead } = cashWarningPolicy(data.settings);
+  const [cashMinimum, setCashMinimum] = useState(String(minimum));
+  const [cashWarningMonths, setCashWarningMonths] = useState(String(monthsAhead));
+  const [cashActor, setCashActor] = useState<ActorRole>('Sócio');
+  useEffect(() => {
+    setCashMinimum(String(minimum));
+    setCashWarningMonths(String(monthsAhead));
+  }, [minimum, monthsAhead]);
   const [issuerUrl, setIssuerUrl] = useState(data.settings?.invoiceIssuerUrl ?? '');
   const [invoiceDays, setInvoiceDays] = useState(String(invoiceAlertDays(data.settings)));
   const [invoiceActor, setInvoiceActor] = useState<ActorRole>('Responsável administrativo');
@@ -927,6 +937,43 @@ export function SettingsView({
           </label>
           <RegisteredBySelect id="invoice-settings-actor" value={invoiceActor} onChange={setInvoiceActor} />
           <Button type="submit" disabled={saving} className="justify-self-start">{saving ? 'Salvando…' : 'Salvar configurações de notas'}</Button>
+        </form>
+      </Card>}
+
+      {tab === 'Caixa mínimo' && <Card title="Alertas de caixa projetado">
+        <form className="grid max-w-xl gap-4" onSubmit={async (event) => {
+          event.preventDefault();
+          if (saving) return;
+          const minimum = Number(cashMinimum);
+          const months = Number(cashWarningMonths);
+          if (!cashMinimum.trim() || !validCashMinimum(minimum) || !validCashWarningMonths(months)) {
+            setFeedback({ tone: 'bad', title: 'Verifique os dados', text: 'Informe um caixa mínimo válido e de 1 a 12 meses de antecedência.' });
+            return;
+          }
+          setSaving(true);
+          setFeedback(null);
+          try {
+            await upsertCompanySettings(uid, cashActor, data.settings, { cashMinimum: minimum, cashWarningMonths: months });
+            setFeedback({ tone: 'ok', title: 'Configurações salvas', text: 'Hoje e Dashboard usam os novos limites na projeção.' });
+          } catch (error) {
+            setFeedback({ tone: 'bad', title: 'Não foi possível salvar', text: error instanceof Error ? error.message : 'Tente novamente.' });
+          } finally {
+            setSaving(false);
+          }
+        }}>
+          <p className="text-sm text-[#424D5D]">Hoje e Dashboard comparam o saldo projetado sem o funil desde o mês atual.</p>
+          <label className="grid gap-1.5 text-sm font-semibold">Caixa mínimo (R$)
+            <input className="w-full max-w-56 rounded-lg border border-[#767D87] p-2 font-normal focus-visible:ring-2 focus-visible:ring-[#1F3A5F]"
+              type="number" inputMode="decimal" min={0} max={MAX_CASH_MINIMUM} step={0.01} required value={cashMinimum} onChange={(event) => setCashMinimum(event.target.value)} />
+            <span className="text-xs font-normal text-[#424D5D]">Use 0 para alertar apenas quando o saldo ficar negativo.</span>
+          </label>
+          <label className="grid gap-1.5 text-sm font-semibold">Meses de antecedência
+            <input className="w-28 rounded-lg border border-[#767D87] p-2 font-normal focus-visible:ring-2 focus-visible:ring-[#1F3A5F]"
+              type="number" min={1} max={MAX_CASH_WARNING_MONTHS} step={1} required value={cashWarningMonths} onChange={(event) => setCashWarningMonths(event.target.value)} />
+            <span className="text-xs font-normal text-[#424D5D]">Informe quantos meses futuros acompanhar além do mês atual.</span>
+          </label>
+          <RegisteredBySelect id="cash-settings-actor" value={cashActor} onChange={setCashActor} />
+          <Button type="submit" disabled={saving} className="justify-self-start">{saving ? 'Salvando…' : 'Salvar limites de caixa'}</Button>
         </form>
       </Card>}
 

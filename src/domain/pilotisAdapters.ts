@@ -1,3 +1,4 @@
+import type { CashWarningPolicy } from './cashWarnings';
 import { daysWithoutInvoice, invoiceAlertDays } from './receiptInvoices';
 import { materialScheduleRows, materialStartConstraints, weeksToCalendarDays, withMaterialHold } from './customerMaterials';
 import type { CustomerMaterial } from '../types/pilotis';
@@ -587,7 +588,7 @@ export function calcularResumoConformidade(
 export function calcularAlertasSistema(
   data: PilotisDataState,
   dataReferencia = planningTodayISO(),
-  options: { forecast?: PrevisaoCaixaResult; lateStages?: ReadonlyMap<string, number> } = {},
+  options: { forecast?: PrevisaoCaixaResult; lateStages?: ReadonlyMap<string, number>; cashPolicy?: CashWarningPolicy } = {},
 ): AlertaDominio[] {
   const { obrigacoes, certidoes } = toDomainComplianceCollections(
     data.complianceItems,
@@ -631,6 +632,7 @@ export function calcularAlertasSistema(
       dataReferencia,
       forecast: options.forecast ?? calcularPrevisaoCaixa(data, 5, dataReferencia),
       lateStages: options.lateStages,
+      cashPolicy: options.cashPolicy,
     },
   )];
 }

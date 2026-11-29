@@ -1,3 +1,4 @@
+import { cashWarningPolicy } from './cashWarnings';
 import { receivedWithoutInvoiceTotal } from './complianceWorkflows';
 import { weeksToCalendarDays } from './customerMaterials';
 import type { PilotisDataState, Project, Quote } from '../types/pilotis';
@@ -88,7 +89,8 @@ export function calcularPainelDashboard(data: PilotisDataState, referenceDate = 
   });
 
   // Project from the current month so its movements carry into the five full months shown.
-  const forecast = calcularPrevisaoCaixa(data, DASHBOARD_MONTHS_AHEAD + 1, referenceDate);
+  const cashPolicy = cashWarningPolicy(data.settings);
+  const forecast = calcularPrevisaoCaixa(data, Math.max(DASHBOARD_MONTHS_AHEAD, cashPolicy.monthsAhead) + 1, referenceDate);
   return {
     metrics,
     receivedWithoutInvoice: receivedWithoutInvoiceTotal(data.transactions, data.installments),
@@ -99,8 +101,8 @@ export function calcularPainelDashboard(data: PilotisDataState, referenceDate = 
     canConfirmQuote,
     work,
     coverage: data.projects.length || data.quotes.length ? futureCoverage(work.map(({ window }) => window), referenceDate) : [],
-    projection: forecast.meses.slice(1),
+    projection: forecast.meses.slice(1, DASHBOARD_MONTHS_AHEAD + 1),
     currentMonthBalance: forecast.meses[0]?.saldoProjetado ?? null,
-    alerts: calcularAlertasSistema(data, referenceDate, { forecast, lateStages }),
+    alerts: calcularAlertasSistema(data, referenceDate, { forecast, lateStages, cashPolicy }),
   };
 }

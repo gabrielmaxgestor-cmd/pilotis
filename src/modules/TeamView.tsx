@@ -1,8 +1,8 @@
 import { RecordLifecycleButton } from '../components/ui/ArchivedRecords';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ListToolbar, SortHeading, useListFilters } from '../components/ui/ListFilters';
 import { normalizeSearch, recordDay } from '../domain/listQuery';
-import { useViewParam, useViewTab } from '../hooks/useViewUrl';
+import { updateViewUrl, useViewParam, useViewTab } from '../hooks/useViewUrl';
 import { DataList } from '../components/ui/DataList';
 import {
   AlertNote,
@@ -274,14 +274,35 @@ export function TeamView({
     return stage && !cell.conflict && !cell.vacation && cell.started ? stage.name + ' · ' + cell.label : cell.label;
   }
 
-  function openAllocationCell(employee: Employee, week: string, cell: ReturnType<typeof resolveTeamWeek>) {
+  const openAllocationCell = useCallback((employee: Employee, week: string, cell: ReturnType<typeof resolveTeamWeek>) => {
     setAllocEmpId(employee.id);
     setAllocProjectId(cell.allocation?.projectId || employee.currentProjectId || '');
     setAllocWeekStart(week);
     setAllocStageId(cell.allocation?.stageId ?? '');
     setAllocStatus(cell.allocation?.status || 'Obra');
     setAllocModalOpen(true);
-  }
+  }, []);
+
+  const openSafetyForm = useCallback((employee: Employee) => {
+    setSafetyEmpId(employee.id);
+    setSafetyAso(employee.asoExpiry || '');
+    setSafetyEpiExpiry(employee.epiExpiry || '');
+    setSafetyOnboardingStart(employee.onboardingStart || employee.startDate || '');
+    setSafetyNr18(employee.nr18Expiry || '');
+    setSafetyNr35(employee.nr35Expiry || '');
+    setSafetyEpi(employee.epiStatus || 'Em dia');
+    setSafetyOnboarding(employee.onboardingStatus || 'Concluída');
+    setSafetyModalOpen(true);
+  }, []);
+
+  useEffect(() => {
+    if (!recordId || selectedEmployeeId || (tab !== 'Alocação' && tab !== 'Segurança e capacitação')) return;
+    const employee = data.employees.find((row) => row.id === recordId);
+    if (!employee) return;
+    if (tab === 'Alocação') openAllocationCell(employee, weeks[0], resolveTeamWeek(employee, weeks[0], data, todayStr));
+    else openSafetyForm(employee);
+    updateViewUrl({ registro: undefined });
+  }, [data, openAllocationCell, openSafetyForm, recordId, selectedEmployeeId, tab, todayStr, weeks]);
 
   const unallocatedEmployeesCount = data.employees.length ? matrix.filter((row) => row.cells[0]?.idle).length : null;
   const idleWeeks = matrix.reduce((sum, row) => sum + row.cells.filter((cell) => cell.idle).length, 0);
@@ -1534,17 +1555,8 @@ export function TeamView({
                     <button
                       type="button"
                       onClick={() => {
-                        const emp = data.employees[0];
-                        if (!emp) return;
-                        setSafetyEmpId(emp.id);
-                        setSafetyAso(emp.asoExpiry || '');
-                      setSafetyEpiExpiry(emp.epiExpiry || '');
-                      setSafetyOnboardingStart(emp.onboardingStart || emp.startDate || '');
-                        setSafetyNr18(emp.nr18Expiry || '');
-                        setSafetyNr35(emp.nr35Expiry || '');
-                        setSafetyEpi(emp.epiStatus || 'Em dia');
-                        setSafetyOnboarding(emp.onboardingStatus || 'Concluída');
-                        setSafetyModalOpen(true);
+                        const employee = data.employees[0];
+                        if (employee) openSafetyForm(employee);
                       }}
                       className="px-3 py-1.5 rounded-lg bg-[#1F3A5F] text-white text-xs font-semibold cursor-pointer"
                     >

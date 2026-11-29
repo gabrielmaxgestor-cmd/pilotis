@@ -69,11 +69,12 @@ export function agendaEventsInPeriod(events: readonly AgendaEvent[], period: Age
     (!projectId || (projectId === 'Empresa' ? !event.projectId : event.projectId === projectId)));
 }
 
-export function buildAgendaEvents(data: PilotisDataState, today = planningTodayISO()): AgendaEvent[] {
+export function buildAgendaEvents(data: PilotisDataState, today = planningTodayISO(), types?: ReadonlySet<AgendaType>): AgendaEvent[] {
   const events: AgendaEvent[] = [];
   const projectNames = new Map(data.projects.map((project) => [project.id, project.name]));
   const people = new Map(data.employees.map((employee) => [employee.id, employee]));
   function add(event: Omit<AgendaEvent, 'end' | 'projectId' | 'projectName'> & Partial<Pick<AgendaEvent, 'end' | 'projectId' | 'projectName'>>) {
+    if (types && !types.has(event.type)) return;
     const start = event.start?.trim();
     const end = event.end?.trim() || start;
     if (!isValidISODate(start) || !isValidISODate(end) || end < start) return;
@@ -126,12 +127,13 @@ export function buildAgendaEvents(data: PilotisDataState, today = planningTodayI
       target: { module: 'compliance', tab, params: { registro: row.id } } });
   }
   const stagesByProject = new Map<string, PilotisDataState['stages']>();
-  for (const stage of data.stages) {
+  const includeSchedule = !types || types.has('stage') || types.has('milestone') || types.has('material');
+  for (const stage of includeSchedule ? data.stages : []) {
     const stages = stagesByProject.get(stage.projectId) ?? [];
     stages.push(stage);
     stagesByProject.set(stage.projectId, stages);
   }
-  for (const project of data.projects) {
+  for (const project of includeSchedule || types?.has('warranty') ? data.projects : []) {
     const stages = stagesByProject.get(project.id) ?? [];
     const schedule = stages.length ? getProjectSchedule(project, stages, today, data.customerMaterials) : undefined;
     const delivery = project.status === 'Concluída' && isValidISODate(project.closureDate) ? project.closureDate
@@ -168,10 +170,11 @@ export function buildAgendaEvents(data: PilotisDataState, today = planningTodayI
       target: planning(call.projectId, 'Pós-obra', call.id) });
   }
   for (const employee of data.employees) {
+    if (employee.archive) continue;
     const projectAt = (date: string) => isValidISODate(date)
       ? resolveTeamWeek(employee, weekStartingOn(date), data, date).project?.id
       : undefined;
-    if (employee.employmentType === 'CLT' && employee.vacationStart && employee.vacationEnd) {
+    if ((!types || types.has('vacation')) && employee.employmentType === 'CLT' && employee.vacationStart && employee.vacationEnd) {
       add({ id: 'vacation-' + employee.id, type: 'vacation', title: 'Férias · ' + employee.name,
         start: employee.vacationStart, end: employee.vacationEnd,
         projectId: projectAt(employee.vacationStart), target: team(employee.id, employee.id) });
@@ -188,7 +191,7 @@ export function buildAgendaEvents(data: PilotisDataState, today = planningTodayI
         start: date, projectId: projectAt(date), target: team(employee.id, employee.id) });
     }
   }
-  for (const allocation of data.allocations) {
+  for (const allocation of !types || types.has('vacation') ? data.allocations : []) {
     const employee = people.get(allocation.employeeId);
     if (!employee || allocation.status !== 'Férias' || !isValidISODate(allocation.weekStart)) continue;
     const end = addDaysISO(allocation.weekStart, 6);

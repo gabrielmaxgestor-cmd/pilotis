@@ -367,6 +367,13 @@ test('a confirmação grava obra, PDF, parcelas e checklist no banco nomeado', {
     await upsertCompanySettings(uid, actor, settings, { invoiceIssuerUrl: 'https://example.invalid/emissor', invoiceAlertDays: 4 });
     assert.equal((await getDocFromServer(settingsRef)).data().invoiceAlertDays, 4);
     await assert.rejects(updateDoc(settingsRef, { invoiceAlertDays: -1, updatedAt: serverTimestamp() }), denial);
+    await upsertCompanySettings(uid, actor, settings, { cashMinimum: 1250.35, cashWarningMonths: 7 });
+    const cashSettings = (await getDocFromServer(settingsRef)).data();
+    assert.equal(cashSettings.cashMinimum, 1250.35);
+    assert.equal(cashSettings.cashWarningMonths, 7);
+    for (const invalid of [{ cashMinimum: -1 }, { cashWarningMonths: 2.5 }, { cashWarningMonths: 13 }]) {
+      await assert.rejects(updateDoc(settingsRef, { ...invalid, updatedAt: serverTimestamp() }), denial);
+    }
     await assert.rejects(updateDoc(settingsRef, { invoiceIssuerUrl: 'javascript:alert(1)', updatedAt: serverTimestamp() }), denial);
     await assert.rejects(updateDoc(settingsRef, { 'whatsappTemplates.unexpected': 'x', updatedAt: serverTimestamp() }), denial);
 

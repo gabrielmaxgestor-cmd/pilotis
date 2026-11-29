@@ -1,3 +1,4 @@
+import { projectedCashWarnings, type CashWarningPolicy } from './cashWarnings';
 import { isReversalStatus } from './recordLifecycle';
 import { CERTIFICATE_WARNING_DAYS, OBLIGATION_WARNING_DAYS } from './conformidade';
 import { previsaoCaixa, type PrevisaoCaixaResult } from './caixa';
@@ -42,6 +43,7 @@ export interface AlertasOpcoes {
   diasAvisoTreinamento?: number;
   saldoInicialCaixa?: number | null;
   forecast?: PrevisaoCaixaResult;
+  cashPolicy?: CashWarningPolicy;
   lateStages?: ReadonlyMap<string, number>;
 }
 
@@ -80,16 +82,15 @@ export function alertas(
     parametrosEncargos: estado.config?.parametrosEncargos,
   });
 
-  for (const mes of caixa.meses) {
-    if (mes.negativo) {
-      resultado.push({
-        id: `caixa-negativo-${mes.mesKey}`,
-        nivel: 'Urgente',
-        categoria: 'caixa',
-        modulo: 'financial',
-        mensagem: `Caixa projetado negativo em ${mes.rotulo}`,
-      });
-    }
+  for (const warning of projectedCashWarnings(caixa, opcoes.cashPolicy)) {
+    resultado.push({
+      id: warning.id,
+      nivel: 'Urgente',
+      categoria: 'caixa',
+      modulo: 'financial',
+      mensagem: warning.message,
+      ...(opcoes.cashPolicy ? { referenciaId: warning.month } : {}),
+    });
   }
 
   // 2. Vencimentos (contas a pagar, parcelas a receber em atraso/próximas, obrigações fiscais)

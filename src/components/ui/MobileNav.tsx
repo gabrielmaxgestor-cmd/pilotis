@@ -59,14 +59,14 @@ export function MobileNav({
   onSelect: (key: AppRouteKey) => void;
 }) {
   const primaryTabs: Array<{ key: AppRouteKey; label: string; icon: typeof LayoutGrid }> = [
-    { key: 'dashboard', label: 'Início', icon: LayoutGrid },
+    { key: 'today', label: 'Início', icon: LayoutGrid },
     { key: 'financial', label: 'Financeiro', icon: DollarSign },
     { key: 'planning', label: 'Obras', icon: Building2 },
     { key: 'clients', label: 'Clientes', icon: Users },
     { key: 'more', label: 'Mais', icon: MoreHorizontal },
   ];
 
-  const isMoreGroup = ['more', 'agenda', 'reports', 'ai', 'team', 'pops', 'compliance', 'settings'].includes(
+  const isMoreGroup = ['more', 'dashboard', 'agenda', 'reports', 'ai', 'team', 'pops', 'compliance', 'settings'].includes(
     active,
   );
 

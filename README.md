@@ -85,6 +85,12 @@ No planejamento da obra, abra **Relatórios**, escolha o mês e selecione as fot
 
 O servidor grava o PDF em `projects/{projectId}/workReports/{reportId}/pdf` e as aprovações em `projects/{projectId}/clientApprovals`. O link de leitura vale 30 dias, pode ser revogado e é resolvido pelo hash do token em `workReportShares`. Após enviar o PDF ou o link ao cliente, confirme em **Registrar envio**. Geração, gestão de links e confirmação de envio ficam na auditoria. Abertura de links exige o backend publicado. Quando as fotos estão no Firebase Storage, a conta de serviço do Cloud Run precisa de acesso de leitura aos objetos do diário.
 
+## Hoje e caixa mínimo
+
+Após entrar, a tela Hoje reúne atrasos abertos, vencimentos até sete dias, etapas aguardando, pessoas sem etapa na semana e chamados de garantia. Os atalhos abrem o registro ou o formulário do módulo de origem. Ao registrar a resolução no módulo, a lista é recalculada a partir das coleções já sincronizadas.
+
+Em Configurações → Caixa mínimo, salve o limite em reais (`cashMinimum`) e o número de meses futuros (`cashWarningMonths`, de 1 a 12). Hoje e Dashboard comparam o saldo projetado sem o funil com esse limite, incluindo o mês atual. Sem configuração, o aviso usa limite zero e cinco meses futuros.
+
 ## Relatórios e precificação
 
 O menu **Relatórios**, também disponível em **Mais** no celular, reúne margens por obra, margens por tipo e indicadores do funil. Cada aba exporta PDF e Excel. As margens seguem o DRE do Financeiro, inclusive o consolidado de obras encerradas e as correções por estorno. As médias por tipo têm o mesmo peso para cada obra com dados. A dispersão usa o desvio padrão amostral em pontos percentuais.

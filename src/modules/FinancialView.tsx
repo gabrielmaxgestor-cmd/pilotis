@@ -1,3 +1,4 @@
+import { MAX_CASH_WARNING_MONTHS } from '../domain/cashWarnings';
 import { InvoiceReceiptActions, InvoiceReceiptDialog } from '../components/ui/InvoiceReceiptDialog';
 import { getInvoiceReceipts, pendingInvoiceReceipts, sumPendingInvoices, type InvoiceReceipt } from '../domain/complianceWorkflows';
 import { AccountingPackageView } from './financial/AccountingPackageView';
@@ -46,6 +47,7 @@ import {
   formatPercentBR,
   formatShortDateBR,
   getContractCostBudget,
+  isValidISODate,
   monthKey,
   parseBankStatement,
   resolverStatusDivida,
@@ -188,6 +190,7 @@ export function FinancialView({
 }) {
   const [tab, setTab] = useViewTab('financial', FIN_TABS, initialTab);
   const [recordId, setRecordId] = useViewParam('registro');
+  const [cashMonth] = useViewParam('financial.caixaMes');
   const selectedRecord = data.transactions.find((row) => row.id === recordId);
   const linkedInstallment = !selectedRecord && tab === 'A receber' ? data.installments.find((row) => row.id === recordId) : undefined;
   const linkedDebt = !selectedRecord && tab === 'Dívidas e crédito' ? data.debts.find((row) => row.id === recordId) : undefined;
@@ -295,6 +298,13 @@ export function FinancialView({
   const [settlingSaving, setSettlingSaving] = useState(false);
   const [settlingError, setSettlingError] = useState<string | null>(null);
 
+  function openSettlement(transaction: FinancialTransaction) {
+    setSettlingTx(transaction);
+    setSettlingDate(todayStr);
+    setSettlingActor('Sócio');
+    setSettlingError(null);
+  }
+
   // Confirm Settle Debt Modal state
   const [settlingDebt, setSettlingDebt] = useState<Debt | null>(null);
   const [settlingDebtActor, setSettlingDebtActor] = useState<ActorRole>('Sócio');
@@ -328,11 +338,17 @@ export function FinancialView({
     () => calcularResumoFinanceiroPeriodo(data, todayStr),
     [data, todayStr],
   );
+  const cashMonthOffset = tab === 'Fluxo de caixa' && isValidISODate(cashMonth + '-01')
+    ? (Number(cashMonth.slice(0, 4)) - Number(todayStr.slice(0, 4))) * 12 +
+      Number(cashMonth.slice(5, 7)) - Number(todayStr.slice(5, 7))
+    : -1;
+  const forecastMonths = cashMonthOffset <= MAX_CASH_WARNING_MONTHS ? Math.max(5, cashMonthOffset + 1) : 5;
   const cashForecast = useMemo(
-    () => calcularPrevisaoCaixa(data, 5, todayStr),
-    [data, todayStr],
+    () => calcularPrevisaoCaixa(data, forecastMonths, todayStr),
+    [data, forecastMonths, todayStr],
   );
   const projection = cashForecast.meses;
+  const linkedCashMonth = cashMonthOffset >= 0 ? projection[cashMonthOffset] : undefined;
   const debtSummary = useMemo(() => calcularResumoDividas(data.debts), [data.debts]);
   const payrollSummary = useMemo(
     () => calcularResumoFolhaEquipe(data.employees, data.settings, todayStr),
@@ -1214,10 +1230,7 @@ export function FinancialView({
                   { key: 'payment', header: 'Pagamento', render: (row) => row.status === 'Pago'
                     ? formatDateBR(row.date)
                     : <button type="button" className="text-sm font-semibold text-[#1F3A5F] underline" onClick={() => {
-                        setSettlingTx(row);
-                        setSettlingDate(todayStr);
-                        setSettlingActor('Sócio');
-                        setSettlingError(null);
+                        openSettlement(row);
                       }}>Pagar</button> },
                 ]}
               />
@@ -1228,6 +1241,9 @@ export function FinancialView({
 
       {tab === 'Fluxo de caixa' && (
         <div className="flex flex-col gap-4">
+          {linkedCashMonth && <AlertNote tone="info" title={linkedCashMonth.rotulo}>
+            Saldo projetado sem funil · {formatBRL(linkedCashMonth.saldoProjetado)}
+          </AlertNote>}
           {cashForecast.mesesNegativos.length > 0 && (
             <AlertNote tone="bad" title="Alerta de caixa negativo projetado">
               Saldo projetado negativo nos meses:{' '}
@@ -1600,6 +1616,10 @@ export function FinancialView({
             <div><dt>Nota fiscal</dt><dd>{selectedRecord.invoiceStatus || 'Sem dados'}</dd></div>
             <div><dt>Forma</dt><dd>{selectedRecord.paymentMethod || 'Sem dados'}</dd></div>
           </dl>
+          {tab === 'A pagar' && selectedRecord.entryKind === 'expense' &&
+            (txStatus(selectedRecord) === 'A vencer' || txStatus(selectedRecord) === 'Em atraso') &&
+            <button type="button" className="justify-self-start font-semibold text-[#1F3A5F] underline"
+              onClick={() => { setRecordId(''); openSettlement(selectedRecord); }}>Pagar conta</button>}
           {invoiceActions(invoiceByTransaction.get(selectedRecord.id))}
           {selectedRecord.receiptFile ? <button type="button" className="justify-self-start font-semibold text-[#1F3A5F] underline"
             onClick={() => selectedRecord.receiptFile && downloadReceipt(selectedRecord.receiptFile)}>Baixar comprovante</button>

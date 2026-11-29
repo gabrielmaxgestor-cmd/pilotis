@@ -40,6 +40,51 @@ for (const width of [390, 1440]) {
       await expect(page.getByRole('heading', { name: 'Lançamentos recentes' })).toBeVisible();
     }
 
+    test('Hoje reúne pendências e abre pagamento, alocação e projeção', async ({ page }) => {
+      await page.clock.setFixedTime(new Date('2026-11-28T12:00:00Z'));
+      await page.goto('/tests/browser/index.html?today=reserve');
+      await navigation(page).getByRole('button', { name: width === 390 ? 'Início' : 'Hoje', exact: true }).click();
+      await expect(page.getByRole('heading', { name: 'Hoje', exact: true })).toBeVisible();
+      const overdue = page.getByText('Ajuste de vedação', { exact: true });
+      const upcoming = page.getByText('ASO · Marta do teste', { exact: true });
+      await expect(overdue).toBeVisible();
+      await expect(upcoming).toBeVisible();
+      const precedes = await overdue.evaluate((node) => Boolean(node.compareDocumentPosition(
+        [...document.querySelectorAll('li p')].find((row) => row.textContent === 'ASO · Marta do teste'),
+      ) & Node.DOCUMENT_POSITION_FOLLOWING));
+      expect(precedes).toBe(true);
+      await checkPageWidth(page);
+      await checkAccessibility(page);
+
+      await page.getByRole('button', { name: /Abrir pagamento.*Aluguel/ }).click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Pagar conta' }).click();
+      await expect(page.getByRole('dialog', { name: 'Confirmar pagamento' })).toBeVisible();
+      await page.goBack();
+
+      await page.getByRole('button', { name: 'Alocar etapa · Marta do teste' }).click();
+      const allocation = page.getByRole('dialog', { name: 'Alocar colaborador na semana' });
+      await expect(allocation.getByRole('combobox').first().locator('option:checked')).toHaveText(/Marta/);
+      await page.goBack();
+
+      await page.getByRole('button', { name: 'Atualizar capacitação · ASO · Marta do teste' }).click();
+      await expect(page.getByRole('dialog', { name: 'Atualizar segurança e capacitação' })).toBeVisible();
+      await page.goBack();
+
+      await page.getByRole('button', { name: /Ver fluxo de caixa.*dez/i }).click();
+      await expect(page.getByText(/Saldo projetado sem funil/)).toBeVisible();
+      await page.goto('/tests/browser/index.html?route=dashboard&today=reserve');
+      await expect(page.getByText(/Caixa projetado abaixo do mínimo/).first()).toBeVisible();
+
+      await page.goto('/tests/browser/index.html?route=settings&settings.aba=Caixa+mínimo&today=reserve');
+      await expect(page.getByRole('spinbutton', { name: /Caixa mínimo/ })).toHaveValue('10000');
+      await expect(page.getByRole('spinbutton', { name: /Meses de antecedência/ })).toHaveValue('1');
+
+      await page.goto('/tests/browser/index.html?route=today&today=paid');
+      await expect(page.getByRole('heading', { name: 'Hoje', exact: true })).toBeVisible();
+      await expect(page.getByRole('button', { name: /Abrir pagamento.*Aluguel/ })).toHaveCount(0);
+      await expect(page.getByText(/Caixa projetado abaixo do mínimo/)).toHaveCount(0);
+    });
+
     test('login e Dashboard vazio com navegação responsiva', async ({ page }) => {
       await page.goto('/');
       await expect(page.getByRole('button', { name: 'Entrar', exact: true })).toBeVisible();

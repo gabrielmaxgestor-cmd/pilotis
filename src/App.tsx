@@ -32,6 +32,7 @@ const ComplianceView = lazy(() =>
 const EmailActionView = lazy(() =>
   import('./modules/EmailActionView').then((m) => ({ default: m.EmailActionView }))
 );
+const TodayView = lazy(() => import('./modules/TodayView').then((m) => ({ default: m.TodayView })));
 const DashboardView = lazy(() =>
   import('./modules/DashboardView').then((m) => ({ default: m.DashboardView }))
 );
@@ -101,8 +102,14 @@ const INITIAL_DATA_STATE: PilotisDataState = {
   auditLogs: [],
 };
 
+const DASHBOARD_COLLECTIONS = new Set<string>([
+  'clients', 'quotes', 'projects', 'installments', 'stages', 'customerMaterials', 'transactions',
+  'debts', 'employees', 'allocations', 'settings', 'complianceItems', 'warrantyCalls',
+]);
+
 const ROUTE_TO_PATH: Record<AppRouteKey, string> = {
-  dashboard: '/',
+  today: '/',
+  dashboard: '/dashboard',
   ai: '/ia-operacional',
   financial: '/financeiro',
   reports: '/relatorios',
@@ -121,6 +128,8 @@ function parseRouteFromPathname(pathname: string): AppRouteKey {
   const normalized = pathname.replace(/\/+$/, '') || '/';
   switch (normalized) {
     case '/':
+    case '/hoje':
+      return 'today';
     case '/dashboard':
       return 'dashboard';
     case '/ia-operacional':
@@ -150,11 +159,12 @@ function parseRouteFromPathname(pathname: string): AppRouteKey {
     case '/login':
       return 'login';
     default:
-      return 'dashboard';
+      return 'today';
   }
 }
 
 const MOBILE_MODULE_TITLES: Record<ModuleKey, string> = {
+  today: 'Hoje',
   dashboard: 'Dashboard',
   ai: 'IA Operacional',
   financial: 'Financeiro',
@@ -184,7 +194,7 @@ function AuthenticatedShell({
 }) {
   const [route, setRoute] = useState<AppRouteKey>(() => {
     const parsed = parseRouteFromPathname(window.location.pathname);
-    return parsed === 'login' ? 'dashboard' : parsed;
+    return parsed === 'login' ? 'today' : parsed;
   });
 
   const [records, setData] = useState<PilotisDataState>(INITIAL_DATA_STATE);
@@ -210,17 +220,14 @@ function AuthenticatedShell({
     }
     const onPopState = () => {
       const parsed = parseRouteFromPathname(window.location.pathname);
-      setRoute(parsed === 'login' ? 'dashboard' : parsed);
+      setRoute(parsed === 'login' ? 'today' : parsed);
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
   useEffect(() => {
-    const dashboardPending = new Set([
-      'clients', 'quotes', 'projects', 'installments', 'stages', 'customerMaterials', 'transactions',
-      'debts', 'employees', 'allocations', 'settings', 'complianceItems', 'warrantyCalls',
-    ]);
+    const dashboardPending = new Set(DASHBOARD_COLLECTIONS);
     const historyPending = new Set<string>(HISTORY_COLLECTIONS);
     let historyFailed = false;
     setHistoryLoadState('loading');
@@ -250,7 +257,7 @@ function AuthenticatedShell({
         accountingFailed = true;
         setAccountingLoadState('failed');
       }
-      if (dashboardPending.has(key)) setDashboardLoadFailed(true);
+      if (DASHBOARD_COLLECTIONS.has(key)) setDashboardLoadFailed(true);
       else console.error('Falha ao sincronizar os registros de ' + key);
     });
     return () => {
@@ -270,7 +277,7 @@ function AuthenticatedShell({
       void onLogout();
       return;
     }
-    updateViewUrl({ registro: undefined, ...(subTab ? { [nextRoute + '.aba']: subTab } : {}), ...(Object.keys(selection).length ? { [nextRoute + '.arquivados']: undefined } : {}), ...selection },
+    updateViewUrl({ registro: undefined, 'financial.caixaMes': undefined, ...(subTab ? { [nextRoute + '.aba']: subTab } : {}), ...(Object.keys(selection).length ? { [nextRoute + '.arquivados']: undefined } : {}), ...selection },
       { path: ROUTE_TO_PATH[nextRoute] || '/', push: true });
     setRoute(nextRoute);
     window.scrollTo({ top: 0, behavior: 'auto' });
@@ -295,7 +302,7 @@ function AuthenticatedShell({
       <MobileTopBar
         onSearch={() => setSearchOpen(true)}
         title={getMobileTopTitle(route)}
-        onGoHome={() => navigateTo('dashboard')}
+        onGoHome={() => navigateTo('today')}
         onGoMore={() => navigateTo('more')}
       />
 
@@ -316,6 +323,9 @@ function AuthenticatedShell({
               onLogout={() => void onLogout()}
             />
           )}
+
+          {route === 'today' && <TodayView data={data} companyEmail={companyEmail} loading={!dashboardReady} loadFailed={dashboardLoadFailed}
+            onOpen={(target) => navigateTo(target.module, target.tab, target.params)} />}
 
           {route === 'dashboard' && (dashboardLoadFailed ? (
             <section role="alert" className="rounded-xl bg-white p-5">

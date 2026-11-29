@@ -1,3 +1,5 @@
+import { TodayView } from '../../src/modules/TodayView';
+import { TeamView } from '../../src/modules/TeamView';
 import { HistoryReportsView } from '../../src/modules/HistoryReportsView';
 import { ClientsQuotesView } from '../../src/modules/ClientsQuotesView';
 import { useState } from 'react';
@@ -29,7 +31,7 @@ function Fixture() {
   const params = useViewSearch();
   const route = (params.get('route') || 'dashboard') as AppRouteKey;
   const navigate = (next: AppRouteKey, tab?: string, selection: Record<string, string> = {}) =>
-    updateViewUrl({ route: next, registro: undefined, ...(tab ? { [next + '.aba']: tab } : {}), ...selection }, { push: true });
+    updateViewUrl({ route: next, registro: undefined, 'financial.caixaMes': undefined, ...(tab ? { [next + '.aba']: tab } : {}), ...selection }, { push: true });
   const [searchOpen, setSearchOpen] = useState(false);
   const showSearch = () => setSearchOpen(true);
   useGlobalSearchShortcut(searchOpen, showSearch);
@@ -83,8 +85,9 @@ function Fixture() {
   const fromMaterials = params.get('materials') === 'delayed';
   const fromWhatsApp = params.get('finance') === 'whatsapp';
   const fromAgenda = params.get('agenda') === 'events';
+  const todayScenario = params.get('today');
   const fromInvoices = params.get('invoices') === 'pending';
-  const agendaData: PilotisDataState = fromAgenda || fromMaterials || fromWhatsApp || fromInvoices ? {
+  const agendaData: PilotisDataState = fromAgenda || fromMaterials || fromWhatsApp || fromInvoices || todayScenario ? {
     ...planningData,
     projects: [...planningData.projects, {
       ...planningData.projects[0], id: 'closed', name: 'Obra encerrada', status: 'Concluída',
@@ -151,28 +154,42 @@ function Fixture() {
     settings: { invoiceIssuerUrl: 'https://example.invalid/emissor', invoiceAlertDays: 2 } as PilotisDataState['settings'],
     installments: [{ ...agendaData.installments[0], status: 'Recebida', receivedDate: '2026-11-20' }],
   } : data;
-  const finance = fromInvoices ? fiscalData : fromWhatsApp ? whatsappData : fromAgenda ? agendaData : params.get('finance') === 'charts' ? chartData : params.get('finance') === 'empty' ? data : financeData;
-  const title = route === 'financial' ? 'Financeiro' : route === 'planning' ? 'Obras'
+  const todayData: PilotisDataState = todayScenario ? {
+    ...agendaData,
+    settings: { cashMinimum: todayScenario === 'reserve' ? 10000 : 0, cashWarningMonths: 1 } as PilotisDataState['settings'],
+    employees: [{
+      id: 'today-employee', ownerUid: 'browser-test', createdBy: 'Sócio', updatedBy: 'Sócio', name: 'Marta do teste',
+      role: 'Construção', employmentType: 'CLT', startDate: '2026-11-01', asoExpiry: '2026-11-30',
+      baseSalary: 0, paymentMethod: '', currentProjectId: '', currentProjectName: '',
+      nr18Expiry: '', nr35Expiry: '', epiStatus: 'Em dia', onboardingStatus: 'Concluída', vacationPeriod: '',
+      vacationScheduled: '', occurrencesNote: '',
+    }],
+    transactions: agendaData.transactions.map((row) => todayScenario === 'paid' ? { ...row, status: 'Pago', isForecast: false } : row),
+  } : data;
+  const finance = todayScenario ? todayData : fromInvoices ? fiscalData : fromWhatsApp ? whatsappData : fromAgenda ? agendaData : params.get('finance') === 'charts' ? chartData : params.get('finance') === 'empty' ? data : financeData;
+  const title = route === 'today' ? 'Hoje' : route === 'financial' ? 'Financeiro' : route === 'planning' ? 'Obras'
      : route === 'settings' ? 'Configurações' : route === 'agenda' ? 'Agenda' : route === 'more' ? 'Mais' : 'Dashboard';
   return (
     <div className="min-h-screen flex flex-col md:flex-row bg-[#F6F5F2]">
       <Sidebar active={route} onSelect={navigate} onLogout={noAction} />
-      <MobileTopBar onSearch={showSearch} title={title} onGoHome={() => navigate('dashboard')} onGoMore={() => navigate('more')} />
+      <MobileTopBar onSearch={showSearch} title={title} onGoHome={() => navigate('today')} onGoMore={() => navigate('more')} />
       <main id="main-content" tabIndex={-1} className="flex-1 min-w-0 px-4 py-4 pb-24 md:px-8 md:py-6 md:pb-8 max-w-[1360px]">
         <div className="hidden md:flex md:justify-end"><SearchButton onClick={showSearch} /></div>
-        {route === 'dashboard' && <DashboardView data={fromInvoices ? fiscalData : materialsData} onNavigate={navigate}
+        {route === 'today' && <TodayView data={todayData} onOpen={(target) => navigate(target.module, target.tab, target.params)} />}
+        {route === 'dashboard' && <DashboardView data={todayScenario ? todayData : fromInvoices ? fiscalData : materialsData} onNavigate={navigate}
           onOpenProject={noAction} onOpenNewTransaction={() => { navigate('financial'); setNewExpense(true); }}
           onOpenNewQuote={noAction} />}
         {route === 'more' && <MaisView onSelect={navigate} onLogout={noAction} />}
         {route === 'agenda' && <AgendaView data={agendaData} onOpen={(target) => navigate(target.module, target.tab, target.params)} />}
-        {route === 'compliance' && <ComplianceView uid="browser-test" data={fromInvoices ? fiscalData : complianceData} />}
+        {route === 'compliance' && <ComplianceView uid="browser-test" data={todayScenario ? todayData : fromInvoices ? fiscalData : complianceData} />}
+        {route === 'team' && <TeamView uid="browser-test" data={todayData} />}
         {route === 'reports' && <HistoryReportsView data={params.get('history') === 'empty' ? data : chartData} />}
         {route === 'clients' && <ClientsQuotesView uid="browser-test" data={data} />}
         {route === 'financial' && <FinancialView uid="browser-test" data={finance} externalNewTxOpen={newExpense}
           onCloseExternalNewTx={() => setNewExpense(false)} />}
-        {route === 'planning' && <ProjectPlanningView uid="browser-test" data={fromMaterials ? materialsData : fromAgenda ? agendaData : planningData}
-          selectedProjectId={fromAgenda ? params.get('planning.obra') ?? '' : 'construction'} onSelectProject={noAction} />}
-        {route === 'settings' && <SettingsView uid="browser-test" data={data} initialTab="Importar dados" />}
+        {route === 'planning' && <ProjectPlanningView uid="browser-test" data={todayScenario ? todayData : fromMaterials ? materialsData : fromAgenda ? agendaData : planningData}
+          selectedProjectId={fromAgenda || todayScenario ? params.get('planning.obra') ?? '' : 'construction'} onSelectProject={noAction} />}
+        {route === 'settings' && <SettingsView uid="browser-test" data={todayScenario ? todayData : data} initialTab={params.get('settings.aba') || 'Importar dados'} />}
       </main>
       <MobileNav active={route} onSelect={navigate} />
       {searchOpen && <GlobalSearch data={financeData} onClose={() => setSearchOpen(false)} onSelect={(result) => {

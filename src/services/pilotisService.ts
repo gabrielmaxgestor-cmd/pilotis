@@ -1,3 +1,4 @@
+import { validCashMinimum, validCashWarningMonths } from '../domain/cashWarnings';
 import { validNoticePreferences } from '../domain/externalNotices';
 import { resolveReceiptInvoiceTarget, safeInvoiceUrl } from '../domain/receiptInvoices';
 import { prepareComplianceDraft, type ComplianceDraft } from '../domain/complianceAttachments';
@@ -137,6 +138,8 @@ const FINANCIAL_AUDIT_FIELDS: Record<string, FinancialAuditFieldMeta> = {
   vacationRate: { label: 'Férias', format: 'pct' },
   thirteenthRate: { label: '13º salário', format: 'pct' },
   targetMarginPct: { label: 'Meta de margem', format: 'pct' },
+  cashMinimum: { label: 'Caixa mínimo', format: 'brl' },
+  cashWarningMonths: { label: 'Meses de antecedência', format: 'text' },
   addendaTotalValue: { label: 'Total em aditivos', format: 'brl' },
   contractSignStatus: { label: 'Assinatura do contrato', format: 'text' },
   version: { label: 'Versão do orçamento', format: 'text' },
@@ -446,6 +449,10 @@ export async function upsertCompanySettings(
 ): Promise<void> {
   const ref = doc(db, 'companySettings', uid);
   const auditRef = doc(db, 'auditLogs', generateId('aud'));
+  if ((data.cashMinimum !== undefined && !validCashMinimum(data.cashMinimum)) ||
+    (data.cashWarningMonths !== undefined && !validCashWarningMonths(data.cashWarningMonths))) {
+    throw new Error('Confira o valor do caixa mínimo e os meses de antecedência.');
+  }
   if (data.noticePreferences !== undefined && !validNoticePreferences(data.noticePreferences)) {
     throw new Error('Confira as preferências de avisos externos.');
   }
@@ -482,6 +489,8 @@ export async function upsertCompanySettings(
         ...(data.noticePreferences ? { noticePreferences: data.noticePreferences } : {}),
         ...(data.invoiceIssuerUrl !== undefined ? { invoiceIssuerUrl: data.invoiceIssuerUrl } : {}),
         ...(data.invoiceAlertDays !== undefined ? { invoiceAlertDays: data.invoiceAlertDays } : {}),
+        ...(data.cashMinimum !== undefined ? { cashMinimum: data.cashMinimum } : {}),
+        ...(data.cashWarningMonths !== undefined ? { cashWarningMonths: data.cashWarningMonths } : {}),
         inssRate: data.inssRate ?? 0,
         fgtsRate: data.fgtsRate ?? 0,
         vacationRate: data.vacationRate ?? 0,
@@ -496,6 +505,12 @@ export async function upsertCompanySettings(
       };
       batch.set(ref, initialSettings);
       afterValue = `Empresa: ${initialSettings.companyName}`;
+      const diff = buildRecordDiff('companySettings', {}, data as Record<string, unknown>);
+      if (data.cashMinimum !== undefined || data.cashWarningMonths !== undefined) {
+        summary = 'Parâmetros financeiros e encargos atualizados';
+        beforeValue = diff?.before ?? '';
+        afterValue = diff?.after ?? afterValue;
+      }
     } else {
       const diff = buildRecordDiff(
         'companySettings',

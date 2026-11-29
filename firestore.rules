@@ -108,7 +108,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerUid', 'companyName', 'cnpj', 'fiscalAddress', 'city', 'email', 'phone',
           'accentColor', 'logoDataUrl', 'pdfShowLogo', 'popPdfHeader', 'popPdfFooter', 'whatsappTemplates', 'invoiceIssuerUrl', 'invoiceAlertDays', 'noticePreferences', 'inssRate', 'fgtsRate', 'vacationRate',
-          'thirteenthRate', 'targetMarginPct', 'taxParamsEffectiveDate', 'taxParamsSource',
+          'cashMinimum', 'cashWarningMonths', 'thirteenthRate', 'targetMarginPct', 'taxParamsEffectiveDate', 'taxParamsSource',
           'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
         ])
         && hasAuditFields(data)
@@ -128,6 +128,8 @@ service cloud.firestore {
           (data.invoiceIssuerUrl == '' || data.invoiceIssuerUrl.matches('^https://[^[:space:]]+$'))))
         && (!('noticePreferences' in data) || validNoticePreferences(data.noticePreferences))
         && (!('invoiceAlertDays' in data) || (data.invoiceAlertDays is int && data.invoiceAlertDays >= 0 && data.invoiceAlertDays <= 365))
+        && (!('cashMinimum' in data) || (isValidNonNegNum(data.cashMinimum) && data.cashMinimum <= 1000000000000))
+        && (!('cashWarningMonths' in data) || (data.cashWarningMonths is int && data.cashWarningMonths >= 1 && data.cashWarningMonths <= 12))
         && (!('inssRate' in data) || isValidNonNegNum(data.inssRate))
         && (!('fgtsRate' in data) || isValidNonNegNum(data.fgtsRate))
         && (!('vacationRate' in data) || isValidNonNegNum(data.vacationRate))

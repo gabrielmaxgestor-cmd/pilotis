@@ -2,6 +2,7 @@ import {
   Building2,
   ChartNoAxesCombined,
   CalendarDays,
+  CalendarCheck,
   ClipboardList,
   DollarSign,
   HardHat,
@@ -21,6 +22,7 @@ export const NAV_ITEMS: Array<{
   label: string;
   icon: typeof LayoutGrid;
 }> = [
+  { key: 'today', label: 'Hoje', icon: CalendarCheck },
   { key: 'dashboard', label: 'Dashboard', icon: LayoutGrid },
   { key: 'ai', label: 'IA Operacional', icon: Sparkles },
   { key: 'financial', label: 'Financeiro', icon: DollarSign },
@@ -67,7 +69,7 @@ export function Sidebar({
       <div>
         <button
           type="button"
-          onClick={() => onSelect('dashboard')}
+          onClick={() => onSelect('today')}
           className="flex items-center gap-3 px-2 mb-6 w-full text-left rounded-[8px] cursor-pointer"
         >
           {hasLogo ? (

@@ -1,4 +1,4 @@
-import { CalendarDays, ChartNoAxesCombined, ChevronRight, ClipboardList, HardHat, LogOut, Settings, ShieldCheck, Sparkles } from 'lucide-react';
+import { CalendarDays, ChartNoAxesCombined, ChevronRight, ClipboardList, HardHat, LayoutGrid, LogOut, Settings, ShieldCheck, Sparkles } from 'lucide-react';
 import { Badge, Card, PageHeader } from '../components/ui/PilotisUI';
 import type { AppRouteKey } from '../components/ui/Sidebar';
 
@@ -15,6 +15,7 @@ export function MaisView({
     description: string;
     icon: typeof Sparkles;
   }> = [
+    { key: 'dashboard', label: 'Dashboard', description: 'Indicadores e previsão de caixa', icon: LayoutGrid },
     {
       key: 'agenda',
       label: 'Agenda',
