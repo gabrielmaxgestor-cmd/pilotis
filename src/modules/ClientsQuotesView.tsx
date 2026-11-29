@@ -1,3 +1,4 @@
+import { reportProjectHistory } from '../domain/historyReports';
 import { WhatsAppHistory } from './clients/WhatsAppHistory';
 import { RecordLifecycleButton } from '../components/ui/ArchivedRecords';
 import { useMemo, useState } from 'react';
@@ -92,11 +93,13 @@ export function ClientsQuotesView({
   onCloseExternalNewQuote,
   onProjectCreated,
   onNavigateToReceivables,
+  pricingLoadState = 'ready',
 }: {
   uid: string;
   data: PilotisDataState;
   companyEmail?: string | null;
   initialTab?: string;
+  pricingLoadState?: 'loading' | 'ready' | 'failed';
   externalNewQuoteOpen?: boolean;
   onCloseExternalNewQuote?: () => void;
   onProjectCreated?: (projectId: string) => void;
@@ -1989,6 +1992,8 @@ export function ClientsQuotesView({
 
       {/* MODAL: ORÇAMENTO (Novo / Editar / Nova versão / Simulador) */}
       <QuoteEditorModal
+        pricingHistory={isQuoteModalOpen && pricingLoadState === 'ready' ? reportProjectHistory(data) : []}
+        pricingLoadState={pricingLoadState}
         open={isQuoteModalOpen}
         onClose={closeQuoteModal}
         uid={uid}

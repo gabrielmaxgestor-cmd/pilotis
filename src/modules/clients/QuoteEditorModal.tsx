@@ -1,3 +1,5 @@
+import { QuotePricingSuggestion } from './QuotePricingSuggestion';
+import type { ProjectHistory } from '../../domain/historyReports';
 import { useEffect, useMemo, useState } from 'react';
 import {
   Button,
@@ -52,6 +54,8 @@ export function QuoteEditorModal({
   uid,
   editingQuote,
   preselectedClientId,
+  pricingHistory = [],
+  pricingLoadState,
   clients,
   quotesCount,
   employees,
@@ -64,6 +68,8 @@ export function QuoteEditorModal({
   uid: string;
   editingQuote: Quote | null;
   preselectedClientId?: string;
+  pricingHistory?: ProjectHistory;
+  pricingLoadState?: 'loading' | 'ready' | 'failed';
   clients: Client[];
   quotesCount: number;
   employees: Employee[];
@@ -589,6 +595,9 @@ export function QuoteEditorModal({
             placeholder="Descreva padrão construtivo, número de pavimentos e observações técnicas."
           />
         </div>
+
+        <QuotePricingSuggestion history={pricingHistory} type={type} margin={totalNum > 0 ? comp.margemPct : null}
+          target={settings?.targetMarginPct} directCosts={comp.custosDiretos} loadState={pricingLoadState} />
 
         {/* Composição de custos + Margem */}
         <div className="bg-white border border-[#E4E1DA] rounded-[12px] p-4 flex flex-col gap-3">

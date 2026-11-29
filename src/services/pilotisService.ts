@@ -295,6 +295,10 @@ export function subscribePilotisCollections(
   };
 }
 
+function quoteClosed(status: unknown) {
+  return status === 'Ganho' || status === 'Perdido';
+}
+
 export async function createRecord<T extends Record<string, unknown>>(
   collectionName: string,
   uid: string,
@@ -310,6 +314,7 @@ export async function createRecord<T extends Record<string, unknown>>(
     const batch = writeBatch(db);
     batch.set(ref, {
       ...payload,
+      ...(collectionName === 'quotes' && quoteClosed(payload.status) ? { closedOn: planningTodayISO() } : {}),
       ownerUid: uid,
       createdBy: actor,
       updatedBy: actor,
@@ -351,8 +356,10 @@ export async function updateRecord<T extends Record<string, unknown>>(
       const current = snapshot.data();
       if (!snapshot.exists() || current?.ownerUid !== uid) throw new Error('Registro indisponível.');
 
-      const diff = buildRecordDiff(collectionName, current, payload, true);
-      tx.update(ref, { ...payload, updatedBy: actor, updatedAt: serverTimestamp() });
+      const changes = collectionName === 'quotes' && payload.status !== undefined && payload.status !== current.status
+        ? { ...payload, closedOn: quoteClosed(payload.status) ? planningTodayISO() : '' } : payload;
+      const diff = buildRecordDiff(collectionName, current, changes, true);
+      tx.update(ref, { ...changes, updatedBy: actor, updatedAt: serverTimestamp() });
       tx.set(auditRef, {
         ownerUid: uid,
         registeredBy: actor,
@@ -363,7 +370,7 @@ export async function updateRecord<T extends Record<string, unknown>>(
         afterValue: clampStr(diff?.after ?? (afterValue || auditSummary), AUDIT_TEXT_LIMIT),
         createdAt: serverTimestamp(),
       });
-      return prepareEditUndo(uid, actor, [{ ref, before: current, after: payload }]);
+      return prepareEditUndo(uid, actor, [{ ref, before: current, after: changes }]);
     });
     publishEditUndo(undo);
   } catch (err) {

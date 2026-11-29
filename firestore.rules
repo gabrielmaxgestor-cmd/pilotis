@@ -165,7 +165,7 @@ service cloud.firestore {
           'ownerUid', 'code', 'clientId', 'clientName', 'title', 'type', 'city', 'areaM2',
           'estimatedMonths', 'validityDays', 'description', 'origin', 'laborCost', 'subcontractCost',
           'equipmentCost', 'bdiCost', 'taxCost', 'pricingMarginPct', 'totalValue', 'downPaymentPct', 'installmentsCount',
-          'probabilityPct', 'status', 'discardReason', 'lossReason', 'version', 'versionHistory',
+          'probabilityPct', 'status', 'discardReason', 'lossReason', 'closedOn', 'version', 'versionHistory',
           'contractSignStatus', 'contractSignedAt', 'contractAddenda', 'addendaTotalValue',
           'projectId', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt', 'archive', 'archiveAuditId'
         ])
@@ -194,6 +194,7 @@ service cloud.firestore {
         && (isValidNonNegNum(data.get('probabilityPct', 0)) && data.get('probabilityPct', 0) <= 100)
         && isValidStr(data.get('discardReason', ''), 300)
         && isValidStr(data.get('lossReason', ''), 300)
+        && (!('closedOn' in data) || validMaterialDate(data.closedOn))
         && isValidStr(data.get('version', ''), 20)
         && (!('versionHistory' in data) || isValidStringList(data.versionHistory, 30, 400))
         && (!('contractSignStatus' in data) || data.contractSignStatus in ['Não gerado', 'Aguardando assinatura', 'Assinado pelo cliente', 'Assinado pelas partes'])

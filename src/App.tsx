@@ -1,3 +1,4 @@
+import { HISTORY_COLLECTIONS } from './domain/historyReports';
 import { ACCOUNTING_COLLECTIONS } from './domain/accountingPackage';
 /**
  * @license
@@ -49,6 +50,7 @@ const PopsView = lazy(() =>
 const ProjectPlanningView = lazy(() =>
   import('./modules/ProjectPlanningView').then((m) => ({ default: m.ProjectPlanningView }))
 );
+const HistoryReportsView = lazy(() => import('./modules/HistoryReportsView').then((m) => ({ default: m.HistoryReportsView })));
 const SettingsView = lazy(() =>
   import('./modules/SettingsView').then((m) => ({ default: m.SettingsView }))
 );
@@ -103,6 +105,7 @@ const ROUTE_TO_PATH: Record<AppRouteKey, string> = {
   dashboard: '/',
   ai: '/ia-operacional',
   financial: '/financeiro',
+  reports: '/relatorios',
   agenda: '/agenda',
   clients: '/clientes',
   planning: '/obras',
@@ -136,6 +139,8 @@ function parseRouteFromPathname(pathname: string): AppRouteKey {
       return 'team';
     case '/pops':
       return 'pops';
+    case '/relatorios':
+      return 'reports';
     case '/conformidade':
       return 'compliance';
     case '/configuracoes':
@@ -153,6 +158,7 @@ const MOBILE_MODULE_TITLES: Record<ModuleKey, string> = {
   dashboard: 'Dashboard',
   ai: 'IA Operacional',
   financial: 'Financeiro',
+  reports: 'Relatórios',
   agenda: 'Agenda',
   clients: 'Clientes e Orçamentos',
   planning: 'Obras',
@@ -184,6 +190,7 @@ function AuthenticatedShell({
   const [records, setData] = useState<PilotisDataState>(INITIAL_DATA_STATE);
   const data = useMemo(() => activePilotisData(records), [records]);
   const [dashboardReady, setDashboardReady] = useState(false);
+  const [historyLoadState, setHistoryLoadState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [dashboardLoadFailed, setDashboardLoadFailed] = useState(false);
   const [accountingLoadState, setAccountingLoadState] = useState<'loading' | 'failed' | 'ready'>('loading');
   const [selectedProjectId, setSelectedProjectId] = useViewParam('planning.obra');
@@ -214,10 +221,17 @@ function AuthenticatedShell({
       'clients', 'quotes', 'projects', 'installments', 'stages', 'customerMaterials', 'transactions',
       'debts', 'employees', 'allocations', 'settings', 'complianceItems', 'warrantyCalls',
     ]);
+    const historyPending = new Set<string>(HISTORY_COLLECTIONS);
+    let historyFailed = false;
+    setHistoryLoadState('loading');
     const accountingPending = new Set<string>(ACCOUNTING_COLLECTIONS);
     let accountingFailed = false;
     setAccountingLoadState('loading');
     const unsub = subscribePilotisCollections(uid, (partial) => {
+      if (historyPending.size) {
+        Object.keys(partial).forEach((name) => historyPending.delete(name));
+        if (!historyPending.size && !historyFailed) setHistoryLoadState('ready');
+      }
       if (accountingPending.size) {
         Object.keys(partial).forEach((name) => accountingPending.delete(name));
         if (!accountingPending.size && !accountingFailed) setAccountingLoadState('ready');
@@ -228,6 +242,10 @@ function AuthenticatedShell({
         if (!dashboardPending.size) setDashboardReady(true);
       }
     }, (key) => {
+      if (HISTORY_COLLECTIONS.some((name) => name === key)) {
+        historyFailed = true;
+        setHistoryLoadState('failed');
+      }
       if (ACCOUNTING_COLLECTIONS.some((name) => name === key)) {
         accountingFailed = true;
         setAccountingLoadState('failed');
@@ -336,6 +354,8 @@ function AuthenticatedShell({
               onOpen={(target) => navigateTo(target.module, target.tab, target.params)} />
           )}
 
+          {route === 'reports' && <HistoryReportsView data={data} companyEmail={companyEmail} loadState={historyLoadState} />}
+
           {route === 'financial' && (
             <FinancialView
               uid={uid}
@@ -352,6 +372,7 @@ function AuthenticatedShell({
             <ClientsQuotesView
               uid={uid}
               data={data}
+              pricingLoadState={historyLoadState}
               companyEmail={companyEmail}
               initialTab={query.get('clients.aba') ?? undefined}
               externalNewQuoteOpen={externalNewQuoteOpen}

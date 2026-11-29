@@ -105,6 +105,34 @@ for (const width of [390, 1440]) {
       expect(submitted).toMatchObject({ number: '0008', issuedDate: '2026-11-28', url: 'https://example.invalid/nota/8' });
     });
 
+    test('Relatórios abre pelo menu, exporta e identifica histórico insuficiente no orçamento', async ({ page }) => {
+      await page.goto('/tests/browser/index.html');
+      if (width === 390) {
+        await navigation(page).getByRole('button', { name: 'Mais' }).click();
+        await page.getByRole('button', { name: /Relatórios Margens/ }).click();
+      } else await navigation(page).getByRole('button', { name: 'Relatórios' }).click();
+      await expect(page.getByRole('heading', { name: 'Relatórios', exact: true })).toBeVisible();
+      await expect(page.locator(':text-is("Obra contratada"):visible').first()).toBeVisible();
+      await checkPageWidth(page);
+      await checkAccessibility(page);
+      let download = page.waitForEvent('download');
+      await page.getByRole('button', { name: 'Exportar PDF' }).click();
+      let file = await download;
+      expect((await readFile(await file.path())).subarray(0, 8).toString()).toBe('%PDF-1.4');
+      await page.getByRole('tab', { name: 'Funil', exact: true }).click();
+      download = page.waitForEvent('download');
+      await page.getByRole('button', { name: 'Exportar planilha' }).click();
+      file = await download;
+      const book = unzipSync(new Uint8Array(await readFile(await file.path())));
+      expect(strFromU8(book['xl/workbook.xml'])).toContain('Motivos de perda');
+
+      await page.goto('/tests/browser/index.html?route=clients');
+      await page.getByRole('button', { name: 'Novo orçamento' }).first().click();
+      const modal = page.getByRole('dialog');
+      await expect(modal.getByText('Sugestão de BDI e margem', { exact: true })).toBeVisible();
+      await expect(modal.getByText('Histórico insuficiente', { exact: true })).toBeVisible();
+    });
+
     test('Financeiro gera ZIP com planilha e CSVs mesmo em período sem dados', async ({ page }) => {
       await page.route((url) => url.pathname === '/src/services/pilotisService.ts', async (route) => {
         const response = await route.fetch();

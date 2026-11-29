@@ -85,6 +85,14 @@ No planejamento da obra, abra **Relatórios**, escolha o mês e selecione as fot
 
 O servidor grava o PDF em `projects/{projectId}/workReports/{reportId}/pdf` e as aprovações em `projects/{projectId}/clientApprovals`. O link de leitura vale 30 dias, pode ser revogado e é resolvido pelo hash do token em `workReportShares`. Após enviar o PDF ou o link ao cliente, confirme em **Registrar envio**. Geração, gestão de links e confirmação de envio ficam na auditoria. Abertura de links exige o backend publicado. Quando as fotos estão no Firebase Storage, a conta de serviço do Cloud Run precisa de acesso de leitura aos objetos do diário.
 
+## Relatórios e precificação
+
+O menu **Relatórios**, também disponível em **Mais** no celular, reúne margens por obra, margens por tipo e indicadores do funil. Cada aba exporta PDF e Excel. As margens seguem o DRE do Financeiro, inclusive o consolidado de obras encerradas e as correções por estorno. As médias por tipo têm o mesmo peso para cada obra com dados. A dispersão usa o desvio padrão amostral em pontos percentuais.
+
+A sugestão no orçamento exige pelo menos três obras encerradas do mesmo tipo com área do orçamento vinculado, receita e custo realizados. Ela mostra a média dos custos por m² e por categoria, a margem média e uma referência de BDI baseada no custo indireto registrado no DRE dividido pelo custo direto real. O sistema compara a margem da proposta à meta da empresa e à média histórica, quando disponível.
+
+O funil usa a mesma taxa de conversão de Clientes e Orçamentos. O ticket médio usa o valor original dos orçamentos ganhos. O tempo médio considera ganhos com datas de criação e fechamento. Para os registros anteriores, a data de confirmação é usada quando há uma obra vinculada com data registrada. A origem mais lucrativa usa o resultado real acumulado das obras encerradas.
+
 ## Avisos externos
 
 Em **Configurações → Avisos externos**, habilite cada canal, selecione os tipos, informe a antecedência e defina o horário do resumo em Brasília. Os canais começam desativados. O e-mail diário reúne apenas avisos novos. O push é reservado para itens vencidos, vencimentos até amanhã e caixa negativo. Cada vencimento é registrado uma vez por canal e, no push, por aparelho. Os avisos contêm título genérico e link para o Pilotis.

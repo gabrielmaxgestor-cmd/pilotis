@@ -1,5 +1,6 @@
 import {
   Building2,
+  ChartNoAxesCombined,
   CalendarDays,
   ClipboardList,
   DollarSign,
@@ -23,6 +24,7 @@ export const NAV_ITEMS: Array<{
   { key: 'dashboard', label: 'Dashboard', icon: LayoutGrid },
   { key: 'ai', label: 'IA Operacional', icon: Sparkles },
   { key: 'financial', label: 'Financeiro', icon: DollarSign },
+  { key: 'reports', label: 'Relatórios', icon: ChartNoAxesCombined },
   { key: 'agenda', label: 'Agenda', icon: CalendarDays },
   { key: 'clients', label: 'Clientes e Orçamentos', icon: Users },
   { key: 'planning', label: 'Planejamento de Obras', icon: Building2 },

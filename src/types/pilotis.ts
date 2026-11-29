@@ -7,6 +7,7 @@ export type ModuleKey =
   | 'dashboard'
   | 'ai'
   | 'financial'
+  | 'reports'
   | 'agenda'
   | 'clients'
   | 'planning'
@@ -112,6 +113,7 @@ export interface Quote extends AuditMeta, ArchiveMeta {
   installmentsCount: number;
   probabilityPct: number;
   status: QuoteStatus;
+  closedOn?: string;
   discardReason: string;
   lossReason?: string;
   version?: string;

@@ -1,4 +1,4 @@
-import { CalendarDays, ChevronRight, ClipboardList, HardHat, LogOut, Settings, ShieldCheck, Sparkles } from 'lucide-react';
+import { CalendarDays, ChartNoAxesCombined, ChevronRight, ClipboardList, HardHat, LogOut, Settings, ShieldCheck, Sparkles } from 'lucide-react';
 import { Badge, Card, PageHeader } from '../components/ui/PilotisUI';
 import type { AppRouteKey } from '../components/ui/Sidebar';
 
@@ -20,6 +20,12 @@ export function MaisView({
       label: 'Agenda',
       description: 'Vencimentos, prazos, férias e garantias',
       icon: CalendarDays,
+    },
+    {
+      key: 'reports',
+      label: 'Relatórios',
+      description: 'Margens, custos históricos e desempenho do funil',
+      icon: ChartNoAxesCombined,
     },
     {
       key: 'ai',

@@ -1,3 +1,5 @@
+import { HistoryReportsView } from '../../src/modules/HistoryReportsView';
+import { ClientsQuotesView } from '../../src/modules/ClientsQuotesView';
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Sidebar, type AppRouteKey } from '../../src/components/ui/Sidebar';
@@ -164,6 +166,8 @@ function Fixture() {
         {route === 'more' && <MaisView onSelect={navigate} onLogout={noAction} />}
         {route === 'agenda' && <AgendaView data={agendaData} onOpen={(target) => navigate(target.module, target.tab, target.params)} />}
         {route === 'compliance' && <ComplianceView uid="browser-test" data={fromInvoices ? fiscalData : complianceData} />}
+        {route === 'reports' && <HistoryReportsView data={params.get('history') === 'empty' ? data : chartData} />}
+        {route === 'clients' && <ClientsQuotesView uid="browser-test" data={data} />}
         {route === 'financial' && <FinancialView uid="browser-test" data={finance} externalNewTxOpen={newExpense}
           onCloseExternalNewTx={() => setNewExpense(false)} />}
         {route === 'planning' && <ProjectPlanningView uid="browser-test" data={fromMaterials ? materialsData : fromAgenda ? agendaData : planningData}
