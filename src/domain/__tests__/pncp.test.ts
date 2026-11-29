@@ -26,7 +26,8 @@ test('consulta PNCP valida a conta, mapeia filtros e prazos, pagina e reutiliza 
       urls.push(url);
       if (url.hostname === 'servicodados.ibge.gov.br') return Response.json([{ id: 3306107, nome: 'Valença' }]);
       assert.equal(url.origin + url.pathname, 'https://pncp.gov.br/api/consulta/v1/contratacoes/proposta');
-      if (url.searchParams.get('codigoModalidadeContratacao') === '5') return new Response(null, { status: 204 });
+      assert.equal(url.searchParams.has('codigoModalidadeContratacao'), false);
+      if (url.searchParams.get('uf') === 'SP') return new Response(null, { status: 204 });
       return Response.json({
         data: [notice, { ...notice, numeroControlePNCP: '12345678000123-1-000002/2027', objetoCompra: 'Arte' },
           { ...notice, numeroControlePNCP: '12345678000123-1-000003/2027', valorTotalEstimado: 0 },
@@ -40,7 +41,7 @@ test('consulta PNCP valida a conta, mapeia filtros e prazos, pagina e reutiliza 
   await new Promise<void>((resolve, reject) => listener.once('listening', resolve).once('error', reject));
   context.after(() => new Promise<void>((resolve) => listener.close(() => resolve())));
   const baseUrl = 'http://127.0.0.1:' + (listener.address() as AddressInfo).port + '/api/pncp/';
-  const filter = { keywords: 'reforma, construcao', locations: 'RJ:3306107', minValue: 200000, maxValue: 300000 };
+  const filter = { keywords: 'reforma, construcao', locations: 'RJ:3306107,SP', minValue: 200000, maxValue: 300000 };
   const post = (body: object, token = 'authorized') => fetch(baseUrl + 'search', { method: 'POST',
     headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   assert.equal((await post({ filter, page: 1 }, 'unverified')).status, 401);
@@ -56,23 +57,23 @@ test('consulta PNCP valida a conta, mapeia filtros e prazos, pagina e reutiliza 
   assert.equal(page.items[0].estimatedValue, 240000);
   assert.equal(pncpNoticeLink(number), 'https://pncp.gov.br/app/editais/12345678000123/2027/1');
   assert.equal(tenderDeadlineText(page.items[0].closingDate, page.items[0].closingTime), '22/01/2027 às 17:45');
-  assert.equal(urls.length, 4);
+  assert.equal(urls.length, 2);
+  assert.deepEqual(urls.map((url) => url.searchParams.get('uf')), ['RJ', 'SP']);
   for (const url of urls) {
-    assert.equal(url.searchParams.get('uf'), 'RJ');
-    assert.equal(url.searchParams.get('codigoMunicipioIbge'), '3306107');
+    assert.equal(url.searchParams.get('codigoMunicipioIbge'), url.searchParams.get('uf') === 'RJ' ? '3306107' : null);
     assert.equal(url.searchParams.get('dataFinal'), '20270302');
     assert.equal(url.searchParams.get('tamanhoPagina'), '50');
   }
   const withoutRange = await (await post({ filter: { ...filter, minValue: null, maxValue: null }, page: 1 })).json();
   assert.equal(withoutRange.items.length, 2);
   assert.equal(withoutRange.items.find((row) => row.number.endsWith('000003/2027')).estimatedValue, null);
-  assert.equal(urls.length, 4, 'Filtros de palavra-chave e valor reaproveitam a mesma página externa');
+  assert.equal(urls.length, 2, 'Filtros de palavra-chave e valor reaproveitam a mesma página externa');
   const nextPage = await (await post({ filter, page: 2 })).json();
   assert.equal(nextPage.more, false);
-  assert.equal(urls.length, 8);
+  assert.equal(urls.length, 4);
   now += 10 * 60_000 + 100;
   await post({ filter, page: 1 });
-  assert.equal(urls.length, 12);
+  assert.equal(urls.length, 6);
   const municipality = await fetch(baseUrl + 'municipalities?uf=RJ', { headers: { Authorization: 'Bearer authorized' } });
   assert.deepEqual(await municipality.json(), { items: [{ id: '3306107', name: 'Valença' }] });
 });

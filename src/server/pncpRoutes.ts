@@ -8,7 +8,6 @@ import { planningTodayISO } from '../domain/pilotisAdapters.ts';
 
 const PNCP = 'https://pncp.gov.br/api/consulta/v1/contratacoes/proposta';
 const IBGE = 'https://servicodados.ibge.gov.br/api/v1/localidades/estados/';
-const MODALITIES = [4, 5, 6, 7] as const;
 const PAGE_SIZE = 50;
 const PROPOSAL_DAYS = 60;
 const UPSTREAM_TIMEOUT_MS = 20_000;
@@ -129,13 +128,12 @@ export function createPncpRouter(options: Options) {
     const endDate = addDaysISO(today, PROPOSAL_DAYS).replaceAll('-', '');
     const scopes = filter.locations.split(',');
     const locations = scopes.filter((code) => !code.includes(':') || !scopes.includes(code.slice(0, 2)));
-    const urls = locations.flatMap((code) => MODALITIES.map((modality) => {
+    const urls = locations.map((code) => {
       const [state, municipality] = code.split(':');
-      const params = new URLSearchParams({ dataFinal: endDate, codigoModalidadeContratacao: String(modality),
-        uf: state, pagina: String(page), tamanhoPagina: String(PAGE_SIZE) });
+      const params = new URLSearchParams({ dataFinal: endDate, uf: state, pagina: String(page), tamanhoPagina: String(PAGE_SIZE) });
       if (municipality) params.set('codigoMunicipioIbge', municipality);
       return PNCP + '?' + params.toString();
-    }));
+    });
     const items = new Map<string, PncpNotice>();
     let more = false;
     let failed = 0;

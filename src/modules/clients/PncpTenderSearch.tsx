@@ -130,7 +130,7 @@ export function PncpTenderSearch({ uid, tenders }: { uid: string; tenders: Tende
   const activeSearch = searches.find((row) => row.id === selected?.id) || selected;
   return <Card className="min-w-0 lg:col-span-3" title="Buscar editais no PNCP"
     actions={<Button size="sm" onClick={() => openSearch()} disabled={loadState !== 'ready' || searches.length >= SAVED_PNCP_SEARCH_LIMIT}>Nova busca</Button>}>
-    <p className="text-sm text-[#424D5D]">Concorrências e pregões com prazo para propostas nos próximos 60 dias. As localidades são as informadas pelo órgão no PNCP.</p>
+    <p className="text-sm text-[#424D5D]">Editais com prazo para propostas nos próximos 60 dias. As localidades são as informadas pelo órgão no PNCP. Horários de Brasília.</p>
     {loadState === 'loading' && <p role="status" className="text-sm">Carregando buscas salvas…</p>}
     {loadState === 'failed' && <p role="alert" className="text-sm text-[#B42318]">Não foi possível carregar as buscas salvas.</p>}
     {loadState === 'ready' && !searches.length && !activeSearch && <p className="text-sm text-[#424D5D]">Nenhuma busca salva.</p>}
@@ -163,7 +163,7 @@ export function PncpTenderSearch({ uid, tenders }: { uid: string; tenders: Tende
             onClick={() => void runSearch(result.search, result.number + 1)}>Próxima página no PNCP</Button>}
         </div>
       </div>
-      {result.page.incomplete && <p role="status" className="text-sm text-[#8A5200]">Consulta parcial. Algumas localidades ou modalidades não responderam. Consulte a busca novamente.</p>}
+      {result.page.incomplete && <p role="status" className="text-sm text-[#8A5200]">Consulta parcial. Algumas localidades não responderam. Consulte a busca novamente.</p>}
       {result.page.limited && <p className="text-sm text-[#8A5200]">Limite de páginas desta busca atingido. Refine a localidade para consultar uma área menor.</p>}
       <DataList caption="Editais encontrados no PNCP" rows={result.page.items} keyExtractor={(row) => row.number}
         emptyTitle="Nenhum edital neste recorte" emptyDescription={result.page.more ? 'Continue na próxima página para verificar outros editais.' : 'Revise as palavras-chave, as localidades ou a faixa de valores.'}

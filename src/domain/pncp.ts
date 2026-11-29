@@ -4,7 +4,7 @@ import { normalizeSearch } from './listQuery';
 export const PNCP_STATES = ['AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MS', 'MG', 'PA',
   'PB', 'PR', 'PE', 'PI', 'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO'] as const;
 export const PNCP_SCOPES_LIMIT = 5;
-export const PNCP_PAGE_LIMIT = 10;
+export const PNCP_PAGE_LIMIT = 100;
 export const PNCP_VALUE_LIMIT = Number.MAX_SAFE_INTEGER;
 
 export interface PncpFilters {
