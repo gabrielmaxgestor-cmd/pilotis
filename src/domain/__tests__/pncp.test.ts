@@ -8,7 +8,7 @@ import { parsePncpFilters, pncpNoticeLink, tenderDeadlineText } from '../pncp';
 const number = '12345678000123-1-000001/2027';
 const notice = {
   numeroControlePNCP: number, orgaoEntidade: { razaoSocial: 'Órgão em teste' }, objetoCompra: 'Execução de obras de CONSTRUÇÃO',
-  unidadeOrgao: { ufSigla: 'RJ', municipioNome: 'Valença' }, situacaoCompraId: 1, tipoInstrumentoConvocatorioId: 1,
+  unidadeOrgao: { ufSigla: 'RJ', municipioNome: 'Valença' }, situacaoCompraId: 1, tipoInstrumentoConvocatorioCodigo: 1,
   valorTotalEstimado: 240000, dataAberturaProposta: '2027-01-04T08:30:00', dataEncerramentoProposta: '2027-01-22T17:45:00',
 };
 
@@ -29,7 +29,9 @@ test('consulta PNCP valida a conta, mapeia filtros e prazos, pagina e reutiliza 
       if (url.searchParams.get('codigoModalidadeContratacao') === '5') return new Response(null, { status: 204 });
       return Response.json({
         data: [notice, { ...notice, numeroControlePNCP: '12345678000123-1-000002/2027', objetoCompra: 'Arte' },
-          { ...notice, numeroControlePNCP: '12345678000123-1-000003/2027', valorTotalEstimado: 0, orcamentoSigiloso: true }],
+          { ...notice, numeroControlePNCP: '12345678000123-1-000003/2027', valorTotalEstimado: 0 },
+          { ...notice, numeroControlePNCP: '12345678000123-1-000004/2027', tipoInstrumentoConvocatorioCodigo: 2 },
+          { ...notice, numeroControlePNCP: '12345678000123-1-000005/2027', situacaoCompraId: 4 }],
         totalPaginas: 2,
       });
     },

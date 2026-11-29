@@ -11,6 +11,7 @@ const IBGE = 'https://servicodados.ibge.gov.br/api/v1/localidades/estados/';
 const MODALITIES = [4, 5, 6, 7] as const;
 const PAGE_SIZE = 50;
 const PROPOSAL_DAYS = 60;
+const UPSTREAM_TIMEOUT_MS = 20_000;
 const CACHE_TTL = 10 * 60_000;
 const CACHE_SIZE = 300;
 
@@ -47,12 +48,13 @@ function parseNotice(value: unknown, today: string): PncpNotice | null {
   const location = record(row.unidadeOrgao);
   const opening = proposalDate(row.dataAberturaProposta);
   const closing = proposalDate(row.dataEncerramentoProposta);
-  if (!pncpNoticeParts(number) || !agency || !objectTitle || (row.tipoInstrumentoConvocatorioId !== undefined && row.tipoInstrumentoConvocatorioId !== 1) ||
+  const instrument = row.tipoInstrumentoConvocatorioCodigo ?? row.tipoInstrumentoConvocatorioId;
+  if (!pncpNoticeParts(number) || !agency || !objectTitle || (instrument != null && instrument !== 1) ||
     (row.situacaoCompraId !== undefined && row.situacaoCompraId !== 1) || (closing.date && closing.date < today)) return null;
   const estimate = row.valorTotalEstimado;
   return { number, agency, objectTitle, state: messageField(location.ufSigla, 2), city: messageField(location.municipioNome, 120),
     openingDate: opening.date, openingTime: opening.time, closingDate: closing.date, closingTime: closing.time,
-    estimatedValue: validPncpValue(estimate) && !(estimate === 0 && row.orcamentoSigiloso === true) ? estimate : null };
+    estimatedValue: validPncpValue(estimate) && !(estimate === 0 && row.orcamentoSigiloso !== false) ? estimate : null };
 }
 
 function createPublicApiCache(fetcher: typeof fetch, now: () => number) {
@@ -64,7 +66,7 @@ function createPublicApiCache(fetcher: typeof fetch, now: () => number) {
     if (cached) cache.delete(url);
     if (cache.size >= CACHE_SIZE) cache.delete(cache.keys().next().value!);
     const result = (async () => {
-      const response = await fetcher(url, { headers: { Accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(8_000) });
+      const response = await fetcher(url, { headers: { Accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS) });
       if (response.status === 204) return null;
       if (!response.ok) throw new PncpError(503, 'O serviço de consulta está indisponível. Tente novamente em alguns minutos.');
       return response.json();
