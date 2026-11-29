@@ -85,6 +85,12 @@ No planejamento da obra, abra **Relatórios**, escolha o mês e selecione as fot
 
 O servidor grava o PDF em `projects/{projectId}/workReports/{reportId}/pdf` e as aprovações em `projects/{projectId}/clientApprovals`. O link de leitura vale 30 dias, pode ser revogado e é resolvido pelo hash do token em `workReportShares`. Após enviar o PDF ou o link ao cliente, confirme em **Registrar envio**. Geração, gestão de links e confirmação de envio ficam na auditoria. Abertura de links exige o backend publicado. Quando as fotos estão no Firebase Storage, a conta de serviço do Cloud Run precisa de acesso de leitura aos objetos do diário.
 
+## Licitações e PNCP
+
+Em Clientes e Orçamentos → Licitações, crie uma busca com UF ou município, palavras-chave separadas por vírgula e faixa de valor opcional. Os termos correspondem ao objeto e ignoram acentos e caixa. Se houver faixa, editais com estimativa indisponível ficam fora. Consulte a busca e use **Acompanhar** para registrar o edital, os prazos de abertura e encerramento no horário de Brasília e um checklist editável de habilitação. O número de controle do PNCP evita cadastros duplicados. Os editais manuais continuam disponíveis.
+
+O [Manual oficial de API de Consultas do PNCP](https://www.gov.br/pncp/pt-br/pncp/manuais/ManualPNCPAPIConsultasVerso1.0.pdf) documenta `GET /api/consulta/v1/contratacoes/proposta`. O endpoint público exige data final, modalidade e paginação, permite informar UF e código IBGE e aceita até 500 registros por página. A documentação consultada não informa uma cota de requisições. O Pilotis consulta concorrências e pregões, eletrônicos e presenciais, com prazo nos próximos 60 dias, em lotes de 50 registros por localidade e modalidade, até 10 páginas. O cache no servidor expira em 10 minutos. As buscas ficam na coleção `pncpSearches`. O backend valida o token Firebase da conta autorizada e consulta PNCP e IBGE sem chaves dessas APIs.
+
 ## Hoje e caixa mínimo
 
 Após entrar, a tela Hoje reúne atrasos abertos, vencimentos até sete dias, etapas aguardando, pessoas sem etapa na semana e chamados de garantia. Os atalhos abrem o registro ou o formulário do módulo de origem. Ao registrar a resolução no módulo, a lista é recalculada a partir das coleções já sincronizadas.

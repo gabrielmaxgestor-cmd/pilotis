@@ -1,3 +1,4 @@
+import type { TenderChecklist } from '../domain/pncp';
 import type { NoticePreferences } from '../domain/externalNotices';
 import type { Bytes } from 'firebase/firestore';
 
@@ -515,7 +516,12 @@ export interface Tender extends AuditMeta {
   agency: string;
   objectTitle: string;
   openingDate: string;
-  estimatedValue: number;
+  openingTime?: string;
+  closingDate?: string;
+  closingTime?: string;
+  estimatedValue: number | null;
+  pncpNumber?: string;
+  qualificationChecklist?: TenderChecklist;
   status: TenderStatus;
   notes: string;
 }

@@ -1,3 +1,5 @@
+import { PncpTenderSearch } from './clients/PncpTenderSearch';
+import { EMPTY_TENDER_CHECKLIST, pncpNoticeLink, TENDER_CHECKLIST_LABELS, tenderChecklistReadiness, tenderDeadlineText, validPncpValue, type TenderChecklist } from '../domain/pncp';
 import { reportProjectHistory } from '../domain/historyReports';
 import { WhatsAppHistory } from './clients/WhatsAppHistory';
 import { RecordLifecycleButton } from '../components/ui/ArchivedRecords';
@@ -178,6 +180,11 @@ export function ClientsQuotesView({
   const [tValue, setTValue] = useState('');
   const [tStatus, setTStatus] = useState<TenderStatus>('Em preparo');
   const [tNotes, setTNotes] = useState('');
+  const [tOpeningTime, setTOpeningTime] = useState('');
+  const [tClosingDate, setTClosingDate] = useState('');
+  const [tClosingTime, setTClosingTime] = useState('');
+  const [tChecklist, setTChecklist] = useState<TenderChecklist>({ ...EMPTY_TENDER_CHECKLIST });
+  const [tError, setTError] = useState('');
   const [tActor, setTActor] = useState<ActorRole>('Sócio');
   const [tSaving, setTSaving] = useState(false);
 
@@ -293,12 +300,13 @@ export function ClientsQuotesView({
     ],
   });
   const tenders = useListFilters('editais', data.tenders, {
-    text: (row) => [row.agency, row.objectTitle, row.notes, row.id],
-    status: (row) => row.status, dates: (row) => row.openingDate,
+    text: (row) => [row.agency, row.objectTitle, row.notes, row.pncpNumber, row.id],
+    status: (row) => row.status, dates: (row) => [row.openingDate, row.closingDate || ''],
     columns: [
       { key: 'agency', label: 'Órgão', value: (row) => row.agency },
       { key: 'object', label: 'Objeto', value: (row) => row.objectTitle },
       { key: 'openingDate', label: 'Abertura', value: (row) => row.openingDate },
+      { key: 'closingDate', label: 'Prazo final', value: (row) => row.closingDate },
       { key: 'estimatedValue', label: 'Valor estimado', value: (row) => row.estimatedValue },
       { key: 'status', label: 'Situação', value: (row) => row.status },
     ],
@@ -556,6 +564,11 @@ export function ClientsQuotesView({
     setTValue('');
     setTStatus('Em preparo');
     setTNotes('');
+    setTOpeningTime('');
+    setTClosingDate('');
+    setTClosingTime('');
+    setTChecklist({ ...EMPTY_TENDER_CHECKLIST });
+    setTError('');
     setTActor('Sócio');
     setTenderModalOpen(true);
   }
@@ -565,23 +578,44 @@ export function ClientsQuotesView({
     setTAgency(tender.agency);
     setTObject(tender.objectTitle);
     setTDate(tender.openingDate || '');
-    setTValue(String(tender.estimatedValue || 0));
+    setTValue(tender.estimatedValue?.toString() ?? '');
     setTStatus(tender.status);
     setTNotes(tender.notes || '');
+    setTOpeningTime(tender.openingTime || '');
+    setTClosingDate(tender.closingDate || '');
+    setTClosingTime(tender.closingTime || '');
+    setTChecklist(tender.qualificationChecklist ?? { ...EMPTY_TENDER_CHECKLIST });
+    setTError('');
     setTActor('Sócio');
     setTenderModalOpen(true);
   }
 
   async function handleSaveTender(e: React.FormEvent) {
     e.preventDefault();
-    if (!tAgency.trim() || !tObject.trim() || !tDate || !tValue.trim()) return;
+    if (tSaving) return;
+    const fromPncp = Boolean(editingTender?.pncpNumber);
+    const estimatedValue = tValue.trim() ? Number(tValue) : null;
+    if (!tAgency.trim() || !tObject.trim() || (!fromPncp && (!tDate || estimatedValue === null)) || !validPncpValue(estimatedValue)) {
+      setTError('Confira o órgão, o objeto, a data de abertura e o valor estimado.');
+      return;
+    }
+    if ((tOpeningTime && !tDate) || (tClosingTime && !tClosingDate) ||
+      (tDate && tClosingDate && (tClosingDate < tDate || (tClosingDate === tDate && tOpeningTime && tClosingTime && tClosingTime.padEnd(8, ':00') < tOpeningTime.padEnd(8, ':00'))))) {
+      setTError('Confira as datas e os horários. O prazo final deve ocorrer a partir da abertura.');
+      return;
+    }
+    setTError('');
     setTSaving(true);
     try {
       const payload = {
         agency: clampStr(tAgency, 140),
-        objectTitle: clampStr(tObject, 200),
+        objectTitle: clampStr(tObject, fromPncp ? 5120 : 200),
         openingDate: tDate,
-        estimatedValue: Math.max(0, Number(tValue) || 0),
+        openingTime: tOpeningTime,
+        closingDate: tClosingDate,
+        closingTime: tClosingTime,
+        estimatedValue,
+        qualificationChecklist: tChecklist,
         status: tStatus,
         notes: clampStr(tNotes, 500),
       };
@@ -606,6 +640,8 @@ export function ClientsQuotesView({
         showToast({ tone: 'success', title: 'Edital cadastrado.' });
       }
       setTenderModalOpen(false);
+    } catch {
+      setTError('Não foi possível salvar o edital. Tente novamente.');
     } finally {
       setTSaving(false);
     }
@@ -832,15 +868,24 @@ export function ClientsQuotesView({
     {
       key: 'object',
       header: 'Objeto',
-      render: (t) => <span className="text-[#5B6472]">{t.objectTitle}</span>,
+      render: (t) => <div className="max-w-xl break-words text-[#5B6472]">
+        <span className="line-clamp-4">{t.objectTitle}</span>
+        {t.pncpNumber && <a href={pncpNoticeLink(t.pncpNumber)} target="_blank" rel="noopener noreferrer"
+          className="font-semibold text-[#1F3A5F] underline" onClick={(event) => event.stopPropagation()}>{t.pncpNumber}</a>}
+      </div>,
     },
     {
       key: 'openingDate',
       header: 'Abertura',
       numeric: true,
       render: (t) => (
-        <span className="tabular-nums">{formatDateBR(t.openingDate)}</span>
+        <span className="tabular-nums">{tenderDeadlineText(t.openingDate, t.openingTime)}</span>
       ),
+    },
+    {
+      key: 'closingDate',
+      header: 'Prazo final',
+      render: (t) => tenderDeadlineText(t.closingDate || '', t.closingTime),
     },
     {
       key: 'estimatedValue',
@@ -856,9 +901,9 @@ export function ClientsQuotesView({
       header: 'Habilitação',
       align: 'right',
       numeric: true,
-      render: () => (
+      render: (t) => (
         <span className="tabular-nums text-[#5B6472]">
-          {tenderReadiness !== null ? `${tenderReadiness}%` : 'Sem dados'}
+          {t.qualificationChecklist ? tenderChecklistReadiness(t.qualificationChecklist) + '%' : 'Sem dados'}
         </span>
       ),
     },
@@ -1804,9 +1849,10 @@ export function ClientsQuotesView({
       {tab === 'Pós-obra' && <PostConstructionView key={postInitialProjectId} uid={uid} data={data} initialProjectId={postInitialProjectId} />}
 
       {tab === 'Licitações' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div className="grid min-w-0 grid-cols-1 lg:grid-cols-3 gap-4">
+          <PncpTenderSearch uid={uid} tenders={data.tenders} />
           <Card
-            className="lg:col-span-2"
+            className="min-w-0 lg:col-span-2"
             title="Editais acompanhados"
             subtitle="Órgão, objeto, abertura, valor estimado e status"
             actions={
@@ -2204,18 +2250,22 @@ export function ClientsQuotesView({
             onChange={(e) => setTAgency(e.target.value)}
             placeholder="Órgão responsável"
           />
-          <Input
+          <Textarea
             label="Objeto"
             required
+            rows={3}
+            maxLength={editingTender?.pncpNumber ? 5120 : 200}
             value={tObject}
             onChange={(e) => setTObject(e.target.value)}
             placeholder="Objeto do edital"
           />
+          {editingTender?.pncpNumber && <a href={pncpNoticeLink(editingTender.pncpNumber)} target="_blank" rel="noopener noreferrer"
+            className="w-fit font-semibold text-[#1F3A5F] underline">Abrir edital no PNCP</a>}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <Input
               label="Data de abertura"
               type="date"
-              required
+              required={!editingTender?.pncpNumber}
               value={tDate}
               onChange={(e) => setTDate(e.target.value)}
             />
@@ -2223,8 +2273,8 @@ export function ClientsQuotesView({
               label="Valor estimado (R$)"
               type="number"
               min={0}
-              step="0.01"
-              required
+              step="any"
+              required={!editingTender?.pncpNumber}
               value={tValue}
               onChange={(e) => setTValue(e.target.value)}
               className="tabular-nums"
@@ -2241,6 +2291,19 @@ export function ClientsQuotesView({
               <option value="Encerrado">Encerrado</option>
             </Select>
           </div>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Input label="Hora de abertura" type="time" step={1} value={tOpeningTime} onChange={(event) => setTOpeningTime(event.target.value)} />
+            <Input label="Data do prazo final" type="date" min={tDate || undefined} value={tClosingDate} onChange={(event) => setTClosingDate(event.target.value)} />
+            <Input label="Hora limite" type="time" step={1} value={tClosingTime} onChange={(event) => setTClosingTime(event.target.value)} />
+          </div>
+          <fieldset className="grid gap-2 rounded-lg border border-[#E4E1DA] p-3">
+            <legend className="px-1 text-sm font-semibold">Checklist de habilitação · {tenderChecklistReadiness(tChecklist)}%</legend>
+            <p className="text-sm text-[#424D5D]">Confira no edital as exigências de cada categoria.</p>
+            {(Object.keys(TENDER_CHECKLIST_LABELS) as Array<keyof TenderChecklist>).map((key) => <label key={key} className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={tChecklist[key]} onChange={(event) => setTChecklist({ ...tChecklist, [key]: event.target.checked })} />
+              {TENDER_CHECKLIST_LABELS[key]}
+            </label>)}
+          </fieldset>
           <Textarea
             label="Observações"
             rows={2}
@@ -2252,6 +2315,7 @@ export function ClientsQuotesView({
             onChange={setTActor}
             id="tender-actor"
           />
+          {tError && <p role="alert" className="text-sm text-[#B42318]">{tError}</p>}
           <div className="flex justify-end gap-2.5">
             <Button variant="secondary" onClick={() => setTenderModalOpen(false)}>
               Cancelar

@@ -1,3 +1,4 @@
+import { EMPTY_TENDER_CHECKLIST, pncpNoticeParts, pncpTenderId, type PncpNotice } from '../domain/pncp';
 import { validCashMinimum, validCashWarningMonths } from '../domain/cashWarnings';
 import { validNoticePreferences } from '../domain/externalNotices';
 import { resolveReceiptInvoiceTarget, safeInvoiceUrl } from '../domain/receiptInvoices';
@@ -51,6 +52,7 @@ import type {
   Quote,
   ScheduleBaseline,
   StageStatus,
+  Tender,
   WarrantyCall,
 } from '../types/pilotis';
 import {
@@ -159,6 +161,7 @@ const RECORD_AUDIT_LABELS: Record<string, string> = {
   contractSigned: 'Contrato assinado', contractSignedAt: 'Data da assinatura', contractAddenda: 'Aditivos',
   versionHistory: 'Histórico de versões', agency: 'Órgão', subject: 'Objeto', openingDate: 'Abertura',
   readiness: 'Prontidão', qualificationChecklist: 'Habilitação', creditor: 'Credor',
+  closingDate: 'Prazo final', openingTime: 'Hora de abertura', closingTime: 'Hora limite',
   debtType: 'Tipo da dívida', projectId: 'Identificador da obra', projectName: 'Obra', stageId: 'Identificador da etapa',
   category: 'Categoria', impact: 'Impacto', role: 'Especialidade', paymentMethod: 'Forma de pagamento',
   paymentFrequency: 'Frequência de pagamento', admissionDate: 'Admissão', startDate: 'Data de início',
@@ -296,6 +299,35 @@ export function subscribePilotisCollections(
   return () => {
     for (const u of unsubs) u();
   };
+}
+
+export async function followPncpNotice(uid: string, actor: ActorRole, notice: PncpNotice): Promise<{ id: string; created: boolean }> {
+  if (!pncpNoticeParts(notice.number)) throw new Error('Número de controle do PNCP inválido.');
+  const id = pncpTenderId(notice.number);
+  const ref = doc(db, 'tenders', id);
+  const auditRef = doc(db, 'auditLogs', generateId('aud'));
+  return runTransaction(db, async (transaction) => {
+    const existing = await transaction.get(ref);
+    if (existing.exists()) {
+      if (existing.data().ownerUid !== uid || existing.data().pncpNumber !== notice.number) {
+        throw new Error('Não foi possível localizar o edital acompanhado.');
+      }
+      return { id, created: false };
+    }
+    const timestamp = serverTimestamp();
+    const tender: Omit<Tender, 'id'> = {
+      ownerUid: uid, createdBy: actor, updatedBy: actor, createdAt: timestamp, updatedAt: timestamp,
+      pncpNumber: notice.number, agency: notice.agency, objectTitle: notice.objectTitle, estimatedValue: notice.estimatedValue,
+      openingDate: notice.openingDate, openingTime: notice.openingTime, closingDate: notice.closingDate, closingTime: notice.closingTime,
+      qualificationChecklist: { ...EMPTY_TENDER_CHECKLIST }, status: 'Acompanhando', notes: '',
+    };
+    transaction.set(ref, tender);
+    transaction.set(auditRef, {
+      ownerUid: uid, registeredBy: actor, action: 'Criação', entityType: 'tenders', entityId: id,
+      summary: 'Edital do PNCP acompanhado · ' + notice.number, createdAt: timestamp,
+    });
+    return { id, created: true };
+  });
 }
 
 function quoteClosed(status: unknown) {

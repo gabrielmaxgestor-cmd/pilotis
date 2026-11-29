@@ -138,7 +138,7 @@ test('a confirmação grava obra, PDF, parcelas e checklist no banco nomeado', {
   });
 
   try {
-    const { confirmQuoteAndGenerateProject, createProjectFromTemplate, recordFinancialTransaction, updateRecord,
+    const { confirmQuoteAndGenerateProject, createProjectFromTemplate, recordFinancialTransaction, updateRecord, followPncpNotice, createRecord,
       markInstallmentReceived, reverseFinancialMovement, undoInstallmentReceipt, setRecordArchived,
       prepareEditUndo, permanentRecordDeletion, saveCustomerMaterials, saveProjectStage, linkProjectClient,
       recordWhatsAppSend, upsertCompanySettings, whatsappTemplates, createWorkReportStore, createWorkReportRouter,
@@ -147,6 +147,30 @@ test('a confirmação grava obra, PDF, parcelas e checklist no banco nomeado', {
     const meta = {
       ownerUid: uid, createdBy: actor, updatedBy: actor, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
     };
+    const searchFilters = { label: 'Busca do emulador', keywords: 'obra, reforma', locations: 'RJ,RJ:3306107', minValue: 1000, maxValue: null };
+    const searchId = await createRecord('pncpSearches', uid, actor, searchFilters, 'Busca do PNCP cadastrada');
+    const searchRef = doc(db, 'pncpSearches', searchId);
+    assert.equal((await getDocFromServer(searchRef)).data().locations, searchFilters.locations);
+    await assert.rejects(updateDoc(searchRef, { locations: 'ZZ', updatedAt: serverTimestamp() }), { code: 'permission-denied' });
+    await assert.rejects(updateDoc(searchRef, { maxValue: 999, updatedAt: serverTimestamp() }), { code: 'permission-denied' });
+    const notice = { number: '12345678000123-1-000001/2027', agency: 'Órgão do emulador',
+      objectTitle: 'Objeto do edital testado no emulador. '.repeat(10), estimatedValue: null, state: 'RJ', city: 'Valença',
+      openingDate: '2027-01-15', openingTime: '08:30:00', closingDate: '2027-01-30', closingTime: '17:00:00' };
+    const [firstFollow, secondFollow] = await Promise.all([followPncpNotice(uid, actor, notice), followPncpNotice(uid, actor, notice)]);
+    assert.equal(firstFollow.id, secondFollow.id);
+    assert.equal(Number(firstFollow.created) + Number(secondFollow.created), 1);
+    const tenderRef = doc(db, 'tenders', firstFollow.id);
+    const tender = (await getDocFromServer(tenderRef)).data();
+    assert.deepEqual(tender.qualificationChecklist, { fiscal: false, labor: false, technical: false, financial: false });
+    assert.equal(tender.openingTime, '08:30:00');
+    assert.equal(tender.closingDate, '2027-01-30');
+    assert.equal(tender.closingTime, '17:00:00');
+    assert.equal(tender.estimatedValue, null);
+    const tenderAudit = await getDocsFromServer(query(collection(db, 'auditLogs'), where('ownerUid', '==', uid), where('entityId', '==', firstFollow.id), limit(10)));
+    assert.equal(tenderAudit.size, 1);
+    await assert.rejects(updateDoc(tenderRef, { 'qualificationChecklist.extraneous': true, updatedAt: serverTimestamp() }), { code: 'permission-denied' });
+    await updateDoc(tenderRef, { 'qualificationChecklist.technical': true, updatedAt: serverTimestamp() });
+    assert.equal((await getDocFromServer(tenderRef)).data().qualificationChecklist.technical, true);
     const totalValue = 12_000;
     const startDate = '2027-01-15';
     const clientRef = doc(collection(db, 'clients'));

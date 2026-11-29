@@ -1,3 +1,4 @@
+import { createPncpRouter } from './src/server/pncpRoutes.ts';
 import { getMessaging } from 'firebase-admin/messaging';
 import { createExternalNoticeRouter } from './src/server/externalNotices.ts';
 import dotenv from 'dotenv';
@@ -288,6 +289,10 @@ export function createApiApp(options: AiChatRouterOptions = {}): express.Express
   app.disable('x-powered-by');
   app.get('/healthz', (_req, res) => { res.setHeader('Cache-Control', 'no-store'); res.json({ status: 'ok' }); });
   app.use('/api/ai/chat', createAiChatRouter(options));
+  app.use('/api/pncp', createPncpRouter({
+    authorizedEmail: getAuthorizedCompanyEmail(options.authorizedCompanyEmail),
+    verifyToken: options.verifyIdToken ?? ((token) => getAuth(adminApp()).verifyIdToken(token)),
+  }));
   app.use('/api/records', createRecordDeletionRouter({
     database: () => getFirestore(adminApp(), loadFirebaseTarget().databaseId),
     verifyToken: options.verifyIdToken ?? ((token) => getAuth(adminApp()).verifyIdToken(token)),
