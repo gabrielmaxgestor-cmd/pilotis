@@ -161,7 +161,7 @@ test('Hoje reúne pendências por urgência e retira itens resolvidos e vencimen
     ...audit, id: 'etapa', projectId: work.id, name: 'Fundação', status: 'Aguardando material',
     startWeek: 0, durationWeeks: 1, baselineStartWeek: 0, baselineDurationWeeks: 1, dependsOn: [], progressPct: 0,
   } as ProjectStage;
-  const employee = { ...audit, id: 'colab', name: 'Colaborador', startDate: '2026-10-01', asoExpiry: today } as Employee;
+  const employee = { ...audit, id: 'colab', name: 'Colaborador', startDate: '2026-10-01', asoExpiry: today, onboardingStatus: 'Pendente' } as Employee;
   const warranty = { ...audit, id: 'chamado', projectId: work.id, deadlineDate: '', description: 'Garantia', status: 'Aberto' } as WarrantyCall;
   const bill = transaction('conta', { entryKind: 'expense', status: 'A vencer', isForecast: true, dueDate: today });
   const guide = { ...audit, id: 'guia', kind: 'Obrigação', title: 'Guia', dueDate: '2026-11-30', status: 'Pendente' } as ComplianceItem;
@@ -174,7 +174,7 @@ test('Hoje reúne pendências por urgência e retira itens resolvidos e vencimen
   const operations = (value: PilotisDataState) => buildTodayList(value, today).filter((row) => row.category !== 'Caixa projetado');
   const list = operations(base);
   assert.deepEqual(list.map(({ id }) => id), [
-    'stage-etapa', 'installment-parcela', 'training-aso-colab', 'bill-conta', 'call-chamado',
+    'training-onboarding-colab', 'stage-etapa', 'installment-parcela', 'training-aso-colab', 'bill-conta', 'call-chamado',
     'compliance-guia', 'compliance-certidao', 'unassigned-colab',
   ]);
   assert.equal(list.find((item) => item.id === 'unassigned-colab')?.target.params.registro, employee.id);
@@ -186,7 +186,7 @@ test('Hoje reúne pendências por urgência e retira itens resolvidos e vencimen
       ...audit, id: 'alocacao', employeeId: employee.id, employeeName: employee.name,
       projectId: work.id, projectName: work.name, stageId: assignedStage.id, status: 'Obra', weekStart: weekStartingOn(today),
     }],
-    employees: [{ ...employee, asoExpiry: '2027-06-01' }],
+    employees: [{ ...employee, asoExpiry: '2027-06-01', onboardingStatus: 'Concluída' }],
     warrantyCalls: [{ ...warranty, status: 'Resolvido' }],
     installments: [{ ...base.installments[0], status: 'Recebida' }],
     transactions: [{ ...bill, status: 'Pago', isForecast: false }],
