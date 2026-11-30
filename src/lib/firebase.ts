@@ -1,7 +1,8 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth } from 'firebase/auth';
+import { connectAuthEmulator, getAuth } from 'firebase/auth';
 import {
   getFirestore,
+  connectFirestoreEmulator,
   initializeFirestore,
   persistentLocalCache,
   persistentMultipleTabManager,
@@ -9,7 +10,10 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
-const app = initializeApp(firebaseConfig);
+const emulated = import.meta.env.MODE === 'e2e';
+const app = initializeApp(emulated ? {
+  apiKey: 'demo-api-key', appId: 'demo-app', projectId: 'demo-pilotis', authDomain: 'localhost',
+} : firebaseConfig);
 
 let dbInstance: Firestore;
 try {
@@ -28,6 +32,10 @@ try {
 
 export const db = dbInstance;
 export const auth = getAuth(app);
+if (emulated) {
+  connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+  connectFirestoreEmulator(db, '127.0.0.1', 8080);
+}
 
 export enum OperationType {
   CREATE = 'create',

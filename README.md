@@ -85,6 +85,18 @@ No planejamento da obra, abra **Relatórios**, escolha o mês e selecione as fot
 
 O servidor grava o PDF em `projects/{projectId}/workReports/{reportId}/pdf` e as aprovações em `projects/{projectId}/clientApprovals`. O link de leitura vale 30 dias, pode ser revogado e é resolvido pelo hash do token em `workReportShares`. Após enviar o PDF ou o link ao cliente, confirme em **Registrar envio**. Geração, gestão de links e confirmação de envio ficam na auditoria. Abertura de links exige o backend publicado. Quando as fotos estão no Firebase Storage, a conta de serviço do Cloud Run precisa de acesso de leitura aos objetos do diário.
 
+## Teste ponta a ponta do ciclo de uma obra
+
+Com Node 24 e Java 21, execute na raiz do repositório:
+
+```sh
+npm ci
+npx playwright install --only-shell chromium
+npx --yes firebase-tools emulators:exec --project demo-pilotis --only auth,firestore "npm run test:e2e"
+```
+
+O Playwright inicia a aplicação na porta 4183 e usa Auth em 9099 e Firestore em 8080. Cada cenário entra pela tela de login com uma conta verificada de teste e um POP pré-cadastrado. O fluxo cria os registros de negócio pela interface e confere os dados persistidos no emulador. Os cenários de 1440 e 390 px rodam em sequência. Em caso de falha, a captura de tela e o trace ficam em `test-results/e2e` e no artefato `ciclo-da-obra-falhas` do CI.
+
 ## Licitações e PNCP
 
 Em Clientes e Orçamentos → Licitações, crie uma busca com UF ou município, palavras-chave separadas por vírgula e faixa de valor opcional. Os termos correspondem ao objeto e ignoram acentos e caixa. Se houver faixa, editais com estimativa indisponível ficam fora. Consulte a busca e use **Acompanhar** para registrar o edital, os prazos de abertura e encerramento no horário de Brasília e um checklist editável de habilitação. O número de controle do PNCP evita cadastros duplicados. Os editais manuais continuam disponíveis.
