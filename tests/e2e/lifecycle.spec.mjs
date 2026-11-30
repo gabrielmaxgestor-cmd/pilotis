@@ -37,7 +37,7 @@ test('do login ao encerramento da obra e garantia', async ({ page, context }, in
         acceptanceCriteria: [criterion], attachments: [], createdBy: 'Sócio', updatedBy: 'Sócio' });
       await page.goto('/');
       await page.getByLabel('Usuário da empresa').fill(email);
-      await page.getByLabel('Senha', { exact: true }).fill(password);
+      await page.locator('#login-password').fill(password);
       await button('Entrar').click();
       await expect(page.getByLabel('Usuário da empresa')).toHaveCount(0);
       await page.goto('/clientes?clients.aba=Clientes');
@@ -164,7 +164,9 @@ test('do login ao encerramento da obra e garantia', async ({ page, context }, in
       expect(closed.status).toBe('Concluída');
       expect(closed.warrantyStartDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
       expect(await rows('projectClosures')).toMatchObject([{ projectId: project.id }]);
-      await expect(page.getByText('Em garantia', { exact: true }).first()).toBeVisible();
+      await page.getByRole('tab', { name: 'Encerramento' }).click();
+      await expect(page.getByRole('heading', { name: 'Obra encerrada' })).toBeVisible();
+      await expect(page.getByText(/^Garantia ·/)).toBeVisible();
     });
   } finally {
     if (createdUser) await auth.deleteUser(uid);

@@ -9,6 +9,7 @@ export default defineConfig({
   expect: { timeout: 15_000 },
   outputDir: '../../test-results/e2e',
   use: {
+    actionTimeout: 15_000,
     baseURL: 'http://127.0.0.1:4183',
     timezoneId: 'America/Sao_Paulo',
     locale: 'pt-BR',
