@@ -13,6 +13,9 @@ const PROPOSAL_DAYS = 60;
 const UPSTREAM_TIMEOUT_MS = 20_000;
 const CACHE_TTL = 10 * 60_000;
 const CACHE_SIZE = 300;
+const brasiliaTime = new Intl.DateTimeFormat('pt-BR', {
+  timeZone: 'America/Sao_Paulo', hourCycle: 'h23', hour: '2-digit', minute: '2-digit', second: '2-digit',
+});
 
 type Options = {
   authorizedEmail: string;
@@ -39,7 +42,7 @@ function proposalDate(value: unknown) {
   return { date: match[1], time: match[2] ?? '' };
 }
 
-function parseNotice(value: unknown, today: string): PncpNotice | null {
+function parseNotice(value: unknown, today: string, time: string): PncpNotice | null {
   const row = record(value);
   const number = messageField(row.numeroControlePNCP, 40);
   const agency = messageField(record(row.orgaoEntidade).razaoSocial, 140);
@@ -49,7 +52,8 @@ function parseNotice(value: unknown, today: string): PncpNotice | null {
   const closing = proposalDate(row.dataEncerramentoProposta);
   const instrument = row.tipoInstrumentoConvocatorioCodigo ?? row.tipoInstrumentoConvocatorioId;
   if (!pncpNoticeParts(number) || !agency || !objectTitle || (instrument != null && instrument !== 1) ||
-    (row.situacaoCompraId !== undefined && row.situacaoCompraId !== 1) || (closing.date && closing.date < today)) return null;
+    (row.situacaoCompraId !== undefined && row.situacaoCompraId !== 1) || (closing.date && closing.date < today) ||
+    (closing.date === today && closing.time && closing.time <= time)) return null;
   const estimate = row.valorTotalEstimado;
   return { number, agency, objectTitle, state: messageField(location.ufSigla, 2), city: messageField(location.municipioNome, 120),
     openingDate: opening.date, openingTime: opening.time, closingDate: closing.date, closingTime: closing.time,
@@ -124,8 +128,7 @@ export function createPncpRouter(options: Options) {
     if (!filter || !Number.isInteger(page) || page < 1 || page > PNCP_PAGE_LIMIT) {
       throw new PncpError(400, 'Confira as localidades, a faixa de valores e a página da consulta.');
     }
-    const today = planningTodayISO(new Date(now()));
-    const endDate = addDaysISO(today, PROPOSAL_DAYS).replaceAll('-', '');
+    const endDate = addDaysISO(planningTodayISO(new Date(now())), PROPOSAL_DAYS).replaceAll('-', '');
     const scopes = filter.locations.split(',');
     const locations = scopes.filter((code) => !code.includes(':') || !scopes.includes(code.slice(0, 2)));
     const urls = locations.map((code) => {
@@ -139,6 +142,9 @@ export function createPncpRouter(options: Options) {
     let failed = 0;
     for (let i = 0; i < urls.length; i += 4) {
       const pages = await Promise.allSettled(urls.slice(i, i + 4).map(fetchJson));
+      const checkedAt = new Date(now());
+      const today = planningTodayISO(checkedAt);
+      const time = brasiliaTime.format(checkedAt);
       for (const result of pages) {
         if (result.status === 'rejected') { failed++; continue; }
         if (result.value === null) continue;
@@ -146,7 +152,7 @@ export function createPncpRouter(options: Options) {
         if (!Array.isArray(payload.data)) { failed++; continue; }
         if (typeof payload.totalPaginas === 'number' && payload.totalPaginas > page) more = true;
         for (const source of payload.data.slice(0, PAGE_SIZE)) {
-          const notice = parseNotice(source, today);
+          const notice = parseNotice(source, today, time);
           if (notice && matchesPncpFilters(notice, filter)) items.set(notice.number, notice);
         }
       }

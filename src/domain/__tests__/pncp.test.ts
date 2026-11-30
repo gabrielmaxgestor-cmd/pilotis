@@ -76,6 +76,14 @@ test('consulta PNCP valida a conta, mapeia filtros e prazos, pagina e reutiliza 
   assert.equal(urls.length, 6);
   const municipality = await fetch(baseUrl + 'municipalities?uf=RJ', { headers: { Authorization: 'Bearer authorized' } });
   assert.deepEqual(await municipality.json(), { items: [{ id: '3306107', name: 'Valença' }] });
+  now = Date.parse('2027-01-22T20:44:59Z');
+  const beforeClosing = await (await post({ filter, page: 1 })).json();
+  assert.deepEqual(beforeClosing.items.map((row) => row.number), [number]);
+  const callsBeforeClosing = urls.length;
+  now += 1000;
+  const afterClosing = await (await post({ filter, page: 1 })).json();
+  assert.deepEqual(afterClosing.items, []);
+  assert.equal(urls.length, callsBeforeClosing, 'O prazo expira mesmo quando a página vem do cache');
 });
 
 test('validação de busca aceita faixas abertas e rejeita faixas invertidas', () => {

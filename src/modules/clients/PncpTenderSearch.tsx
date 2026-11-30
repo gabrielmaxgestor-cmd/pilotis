@@ -81,6 +81,8 @@ export function PncpTenderSearch({ uid, tenders }: { uid: string; tenders: Tende
       const id = draft.id || await createRecord('pncpSearches', uid, actor, payload, 'Busca do PNCP cadastrada · ' + label);
       if (draft.id) await updateRecord('pncpSearches', id, uid, actor, payload, 'Busca do PNCP atualizada · ' + label);
       setDraft(null);
+      setResult(null);
+      setSearchError('');
       setSelected({ ...payload, id, ownerUid: uid, createdBy: actor, updatedBy: actor });
       setFeedback('Busca salva.');
     } catch { setEditError('Não foi possível salvar a busca. Tente novamente.'); }
@@ -129,15 +131,18 @@ export function PncpTenderSearch({ uid, tenders }: { uid: string; tenders: Tende
   const followedNumbers = new Set([...followed, ...tenders.map((row) => row.pncpNumber).filter(Boolean)]);
   const activeSearch = searches.find((row) => row.id === selected?.id) || selected;
   return <Card className="min-w-0 lg:col-span-3" title="Buscar editais no PNCP"
-    actions={<Button size="sm" onClick={() => openSearch()} disabled={loadState !== 'ready' || searches.length >= SAVED_PNCP_SEARCH_LIMIT}>Nova busca</Button>}>
+    actions={<Button size="sm" onClick={() => openSearch()} disabled={loadState !== 'ready' || querying || searches.length >= SAVED_PNCP_SEARCH_LIMIT}>Nova busca</Button>}>
     <p className="text-sm text-[#424D5D]">Editais com prazo para propostas nos próximos 60 dias. As localidades são as informadas pelo órgão no PNCP. Horários de Brasília.</p>
     {loadState === 'loading' && <p role="status" className="text-sm">Carregando buscas salvas…</p>}
     {loadState === 'failed' && <p role="alert" className="text-sm text-[#B42318]">Não foi possível carregar as buscas salvas.</p>}
     {loadState === 'ready' && !searches.length && !activeSearch && <p className="text-sm text-[#424D5D]">Nenhuma busca salva.</p>}
     {searches.length >= SAVED_PNCP_SEARCH_LIMIT && <p className="text-sm">Exclua uma busca para criar outra. Limite de 50 buscas salvas.</p>}
     {(searches.length > 0 || activeSearch) && <div className="flex flex-wrap items-end gap-2">
-      <Select label="Buscas salvas" value={activeSearch?.id ?? ''} className="min-w-52"
-        onChange={(event) => { setSelected(searches.find((row) => row.id === event.target.value) ?? null); setSearchError(''); }}>
+      <Select label="Buscas salvas" value={activeSearch?.id ?? ''} className="min-w-52" disabled={querying}
+        onChange={(event) => {
+          setSelected(searches.find((row) => row.id === event.target.value) ?? null);
+          setResult(null); setSearchError(''); setFeedback('');
+        }}>
         <option value="">Selecione uma busca</option>
         {searches.map((row) => <option key={row.id} value={row.id}>{row.label}</option>)}
         {activeSearch && !searches.some((row) => row.id === activeSearch.id) && <option value={activeSearch.id}>{activeSearch.label}</option>}
