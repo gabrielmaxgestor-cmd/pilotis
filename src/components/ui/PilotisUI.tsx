@@ -923,11 +923,18 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     this.state = { hasError: false, message: '' };
   }
 
-  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+  static getDerivedStateFromError(): ErrorBoundaryState {
     return {
       hasError: true,
-      message: error.message || 'Erro inesperado no aplicativo.',
+      message: crypto.randomUUID(),
     };
+  }
+
+  componentDidCatch() {
+    void fetch('/api/incidents', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind: 'render', code: this.state.message }), keepalive: true,
+    }).catch(() => undefined);
   }
 
   render() {
@@ -942,7 +949,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
               Recarregue a página para restaurar a visualização.
             </p>
             <pre className="text-xs bg-[#F0EEE9] p-3 rounded-[8px] overflow-x-auto text-[#B42318]">
-              {this.state.message}
+              Código para suporte · {this.state.message}
             </pre>
             <div className="self-start">
               <Button variant="primary" onClick={() => window.location.reload()}>

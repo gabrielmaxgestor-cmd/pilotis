@@ -1,4 +1,5 @@
 import { createPncpRouter } from './src/server/pncpRoutes.ts';
+import { monitoringRouter, reportIncident } from './src/server/monitoring.ts';
 import { getMessaging } from 'firebase-admin/messaging';
 import { createExternalNoticeRouter } from './src/server/externalNotices.ts';
 import dotenv from 'dotenv';
@@ -287,7 +288,34 @@ export function createAiChatRouter(options: AiChatRouterOptions = {}): Router {
 export function createApiApp(options: AiChatRouterOptions = {}): express.Express {
   const app = express();
   app.disable('x-powered-by');
-  app.get('/healthz', (_req, res) => { res.setHeader('Cache-Control', 'no-store'); res.json({ status: 'ok' }); });
+  app.get(['/health', '/healthz'], (_req, res) => { res.setHeader('Cache-Control', 'no-store'); res.json({ status: 'ok' }); });
+  app.use('/api/incidents', monitoringRouter());
+  app.post('/api/support/test-error', async (req, res) => {
+    const token = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization ?? '')?.[1];
+    try {
+      const user = token && await (options.verifyIdToken ?? ((value) => getAuth(adminApp()).verifyIdToken(value)))(token);
+      if (!user || user.email_verified !== true || user.email?.toLowerCase() !== getAuthorizedCompanyEmail(options.authorizedCompanyEmail)) {
+        res.sendStatus(401); return;
+      }
+      const code = reportIncident('forced');
+      res.status(500).json({ error: 'Erro de teste registrado. Informe o código ao suporte.', code });
+    } catch { res.sendStatus(401); }
+  });
+  app.use((_req, res, next) => {
+    const json = res.json.bind(res);
+    res.json = (body) => {
+      if (res.statusCode >= 500) {
+        const code = res.locals.incidentCode ?? reportIncident('server');
+        res.locals.incidentCode = code;
+        return json({ error: 'Não foi possível concluir. Código para suporte · ' + code, code });
+      }
+      return json(body);
+    };
+    res.on('finish', () => {
+      if (res.statusCode >= 500 && !res.locals.incidentCode) reportIncident('server');
+    });
+    next();
+  });
   app.use('/api/ai/chat', createAiChatRouter(options));
   app.use('/api/pncp', createPncpRouter({
     authorizedEmail: getAuthorizedCompanyEmail(options.authorizedCompanyEmail),
@@ -341,6 +369,12 @@ export function createApiApp(options: AiChatRouterOptions = {}): express.Express
       vapidKey: process.env.PILOTIS_FCM_VAPID_KEY }),
   }));
   app.use('/api', (_req, res) => { res.status(404).json({ error: 'Rota da API indisponível.' }); });
+  app.use((error: unknown, _req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) { next(error); return; }
+    const code = reportIncident('server');
+    res.locals.incidentCode = code;
+    res.status(500).json({ error: 'Não foi possível concluir. Informe o código ao suporte.', code });
+  });
   return app;
 }
 
@@ -393,7 +427,7 @@ if (isDirectExecution) {
   }) : startServer();
   task.catch((err) => {
     if (weekly) console.error('Não foi possível gerar o resumo semanal.', err instanceof Error ? err.name : '');
-    else console.error('Failed to start Pilotis server:', err);
+    else reportIncident('server');
     process.exitCode = 1;
   });
 }

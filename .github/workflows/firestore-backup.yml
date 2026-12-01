@@ -1,0 +1,31 @@
+name: Backup diário do Firestore
+on:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: firestore-backup
+  cancel-in-progress: false
+jobs:
+  backup:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ secrets.BACKUP_WIF_PROVIDER }}
+          service_account: ${{ secrets.BACKUP_SERVICE_ACCOUNT }}
+      - run: npm ci
+      - name: Exportar documentos e subcoleções
+        env:
+          BACKUP_BUCKET: ${{ secrets.BACKUP_BUCKET }}
+        run: node --import tsx scripts/firestoreBackup.ts backup

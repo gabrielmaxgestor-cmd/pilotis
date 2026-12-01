@@ -155,7 +155,53 @@ npm run migrate:compliance -- --owner UID_DA_CONTA --report relatorio-conformida
 
 A prévia identifica o que pode ser migrado. A execução grava o SHA-256, relê cada objeto e atualiza a referência antes de retirar os bytes do Firestore. O JSON lista os arquivos, os totais e os motivos das falhas. A execução pode ser repetida. Registros sem documento correspondente ou com arquivo incompatível permanecem no Firestore para conferência. O CI publica um relatório separado do teste no emulador.
 
-## Publicação no Cloud Run
+## Monitoramento, disponibilidade e recuperação
+
+`GET /health` e `GET /healthz` retornam HTTP 200 e `{"status":"ok"}` enquanto o processo atende requisições. São verificações de vida do servidor.
+
+O Cloud Run encaminha os eventos JSON do servidor ao Cloud Logging e ao Cloud Error Reporting. O front-end envia apenas uma categoria fixa e um UUID para `POST /api/incidents`. O coletor descarta os demais campos. Mensagens de exceção, formulários, URLs, tokens, identidade do usuário e valores financeiros ficam fora desses eventos. Falhas de renderização exibem uma tela amigável com o mesmo código de suporte. Falhas de API que chegam ao tratamento global retornam mensagem genérica e código. Respostas 5xx já tratadas pelos módulos também geram um evento técnico.
+
+Para testar em produção, entre na conta autorizada e faça `POST /api/support/test-error` com o ID token Firebase no cabeçalho Bearer. A resposta esperada é HTTP 500 com `code`. Procure esse código em Cloud Logging usando `jsonPayload.incidentCode="CODIGO"` e confira o grupo no Error Reporting. O endpoint exige a conta verificada da empresa. O teste automatizado `src/domain/__tests__/monitoring.test.ts` confere o mesmo envio e verifica que dados extras de cliente e valor não entram no evento.
+
+A integração usa o serviço já integrado ao Cloud Run. Referências oficiais de [eventos estruturados](https://docs.cloud.google.com/error-reporting/docs/formatting-error-messages) e [Error Reporting no Cloud Run](https://docs.cloud.google.com/run/docs/error-reporting).
+
+### Backup diário e retenção
+
+A exportação gerenciada e os backups nativos exigem o plano Blaze. Exportações cobram leituras por documento, além do armazenamento. A alternativa incluída usa o Admin SDK para exportar documentos e subcoleções em JSONL comprimido, preservando timestamps, referências, bytes e coordenadas. Ela consome a quota de leituras do Firestore. O bucket e o executor continuam sujeitos à cobrança dos respectivos serviços. Consulte os [requisitos oficiais](https://firebase.google.com/docs/firestore/solutions/schedule-export).
+
+O workflow `.github/workflows/firestore-backup.yml` está preparado para 03h de Brasília (06h UTC), diariamente. O GitHub executa agendamentos a partir da branch padrão. A ativação depende da publicação desse workflow em `main`, da identidade de workload e dos secrets `BACKUP_WIF_PROVIDER`, `BACKUP_SERVICE_ACCOUNT` e `BACKUP_BUCKET`. Configure o provedor para aceitar apenas este repositório e a branch padrão. A conta de backup precisa de leitura no Firestore e criação de objetos no bucket privado. O workflow pode ser disparado manualmente em `main`. Uma execução bem-sucedida registra `backup-complete` e o nome do objeto, sem registrar os documentos.
+
+Use um bucket dedicado, com acesso público bloqueado e armazenamento Standard. Aplique a expiração aos objetos de backup:
+
+```sh
+gcloud storage buckets update gs://BUCKET --lifecycle-file=scripts/backup-lifecycle.json
+```
+
+A política solicita exclusão após 30 dias. O processamento do lifecycle é assíncrono. Soft delete, versionamento e retenções do bucket podem prolongar a permanência física dos objetos. Configure essas políticas conforme o prazo desejado antes da ativação. Consulte [lifecycle](https://docs.cloud.google.com/storage/docs/lifecycle) e [soft delete](https://docs.cloud.google.com/storage/docs/soft-delete). O backup inclui os dados pessoais e financeiros necessários à recuperação, portanto o bucket deve ter acesso restrito.
+
+Execute uma cópia com credenciais ADC no servidor ou estação autorizada:
+
+```sh
+BACKUP_BUCKET=BUCKET node --import tsx scripts/firestoreBackup.ts backup
+```
+
+O arquivo só é enviado depois que a exportação termina e é gravado com nome único. A leitura não é um snapshot transacional. Durante uma recuperação crítica, prefira executar o backup com as gravações suspensas. Arquivos externos do Storage, usuários Auth, índices e regras são recursos separados e exigem suas próprias cópias.
+
+### Restaurar o JSON
+
+Baixe uma exportação completa. Valide primeiro num banco de recuperação vazio, mantendo explicitamente o projeto e o banco de destino:
+
+```sh
+gcloud storage cp gs://BUCKET/firestore-json/ARQUIVO.jsonl.gz ./backup.jsonl.gz
+BACKUP_PROJECT_ID=PROJETO BACKUP_DATABASE_ID=BANCO node --import tsx scripts/firestoreBackup.ts restore ./backup.jsonl.gz
+BACKUP_PROJECT_ID=PROJETO BACKUP_DATABASE_ID=BANCO node --import tsx scripts/firestoreBackup.ts restore ./backup.jsonl.gz --apply
+```
+
+O primeiro comando de restauração valida o arquivo inteiro. `--apply` grava os mesmos caminhos e substitui documentos existentes nesses caminhos. Documentos extras no destino são preservados. Uma interrupção pode deixar uma restauração parcial, que pode ser repetida com o mesmo arquivo. Confira contagens, anexos do Firestore, login e os fluxos comerciais antes de apontar a aplicação para o banco recuperado. Referências entre documentos passam a apontar para o banco de destino. A saída informa a quantidade de documentos restaurados.
+
+O backup automático em produção só está ativo após configurar a infraestrutura, executar o workflow e conferir o objeto no bucket. O repositório por si só não comprova essa execução.
+
+## Implantar o serviço
 
 1. Confirme o projeto, o banco nomeado e o e-mail corporativo. Use um projeto de homologação para o primeiro deploy.
 2. Habilite Cloud Run, Cloud Build, Artifact Registry e Secret Manager. Crie uma conta de serviço dedicada ao runtime. Conceda acesso de leitura e gravação ao Firestore de destino (por exemplo, `roles/datastore.user` nesse projeto) e `roles/secretmanager.secretAccessor` no segredo `pilotis-gemini-api-key`. Armazene a chave Gemini no Secret Manager.
