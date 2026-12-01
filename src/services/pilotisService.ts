@@ -1770,7 +1770,7 @@ export async function undoInstallmentReceipt(uid: string, actor: ActorRole, id: 
 
 function stageTransactionSettlement(
   tx: Transaction, uid: string, actor: ActorRole, id: string,
-  record: FinancialTransaction, date: string, statementKey?: string,
+  record: FinancialTransaction, date: string, statementKey?: string, paymentMethod?: string,
 ) {
   if (record.ownerUid !== uid || !record.isForecast || record.installmentId || record.entryKind === 'loan' || isReversalStatus(record.status)) {
     throw new Error('O lançamento já foi baixado ou deve ser recebido pela parcela.');
@@ -1780,6 +1780,7 @@ function stageTransactionSettlement(
     date, dueDate: record.dueDate || record.date,
     status, isForecast: false, wasForecast: true,
     updatedBy: actor, updatedAt: serverTimestamp(),
+    ...(paymentMethod ? { paymentMethod: clampStr(paymentMethod, 60) } : {}),
     ...(statementKey ? { statementKey, paymentMethod: 'Extrato' } : {}),
   });
   tx.set(doc(db, 'auditLogs', generateId('aud')), {
@@ -1795,6 +1796,44 @@ export async function settleFinancialTransaction(uid: string, actor: ActorRole, 
     const snap = await tx.get(doc(db, 'transactions', id));
     if (!snap.exists()) throw new Error('Lançamento não encontrado.');
     stageTransactionSettlement(tx, uid, actor, id, snap.data() as FinancialTransaction, date);
+  });
+}
+
+export type FinancialSettlementTarget = { kind: 'installment' | 'transaction'; id: string };
+export async function settleFinancialBatch(uid: string, actor: ActorRole, targets: FinancialSettlementTarget[], date: string, paymentMethod: string) {
+  if (!isValidISODate(date) || date > planningTodayISO() || !paymentMethod.trim()) throw new Error('Informe a data efetiva e a forma de pagamento.');
+  if (!targets.length || targets.length > 10 || new Set(targets.map((row) => row.kind + ':' + row.id)).size !== targets.length) {
+    throw new Error('Selecione de 1 a 10 registros distintos para a baixa.');
+  }
+  await runTransaction(db, async (tx) => {
+    // Read every document before staging writes: the entire selection commits atomically.
+    const contexts = await Promise.all(targets.map(async (target) => {
+      if (target.kind === 'installment') return { target, installment: await readInstallmentForReceipt(tx, uid, target.id) };
+      const snap = await tx.get(doc(db, 'transactions', target.id));
+      if (!snap.exists()) throw new Error('Lançamento não encontrado.');
+      return { target, record: snap.data() as FinancialTransaction };
+    }));
+    for (const context of contexts) {
+      if (context.installment) stageInstallmentReceipt(tx, uid, actor, context.target.id, context.installment, { date, paymentMethod: clampStr(paymentMethod, 60) });
+      else stageTransactionSettlement(tx, uid, actor, context.target.id, context.record!, date, undefined, paymentMethod);
+    }
+  });
+}
+
+export async function correctInstallmentReceipt(uid: string, actor: ActorRole, id: string, date: string, paymentMethod: string) {
+  if (!isValidISODate(date) || date > planningTodayISO() || !paymentMethod.trim()) throw new Error('Informe a data efetiva e a forma de recebimento.');
+  await runTransaction(db, async (tx) => {
+    const ref = doc(db, 'parcelas', id);
+    const parcel = (await tx.get(ref)).data() as Installment | undefined;
+    if (!parcel || parcel.ownerUid !== uid || parcel.status !== 'Recebida' || !parcel.transactionId) throw new Error('Recebimento indisponível para edição.');
+    const movementRef = doc(db, 'transactions', parcel.transactionId);
+    const movement = (await tx.get(movementRef)).data() as FinancialTransaction | undefined;
+    if (!movement || movement.ownerUid !== uid || movement.status !== 'Recebido' || movement.installmentId !== id) throw new Error('Revise o lançamento vinculado.');
+    tx.update(ref, { receivedDate: date, updatedBy: actor, updatedAt: serverTimestamp() });
+    tx.update(movementRef, { date, paymentMethod: clampStr(paymentMethod, 60), updatedBy: actor, updatedAt: serverTimestamp() });
+    tx.set(doc(db, 'auditLogs', generateId('aud')), { ownerUid: uid, registeredBy: actor, action: 'Atualização', entityType: 'parcelas', entityId: id,
+      summary: clampStr('Recebimento corrigido: ' + parcel.label, 240), beforeValue: parcel.receivedDate + ' · ' + movement.paymentMethod,
+      afterValue: date + ' · ' + clampStr(paymentMethod, 60), createdAt: serverTimestamp() });
   });
 }
 

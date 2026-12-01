@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 
 for (const width of [1440, 390]) {
   test.describe('Orçamentos · ' + width + ' px', () => {
-    test.use({ viewport: { width, height: 900 }, screenshot: 'only-on-failure' });
+    test.use({ viewport: { width, height: 900 } });
     test.setTimeout(120_000);
     let writes;
     test.beforeEach(async ({ page }) => {

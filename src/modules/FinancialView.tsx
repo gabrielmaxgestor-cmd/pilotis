@@ -1,4 +1,7 @@
 import { useActor } from '../hooks/useActor';
+import { useFinancialDefaults } from '../hooks/useFinancialDefaults';
+import { QuickTransactionDialog } from './financial/QuickTransactionDialog';
+import { FinancialBatchBar, type SettlementChoice } from './financial/FinancialBatchBar';
 import { MAX_CASH_WARNING_MONTHS } from '../domain/cashWarnings';
 import { InvoiceReceiptActions, InvoiceReceiptDialog } from '../components/ui/InvoiceReceiptDialog';
 import { getInvoiceReceipts, pendingInvoiceReceipts, sumPendingInvoices, type InvoiceReceipt } from '../domain/complianceWorkflows';
@@ -69,6 +72,8 @@ import {
   undoInstallmentReceipt,
   settleFinancialTransaction,
   markInstallmentReceived,
+  correctInstallmentReceipt,
+  type FinancialSettlementTarget,
   updateRecord,
 } from '../services/pilotisService';
 import type {
@@ -189,6 +194,21 @@ export function FinancialView({
   accountingLoadState?: 'loading' | 'failed' | 'ready';
 }) {
   const [tab, setTab] = useViewTab('financial', FIN_TABS, initialTab);
+  const { defaults, remember, history } = useFinancialDefaults(uid, data);
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [batchSelection, setBatchSelection] = useState<FinancialSettlementTarget[]>([]);
+  const [quickReceiving, setQuickReceiving] = useState(false);
+  const { showToast } = useToast();
+  useEffect(() => {
+    const shortcut = (event: KeyboardEvent) => {
+      if (event.altKey && event.key.toLowerCase() === 'l') {
+        event.preventDefault(); setQuickOpen(true);
+      }
+    };
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  }, []);
+  useEffect(() => { setBatchSelection([]); }, [tab]);
   const [recordId, setRecordId] = useViewParam('registro');
   const [cashMonth] = useViewParam('financial.caixaMes');
   const selectedRecord = data.transactions.find((row) => row.id === recordId);
@@ -242,6 +262,13 @@ export function FinancialView({
   // New Transaction Modal state
   const [txModalOpen, setTxModalOpen] = useState(false);
   const isTxOpen = txModalOpen || Boolean(externalNewTxOpen);
+  useEffect(() => {
+    if (!isTxOpen) return;
+    setTxDate(todayISO());
+    setTxPaymentMethod(defaults.paymentMethod || '');
+    setTxProjectId(defaults.projectId || '');
+    setLoanCreditor(defaults.creditor || '');
+  }, [isTxOpen]);
   const [txKind, setTxKind] = useState<TransactionKind>('income');
   const [txDesc, setTxDesc] = useState('');
   const [txAmount, setTxAmount] = useState('');
@@ -381,6 +408,7 @@ export function FinancialView({
 
   async function handleSaveTransaction(e: React.FormEvent) {
     e.preventDefault();
+    if (txSaving) return;
     if (formRulesErrorCount > 0) return;
     if (txValidation.erroValorOuDescricao) {
       setTxSubmitError(txValidation.erroValorOuDescricao);
@@ -429,7 +457,7 @@ export function FinancialView({
           isForecast: finalKind === 'loan' ? false : txIsForecast,
           status,
           invoiceStatus: finalKind === 'loan' ? 'Não se aplica' : txInvoiceStatus,
-          paymentMethod: clampStr(txPaymentMethod, 60),
+          paymentMethod: clampStr(txPaymentMethod.trim() || defaults.paymentMethod || '', 60),
           receiptRef: clampStr(txReceiptRef, 160),
           installmentLabel: '',
           quoteId: '',
@@ -445,6 +473,8 @@ export function FinancialView({
         } : undefined,
       );
 
+      remember({ paymentMethod: txPaymentMethod.trim() || defaults.paymentMethod, projectId: txProjectId,
+        ...(finalKind === 'loan' ? { creditor: loanCreditor } : {}) });
       setTxDesc('');
       setTxAmount('');
       setTxProjectId('');
@@ -501,7 +531,7 @@ export function FinancialView({
   function openDebtModal(debt?: Debt) {
     setEditingDebt(debt ?? null);
     setDebtError(null);
-    setDebtCreditor(debt?.creditor ?? '');
+    setDebtCreditor(debt?.creditor ?? defaults.creditor ?? '');
     setDebtType(debt?.debtType ?? 'Empréstimo bancário');
     setDebtBalance(String(debt?.principalBalance ?? ''));
     setDebtMonthlyCost(String(debt?.monthlyCost ?? ''));
@@ -532,6 +562,7 @@ export function FinancialView({
       } else {
         await createRecord('debts', uid, debtActor, { ...payload, notes: '' }, 'Nova dívida: ' + payload.creditor);
       }
+      remember({ creditor: payload.creditor });
       setDebtModalOpen(false);
     } catch (err) {
       setDebtError(err instanceof Error ? err.message : 'Erro ao salvar dívida.');
@@ -708,10 +739,32 @@ export function FinancialView({
 
   function openInstallmentReceipt(row: Installment) {
     setReceivingInstallment(row);
-    setReceivingDate(todayStr);
-    setReceivingMethod('');
+    setReceivingDate(row.status === 'Recebida' ? row.receivedDate || todayStr : todayStr);
+    setReceivingMethod(data.transactions.find((item) => item.id === row.transactionId)?.paymentMethod || defaults.paymentMethod || '');
 
     setReceivingError(null);
+  }
+
+  async function receiveToday(row: Installment) {
+    if (quickReceiving) return;
+    if (!defaults.paymentMethod) { openInstallmentReceipt(row); return; }
+    setQuickReceiving(true);
+    try {
+      await markInstallmentReceived(uid, receivingActor, row, planningTodayISO(), defaults.paymentMethod);
+      remember({ paymentMethod: defaults.paymentMethod });
+      showToast({ tone: 'success', title: 'Parcela recebida hoje.' });
+    } catch (failure) { showToast({ tone: 'danger', title: failure instanceof Error ? failure.message : 'Não foi possível receber.' }); }
+    finally { setQuickReceiving(false); }
+  }
+  const batchChoices: SettlementChoice[] = tab === 'A receber'
+    ? [...installmentsFiltered.filter((row) => row.status !== 'Recebida').map((row) => ({ kind: 'installment' as const, id: row.id, label: row.label + ' · ' + row.projectName, amount: row.amount })),
+      ...manualReceivablesFiltered.filter((row) => row.isForecast).map((row) => ({ kind: 'transaction' as const, id: row.id, label: row.description, amount: row.amount }))]
+    : payablesFiltered.filter((row) => row.isForecast).map((row) => ({ kind: 'transaction' as const, id: row.id, label: row.description, amount: row.amount }));
+  function selectionBox(kind: FinancialSettlementTarget['kind'], id: string, label: string) {
+    const checked = batchSelection.some((row) => row.kind === kind && row.id === id);
+    return <input type="checkbox" aria-label={'Selecionar ' + label} checked={checked}
+      disabled={!checked && batchSelection.length >= 10} onClick={(event) => event.stopPropagation()}
+      onChange={(event) => setBatchSelection((rows) => event.target.checked ? [...rows, { kind, id }] : rows.filter((row) => row.kind !== kind || row.id !== id))} />;
   }
 
   const activeDreProject =
@@ -748,6 +801,8 @@ export function FinancialView({
         companyEmail={companyEmail}
         actions={
           <>
+            <button type="button" onClick={() => setQuickOpen(true)} title="Alt+L" aria-keyshortcuts="Alt+L"
+              className="rounded-lg bg-[#1F3A5F] px-4 py-2.5 text-sm font-semibold text-white">Lançamento rápido</button>
             <button
               type="button"
               onClick={() => setImportModalOpen(true)}
@@ -773,6 +828,8 @@ export function FinancialView({
         ...installments, statuses: [...new Set([...installments.statuses, ...manualReceivables.statuses])],
       }} projects={centers} />}
       {tab === 'A pagar' && <ListToolbar label="contas a pagar" list={payables} projects={centers} />}
+      {(tab === 'A receber' || tab === 'A pagar') && <FinancialBatchBar key={tab} uid={uid} choices={batchChoices}
+        selected={batchSelection} onChange={setBatchSelection} method={defaults.paymentMethod || ''} remember={(paymentMethod) => remember({ paymentMethod })} />}
 
       {tab === 'Visão geral' && (
         <>
@@ -1105,6 +1162,7 @@ export function FinancialView({
                   sort={installments.sort}
                   keyExtractor={(row) => row.id}
                   columns={[
+                    { key: 'select', header: 'Selecionar', render: (row) => row.status !== 'Recebida' && selectionBox('installment', row.id, row.label) },
                     { key: 'center', header: 'Obra · cliente', render: (row) => [row.projectName, row.clientName].filter(Boolean).join(' · ') },
                     { key: 'description', header: 'Parcela', render: (row) => row.label },
                     { key: 'date', header: 'Vencimento', render: (row) => formatDateBR(row.dueDate) },
@@ -1114,9 +1172,15 @@ export function FinancialView({
                     { key: 'receipt', header: 'Recebimento', render: (row) => <div className="grid justify-items-start gap-1">
                       {row.status === 'Recebida' ? <>
                         <span>{formatDateBR(row.receivedDate)}</span>
+                        <button type="button" className="text-sm underline" onClick={() => openInstallmentReceipt(row)}>Editar recebimento</button>
                         <button type="button" className="text-left text-sm font-semibold text-[#1F3A5F] underline"
                           onClick={() => setReversalTarget({ id: row.id, title: row.label, kind: 'installment' })}>Desfazer recebimento</button>
-                      </> : <button type="button" className="text-sm font-semibold text-[#1F3A5F] underline" onClick={() => openInstallmentReceipt(row)}>Receber</button>}
+                      </> : <>
+                        <span className="text-xs">{formatDateBR(todayStr)} · {defaults.paymentMethod || 'Escolha a forma ao receber'}</span>
+                        <button type="button" disabled={quickReceiving} className="text-sm font-semibold text-[#1F3A5F] underline"
+                          aria-label={'Recebida hoje · ' + row.label + ' · ' + formatBRL(row.amount)} onClick={() => receiveToday(row)}>Recebida hoje</button>
+                        <button type="button" className="text-xs underline" onClick={() => openInstallmentReceipt(row)}>Receber</button>
+                      </>}
                       {renderInstallmentReminder(row)}
                     </div> },
                   ]}
@@ -1130,6 +1194,7 @@ export function FinancialView({
                   </h3>
                   <DataList caption="Outros recebimentos avulsos" rows={manualReceivablesFiltered} sort={manualReceivables.sort} onRowClick={(row) => setRecordId(row.id, { push: true })} keyExtractor={(tx) => tx.id}
                     columns={[
+                      { key: 'select', header: 'Selecionar', render: (row) => row.isForecast && selectionBox('transaction', row.id, row.description) },
                       { key: 'description', header: 'Descrição', render: (tx) => tx.description },
                       { key: 'date', header: 'Vencimento', render: (tx) => formatDateBR(tx.dueDate || tx.date) },
                       { key: 'amount', header: 'Valor', align: 'right', numeric: true, render: (tx) => formatBRL(tx.amount) },
@@ -1215,6 +1280,7 @@ export function FinancialView({
                 sort={payables.sort} onRowClick={(row) => setRecordId(row.id, { push: true })}
                 keyExtractor={(row) => row.id}
                 columns={[
+                  { key: 'select', header: 'Selecionar', render: (row) => row.isForecast && selectionBox('transaction', row.id, row.description) },
                   { key: 'description', header: 'Descrição', render: (row) => row.description },
                   { key: 'date', header: 'Vencimento', render: (row) => formatDateBR(row.dueDate || row.date) },
                   { key: 'category', header: 'Categoria', render: (row) => row.category },
@@ -1643,6 +1709,7 @@ export function FinancialView({
         onClose={() => setReceiptInvoice(null)} onSaved={() => setReceiptInvoice(null)} />}
       {reversalTarget && <ReversalDialog uid={uid} target={reversalTarget} onClose={() => setReversalTarget(null)} />}
 
+      {quickOpen && <QuickTransactionDialog uid={uid} data={data} defaults={defaults} history={history} remember={remember} onClose={() => setQuickOpen(false)} />}
       {/* Modal: Novo lançamento com validação estrita de Empréstimo != Receita e comprovante */}
       <Modal open={isTxOpen} onClose={closeTxModal} title="Novo lançamento">
         <form onSubmit={handleSaveTransaction} className="flex flex-col gap-4">
@@ -1809,7 +1876,7 @@ export function FinancialView({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <label className="flex flex-col gap-1.5 text-[13px] font-semibold">
               {txKind === 'expense' ? 'Forma de pagamento' : 'Forma de recebimento'}
-              <input type="text" required maxLength={60} value={txPaymentMethod}
+              <input type="text" required={!defaults.paymentMethod} placeholder={defaults.paymentMethod} maxLength={60} value={txPaymentMethod}
                 onChange={(e) => setTxPaymentMethod(e.target.value)} className="rounded-lg border border-[#E4E1DA] px-3.5 py-2.5 text-sm font-normal" />
             </label>
             <div className="flex flex-col gap-1.5">
@@ -2258,10 +2325,13 @@ export function FinancialView({
           <form
             onSubmit={async (e) => {
               e.preventDefault();
+              if (receivingSaving) return;
               setReceivingSaving(true);
               setReceivingError(null);
               try {
-                await markInstallmentReceived(uid, receivingActor, receivingInstallment, receivingDate, receivingMethod);
+                if (receivingInstallment.status === 'Recebida') await correctInstallmentReceipt(uid, receivingActor, receivingInstallment.id, receivingDate, receivingMethod);
+                else await markInstallmentReceived(uid, receivingActor, receivingInstallment, receivingDate, receivingMethod);
+                remember({ paymentMethod: receivingMethod });
                 setReceivingInstallment(null);
               } catch (err) {
                 setReceivingError(

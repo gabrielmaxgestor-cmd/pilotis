@@ -920,7 +920,7 @@ service cloud.firestore {
             && isValidInstallment(incoming()) && incoming().get('receiptReversalAuditId', '') == existing().get('receiptReversalAuditId', '')
             && (existing().status != 'Recebida' || incoming().diff(existing()).affectedKeys().hasOnly([
               'invoiceStatus', 'updatedBy', 'updatedAt'
-            ])));
+            ]) || validReceiptDateCorrection(installmentId, incoming())));
       allow update: if isValidId(installmentId) && isOwner(existing().ownerUid)
         && incoming().get('reminderSentAt', null) == request.time
         && validInstallmentReminder(installmentId, existing(), incoming());
@@ -1203,6 +1203,22 @@ service cloud.firestore {
         && data.invoiceStatus == 'Não se aplica';
     }
 
+    function validReceiptDateCorrection(id, after) {
+      let movement = getAfter(/databases/$(database)/documents/transactions/$(after.transactionId)).data;
+      return existing().status == 'Recebida' && after.status == 'Recebida'
+        && after.diff(existing()).affectedKeys().hasOnly(['receivedDate', 'updatedBy', 'updatedAt'])
+        && validMaterialDate(after.receivedDate) && after.receivedDate.size() == 10
+        && movement.ownerUid == request.auth.uid && movement.installmentId == id
+        && movement.status == 'Recebido' && movement.date == after.receivedDate;
+    }
+    function validReceiptMovementCorrection(id, before, after) {
+      let parcel = getAfter(/databases/$(database)/documents/parcelas/$(after.installmentId)).data;
+      return before.status == 'Recebido' && after.status == 'Recebido'
+        && after.diff(before).affectedKeys().hasOnly(['date', 'paymentMethod', 'updatedBy', 'updatedAt'])
+        && isValidNonEmptyStr(after.paymentMethod, 60)
+        && parcel.ownerUid == request.auth.uid && parcel.status == 'Recebida'
+        && parcel.transactionId == id && parcel.receivedDate == after.date;
+    }
     match /transactions/{txId} {
       allow get: if isValidId(txId) && isSignedIn() && existing().ownerUid == request.auth.uid;
       allow list: if isBoundedList() && isSignedIn() && existing().ownerUid == request.auth.uid;
@@ -1223,7 +1239,8 @@ service cloud.firestore {
           ? validReversalUpdate(txId, existing(), incoming())
           : !hasReversalFields(existing()) && !hasReversalFields(incoming())
             && ((existing().isForecast && !('invoiceDetails' in incoming()))
-              || incoming().diff(existing()).affectedKeys().hasOnly(['invoiceStatus', 'updatedBy', 'updatedAt']))
+              || incoming().diff(existing()).affectedKeys().hasOnly(['invoiceStatus', 'updatedBy', 'updatedAt'])
+              || ('installmentId' in incoming() && validReceiptMovementCorrection(txId, existing(), incoming())))
             && isValidTransaction(incoming())
             && validChangedReference('projects', 'projectId')
             && validChangedReference('quotes', 'quoteId')

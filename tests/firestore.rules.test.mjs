@@ -102,7 +102,7 @@ test('a confirmação grava obra, PDF, parcelas e checklist no banco nomeado', {
 
   try {
     const { confirmQuoteAndGenerateProject, createProjectFromTemplate, recordFinancialTransaction, updateRecord, followPncpNotice, createRecord,
-      markInstallmentReceived, reverseFinancialMovement, undoInstallmentReceipt, setRecordArchived,
+      markInstallmentReceived, settleFinancialBatch, correctInstallmentReceipt, reverseFinancialMovement, undoInstallmentReceipt, setRecordArchived,
       prepareEditUndo, permanentRecordDeletion, saveCustomerMaterials, saveProjectStage, linkProjectClient,
       recordWhatsAppSend, upsertCompanySettings, whatsappTemplates, createWorkReportStore, createWorkReportRouter,
       showSharedWorkReport, pdfText, recordAccountingPackageExport, createExternalNoticeRouter } =
@@ -621,6 +621,46 @@ test('a confirmação grava obra, PDF, parcelas e checklist no banco nomeado', {
       await permanentRecordDeletion(adminDb, uid, 'clients', unlinked.id, actor);
       assert.equal((await adminDb.doc('clients/' + unlinked.id).get()).exists, false);
       await assert.rejects(setDoc(unlinked, unlinkedData), denial);
+
+      const template = (await matching('parcelas', adjusted.projectId)).docs[0].data();
+      const batchParcels = Array.from({ length: 5 }, (_, index) => ({ kind: 'installment', id: 'batch-parcel-' + index }));
+      for (const [index, item] of batchParcels.entries()) await setDoc(doc(db, 'parcelas', item.id), {
+        ...template, ...meta, amount: 125, number: index + 1, label: 'Lote ' + (index + 1),
+        status: 'A vencer', transactionId: '', receivedDate: '',
+      });
+      await assert.rejects(settleFinancialBatch(uid, actor,
+        [...batchParcels.slice(0, 4), { kind: 'installment', id: 'missing-batch-parcel' }], '2026-01-20', 'Pix'));
+      for (const item of batchParcels) assert.equal((await getDocFromServer(doc(db, 'parcelas', item.id))).data().status, 'A vencer');
+      await settleFinancialBatch(uid, actor, batchParcels, '2026-01-20', 'Pix');
+      for (const item of batchParcels) {
+        const result = (await getDocFromServer(doc(db, 'parcelas', item.id))).data();
+        assert.equal(result.status, 'Recebida'); assert.equal(result.receivedDate, '2026-01-20');
+        const movement = (await getDocFromServer(doc(db, 'transactions', result.transactionId))).data();
+        assert.equal(movement.amount, 125); assert.equal(movement.paymentMethod, 'Pix');
+      }
+      await correctInstallmentReceipt(uid, 'Responsável administrativo', batchParcels[0].id, '2026-01-19', 'Dinheiro');
+      const corrected = (await getDocFromServer(doc(db, 'parcelas', batchParcels[0].id))).data();
+      const correctedMovement = (await getDocFromServer(doc(db, 'transactions', corrected.transactionId))).data();
+      assert.equal(corrected.receivedDate, '2026-01-19'); assert.equal(corrected.createdBy, actor);
+      assert.equal(corrected.updatedBy, 'Responsável administrativo');
+      assert.equal(correctedMovement.date, '2026-01-19'); assert.equal(correctedMovement.paymentMethod, 'Dinheiro');
+      await assert.rejects(updateDoc(doc(db, 'parcelas', batchParcels[0].id), { receivedDate: '2026-01-18', updatedAt: serverTimestamp() }), denial);
+      const batchBills = Array.from({ length: 5 }, (_, index) => ({ kind: 'transaction', id: 'batch-bill-' + index }));
+      for (const item of batchBills) await setDoc(doc(db, 'transactions', item.id), {
+        ...meta, date: '2026-01-20', dueDate: '2026-01-20', description: item.id, entryKind: 'expense',
+        category: 'Outros', projectId: 'Empresa', projectName: 'Empresa', amount: 100,
+        isForecast: true, status: 'A vencer', invoiceStatus: 'Não se aplica', paymentMethod: 'Pix', source: 'manual',
+      });
+      await settleFinancialBatch(uid, actor, batchBills, '2026-01-20', 'Dinheiro');
+      for (const item of batchBills) {
+        const result = (await getDocFromServer(doc(db, 'transactions', item.id))).data();
+        assert.equal(result.status, 'Pago'); assert.equal(result.date, '2026-01-20'); assert.equal(result.paymentMethod, 'Dinheiro');
+      }
+      const pendingBill = doc(db, 'transactions', 'batch-pending');
+      const paidBill = (await getDocFromServer(doc(db, 'transactions', batchBills[0].id))).data();
+      await setDoc(pendingBill, { ...paidBill, ...meta, status: 'A vencer', isForecast: true });
+      await assert.rejects(settleFinancialBatch(uid, actor, [{ kind: 'transaction', id: pendingBill.id }, batchBills[0]], '2026-01-20', 'Pix'));
+      assert.equal((await getDocFromServer(pendingBill)).data().isForecast, true);
     } finally {
       await deleteAdmin(admin);
     }

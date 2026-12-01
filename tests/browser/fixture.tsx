@@ -78,6 +78,26 @@ function Fixture() {
     }],
   };
   const chartProject = { ...planningData.projects[0], budgetedLabor: 4000, budgetedTax: 600 };
+  const quickFinanceData: PilotisDataState = {
+    ...financeData, projects: [chartProject],
+    transactions: [
+      { ...financeData.transactions[0], description: 'Aluguel de betoneira', category: 'Equipamentos e EPI', projectId: chartProject.id, projectName: chartProject.name },
+      ...Array.from({ length: 5 }, (_, index) => ({ ...financeData.transactions[0], id: 'bill-' + index,
+        description: 'Conta ' + (index + 1), amount: 100, isForecast: true, status: 'A vencer' as const })),
+      { ...financeData.transactions[0], id: 'received-movement', entryKind: 'income', installmentId: 'received', status: 'Recebido' },
+    ],
+    installments: [...Array.from({ length: 5 }, (_, index) => ({
+      id: 'parcel-' + index, ownerUid: 'browser-test', createdBy: 'Sócio' as const, updatedBy: 'Sócio' as const,
+      projectId: chartProject.id, projectName: chartProject.name, quoteId: 'quote', clientId: 'client', clientName: 'Cliente',
+      number: index + 1, label: 'Parcela ' + (index + 1), dueDate: '2026-11-27', amount: 100,
+      status: 'A vencer' as const, invoiceStatus: 'A emitir' as const, receivedDate: '', transactionId: '',
+    })), { id: 'received', ownerUid: 'browser-test', createdBy: 'Sócio', updatedBy: 'Sócio',
+      projectId: chartProject.id, projectName: chartProject.name, quoteId: 'quote', clientId: 'client', clientName: 'Cliente',
+      number: 6, label: 'Parcela recebida', dueDate: '2026-11-27', amount: 100, status: 'Recebida',
+      invoiceStatus: 'A emitir', receivedDate: '2026-11-27', transactionId: 'received-movement' }],
+    debts: [{ id: 'creditor', ownerUid: 'browser-test', createdBy: 'Sócio', updatedBy: 'Sócio', creditor: 'Banco anterior',
+      debtType: 'Empréstimo bancário', principalBalance: 1000, status: 'Em uso', monthlyCost: 0, remainingInstallments: 1, nextDueDate: '2026-12-27', notes: '' }],
+  };
   const chartEntry = (id: string, amount: number, category: string, fields: Partial<FinancialTransaction> = {}): FinancialTransaction => ({
     ...financeData.transactions[0], id, amount, category, description: category,
     projectId: chartProject.id, projectName: chartProject.name, ...fields,
@@ -186,7 +206,7 @@ function Fixture() {
     }],
     transactions: agendaData.transactions.map((row) => todayScenario === 'paid' ? { ...row, status: 'Pago', isForecast: false } : row),
   } : data;
-  const finance = todayScenario ? todayData : fromInvoices ? fiscalData : fromWhatsApp ? whatsappData : fromAgenda ? agendaData : params.get('finance') === 'charts' ? chartData : params.get('finance') === 'empty' ? data : financeData;
+  const finance = params.get('finance') === 'quick' ? quickFinanceData : todayScenario ? todayData : fromInvoices ? fiscalData : fromWhatsApp ? whatsappData : fromAgenda ? agendaData : params.get('finance') === 'charts' ? chartData : params.get('finance') === 'empty' ? data : financeData;
   const title = route === 'today' ? 'Hoje' : route === 'financial' ? 'Financeiro' : route === 'planning' ? 'Obras'
      : route === 'settings' ? 'Configurações' : route === 'agenda' ? 'Agenda' : route === 'more' ? 'Mais' : 'Dashboard';
   return (
