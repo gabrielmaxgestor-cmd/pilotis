@@ -69,6 +69,9 @@ test('do login ao encerramento da obra e garantia', async ({ page, context }, in
       await expect(dialog).toHaveCount(0);
       await page.goto('/clientes?clients.aba=Orçamentos');
       await button('Confirmar orçamento').first().click();
+      await dialog.getByLabel('Data de início').fill(new Intl.DateTimeFormat('sv-SE', {
+        timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit',
+      }).format(new Date()));
       await dialog.getByRole('button', { name: 'Confirmar orçamento' }).click();
       await expect(dialog.getByText('Contrato assinado', { exact: true }).first()).toBeVisible();
       await expect.poll(async () => (await rows('projects')).length).toBe(1);
