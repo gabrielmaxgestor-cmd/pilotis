@@ -1,5 +1,6 @@
 import type { CashWarningPolicy } from './cashWarnings';
 import { daysWithoutInvoice, invoiceAlertDays } from './receiptInvoices';
+import { getActiveClosurePendencies } from './projectClosure';
 import { materialScheduleRows, materialStartConstraints, weeksToCalendarDays, withMaterialHold } from './customerMaterials';
 import type { CustomerMaterial } from '../types/pilotis';
 import { effectiveTransactions } from './recordLifecycle';
@@ -617,7 +618,11 @@ export function calcularAlertasSistema(
         mensagem: 'Parcela recebida sem nota há ' + days + (days === 1 ? ' dia · ' : ' dias · ') + row.description,
       }] : [];
     });
-  return [...materialAlerts, ...invoiceAlerts, ...alertas(
+  const closureAlerts: AlertaDominio[] = getActiveClosurePendencies(data, dataReferencia).map((item) => ({
+    id: 'closure-' + item.projectId + '-' + item.id, nivel: 'Atenção', categoria: 'encerramento', modulo: 'compliance',
+    obraId: item.projectId, mensagem: 'Encerramento com pendência · ' + item.projectName + ' · ' + item.label,
+  }));
+  return [...closureAlerts, ...materialAlerts, ...invoiceAlerts, ...alertas(
     {
       lancamentos: toDomainTransactions(data.transactions),
       parcelas: toDomainInstallments(data.installments),

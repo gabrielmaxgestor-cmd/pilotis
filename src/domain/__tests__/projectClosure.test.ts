@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { getClosureReview, getWarrantyWindow, summarizeWarrantyCalls } from '../projectClosure';
+import { getActiveClosurePendencies, getClosureReview, getWarrantyWindow, summarizeWarrantyCalls } from '../projectClosure';
+import { calcularAlertasSistema } from '../pilotisAdapters';
 import { resolveTeamWeek } from '../teamPlanning';
 import type { Allocation, ComplianceItem, Employee, FinancialTransaction, Installment, Pop, Project, ProjectStage, WarrantyCall } from '../../types/pilotis';
 
@@ -50,13 +51,36 @@ test('encerramento confere requisitos e mantém DRE realizado até a data', () =
   assert.equal(result.dre.margemRealizadaPct, 75);
 });
 
-test('nota pendente, documento sem arquivo e recebimento sem lançamento bloqueiam o encerramento', () => {
+test('checklists, parcelas e documentos exigem encerramento com pendências e não impedem a entrega', () => {
   const result = getClosureReview(project, { ...data, stages: [{ ...stage, checklistCompleted: [] }],
     transactions: [{ ...expense, invoiceStatus: 'A emitir' }],
     complianceItems: [{ ...document('ART/RRT'), fileName: '' }, document('Matrícula CNO')],
   }, day);
   assert.equal(result.canClose, false);
+  assert.equal(result.canCloseWithPending, true);
   assert.deepEqual(result.items.filter((item) => !item.cleared).map((item) => item.id), ['quality', 'installments', 'invoices', 'art']);
+});
+
+test('etapas não concluídas e cronograma vazio continuam impedindo o encerramento', () => {
+  for (const status of ['A fazer', 'Em andamento', 'Aguardando material', 'Em conferência'] as const) {
+    assert.equal(getClosureReview(project, { ...data, stages: [{ ...stage, status }] }, day).canCloseWithPending, false);
+  }
+  assert.equal(getClosureReview(project, { ...data, stages: [] }, day).canCloseWithPending, false);
+});
+
+test('ART pendente sai dos alertas e das pendências do histórico assim que regularizada', () => {
+  const state = { settings: null, clients: [], quotes: [], projects: [{ ...project, status: 'Concluída', warrantyStartDate: day }],
+    ...data, complianceItems: [{ ...document('ART/RRT'), fileName: '' }, document('Matrícula CNO')],
+    projectClosures: [{ ...meta, id: project.id, projectId: project.id, date: day, dre: getClosureReview(project, data, day).dre,
+      pendingIds: ['art'], pendingDescriptions: ['ART/RRT sem arquivo'], pendingReason: 'Aguardando emissão pelo responsável técnico.' }],
+    employees: [], allocations: [], tenders: [], warrantyCalls: [], dailyLogs: [], auditLogs: [], debts: [],
+  } as import('../../types/pilotis').PilotisDataState;
+  assert.deepEqual(getActiveClosurePendencies(state, day).map((item) => item.id), ['art']);
+  assert.ok(calcularAlertasSistema(state, day).some((item) => item.categoria === 'encerramento'));
+  const resolved = { ...state, complianceItems: data.complianceItems };
+  assert.equal(getActiveClosurePendencies(resolved, day).length, 0);
+  assert.equal(calcularAlertasSistema(resolved, day).filter((item) => item.categoria === 'encerramento').length, 0);
+  assert.deepEqual(resolved.projectClosures[0].pendingIds, ['art']);
 });
 
 test('garantia de um ano e soma dos custos com centavos', () => {

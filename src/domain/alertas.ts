@@ -16,7 +16,8 @@ export type AlertaCategoria =
   | 'treinamento'
   | 'planejamento'
   | 'material'
-  | 'garantia';
+  | 'garantia'
+  | 'encerramento';
 
 export type AlertaModulo =
   | 'financial'

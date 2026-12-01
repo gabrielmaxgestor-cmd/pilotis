@@ -1,4 +1,7 @@
 import { useActor } from '../hooks/useActor';
+import { getActiveClosurePendencies } from '../domain/projectClosure';
+import { ClosedChecklistReview } from './ClosedChecklistReview';
+import { updateViewUrl } from '../hooks/useViewUrl';
 import { InvoiceReceiptActions, InvoiceReceiptDialog } from '../components/ui/InvoiceReceiptDialog';
 import { ComplianceAttachmentsDialog } from '../components/ui/ComplianceAttachmentsDialog';
 import { COMPLIANCE_FILE_ACCEPT } from '../domain/complianceAttachments';
@@ -163,6 +166,7 @@ export function ComplianceView({ uid, data, companyEmail, initialTab }: {
   const [feedback, setFeedback] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null);
 
   const summary = calcularResumoConformidade(data.complianceItems, data.transactions, today, data.installments);
+  const closurePending = getActiveClosurePendencies(data, today);
   const obligations = data.complianceItems.filter((row) => row.kind === 'Obrigação').sort((a, b) => (a.dueDate || '').localeCompare(b.dueDate || ''));
   const certificates = data.complianceItems.filter((row) => row.kind === 'Certidão').sort((a, b) => (a.dueDate || '').localeCompare(b.dueDate || ''));
   const currentMonth = obligations.filter((row) => (row.dueDate ?? '').slice(0, 7) === calendarMonth);
@@ -253,6 +257,15 @@ export function ComplianceView({ uid, data, companyEmail, initialTab }: {
         Este módulo registra e alerta. As decisões sobre regularização são tratadas com o contador, o advogado e o CREA.
       </AlertNote>
       {feedback && <AlertNote tone={feedback.tone} title={feedback.tone === 'ok' ? 'Conformidade' : 'Atenção'}>{feedback.text}</AlertNote>}
+      {closurePending.length > 0 && <section aria-label="Pendências de obras encerradas" className={panel}>
+        <h2 className="font-semibold">Pendências de obras encerradas</h2>
+        <ul className="grid gap-2">{closurePending.map((item) => <li key={item.projectId + item.id} className="rounded-lg bg-[#FFF4DC] p-3 text-sm">
+          <strong>{item.projectName} · {item.label}</strong><p>{item.detail}</p><p>Motivo do encerramento: {item.reason}</p>
+          {item.id === 'quality' ? <ClosedChecklistReview uid={uid} data={data} projectId={item.projectId} />
+            : item.id === 'installments' ? <button type="button" className={button + ' mt-2'} onClick={() => updateViewUrl({ route: 'financial', 'financial.aba': 'A receber', registro: undefined }, { push: true })}>Abrir parcelas no Financeiro</button>
+            : <button type="button" className={button + ' mt-2'} onClick={() => { setWorkProject(item.projectId); setTab(item.id === 'invoices' ? 'Notas fiscais' : 'Documentos por obra'); }}>{item.id === 'invoices' ? 'Abrir notas fiscais' : 'Abrir documentos da obra'}</button>}
+        </li>)}</ul>
+      </section>}
       <Tabs items={tabs} active={tab} onChange={setTab} />
       {tab === 'Notas fiscais'
         ? <ListToolbar key={tab} label="recebimentos sem nota" list={invoiceList}

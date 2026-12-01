@@ -82,6 +82,7 @@ async function loadConfirmationService(db) {
     ...await import('../src/server/workReportRoutes.ts'),
     ...await import('../src/server/externalNotices.ts'),
     ...await import('../src/domain/pdfDocument.ts'),
+    ...await import('../src/domain/projectClosure.ts'),
   }));
 }
 
@@ -102,7 +103,8 @@ test('a confirmação grava obra, PDF, parcelas e checklist no banco nomeado', {
 
   try {
     const { confirmQuoteAndGenerateProject, createProjectFromTemplate, recordFinancialTransaction, updateRecord, followPncpNotice, createRecord,
-      markInstallmentReceived, settleFinancialBatch, correctInstallmentReceipt, reverseFinancialMovement, undoInstallmentReceipt, setRecordArchived,
+      markInstallmentReceived, settleFinancialBatch, correctInstallmentReceipt, closeProject, getActiveClosurePendencies,
+      regularizeClosedStageChecklist, reverseFinancialMovement, undoInstallmentReceipt, setRecordArchived,
       prepareEditUndo, permanentRecordDeletion, saveCustomerMaterials, saveProjectStage, linkProjectClient,
       recordWhatsAppSend, upsertCompanySettings, whatsappTemplates, createWorkReportStore, createWorkReportRouter,
       showSharedWorkReport, pdfText, recordAccountingPackageExport, createExternalNoticeRouter } =
@@ -661,6 +663,36 @@ test('a confirmação grava obra, PDF, parcelas e checklist no banco nomeado', {
       await setDoc(pendingBill, { ...paidBill, ...meta, status: 'A vencer', isForecast: true });
       await assert.rejects(settleFinancialBatch(uid, actor, [{ kind: 'transaction', id: pendingBill.id }, batchBills[0]], '2026-01-20', 'Pix'));
       assert.equal((await getDocFromServer(pendingBill)).data().isForecast, true);
+      const closingStageId = 'closing-stage-pending';
+      const stageTemplate = (await adminDb.collection('stages').limit(1).get()).docs[0].data();
+      await adminDb.doc('stages/' + closingStageId).set({ ...stageTemplate, ownerUid: uid, projectId: adjusted.projectId,
+        status: 'Em andamento', progressPct: 50, popId: '', popReview: null, checklistCompleted: [] });
+      await adminDb.doc('projects/' + adjusted.projectId).update({ status: 'Em execução', scheduleStageIds: [closingStageId] });
+      await assert.rejects(closeProject(uid, actor, adjusted.projectId, [], '', 'Documentação em emissão'), /etapas/i);
+      const closingPopId = 'closing-pop';
+      const popTemplate = (await adminDb.collection('pops').limit(1).get()).docs[0].data();
+      await adminDb.doc('pops/' + closingPopId).set({ ...popTemplate, ownerUid: uid, publicationNumber: 1, version: 'v1.0', acceptanceCriteria: ['Entrega conferida'] });
+      await adminDb.doc('stages/' + closingStageId).update({ status: 'Concluída', progressPct: 100, popId: closingPopId, completedDate: '2026-01-20' });
+      await assert.rejects(closeProject(uid, actor, adjusted.projectId), /motivo/i);
+      await closeProject(uid, actor, adjusted.projectId, [], '', 'Aguardando regularização dos documentos');
+      const closedProject = (await getDocFromServer(doc(db, 'projects', adjusted.projectId))).data();
+      const closure = (await getDocFromServer(doc(db, 'projectClosures', adjusted.projectId))).data();
+      assert.equal(closedProject.status, 'Concluída'); assert.equal(closedProject.warrantyStartDate, closure.date);
+      assert.ok(closure.pendingIds.includes('art')); assert.ok(closure.pendingIds.includes('quality'));
+      assert.equal(closure.pendingReason, 'Aguardando regularização dos documentos');
+      const closedState = async () => ({ projects: [{ ...closedProject, id: adjusted.projectId }], projectClosures: [{ ...closure, id: adjusted.projectId }],
+        stages: (await matching('stages', adjusted.projectId)).docs.map((item) => ({ ...item.data(), id: item.id })),
+        pops: [{ ...popTemplate, id: closingPopId, publicationNumber: 1, acceptanceCriteria: ['Entrega conferida'] }],
+        transactions: (await matching('transactions', adjusted.projectId)).docs.map((item) => ({ ...item.data(), id: item.id })),
+        installments: (await matching('parcelas', adjusted.projectId)).docs.map((item) => ({ ...item.data(), id: item.id })),
+        complianceItems: (await matching('complianceItems', adjusted.projectId)).docs.map((item) => ({ ...item.data(), id: item.id })),
+      });
+      assert.ok(getActiveClosurePendencies(await closedState(), closure.date).some((item) => item.id === 'art'));
+      const closingArt = (await matching('complianceItems', adjusted.projectId)).docs.find((item) => item.data().title === 'ART/RRT');
+      await updateDoc(closingArt.ref, { fileName: 'ART-regularizada.pdf', status: 'Anexado', updatedBy: actor, updatedAt: serverTimestamp() });
+      await assert.rejects(regularizeClosedStageChecklist(uid, actor, closingStageId, []), /critérios/i);
+      await regularizeClosedStageChecklist(uid, actor, closingStageId, ['Entrega conferida']);
+      assert.equal(getActiveClosurePendencies(await closedState(), closure.date).some((item) => item.id === 'art' || item.id === 'quality'), false);
     } finally {
       await deleteAdmin(admin);
     }

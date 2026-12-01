@@ -131,6 +131,7 @@ function alertDestination(alert: AlertaDominio) {
     case 'notaFiscal': return 'A receber';
     case 'certidao': return 'Certidões';
     case 'garantia': return 'Pós-obra';
+    case 'encerramento': return 'Documentos por obra';
     case 'material': return 'Materiais do cliente';
     case 'treinamento': return 'Segurança e capacitação';
     case 'vencimento':
@@ -189,7 +190,8 @@ export function DashboardView({
                 {alerts.map((alert) => <li key={alert.id}>
                   <button type="button" className={'flex w-full flex-wrap items-start gap-x-2 gap-y-1 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-[#F6F5F2] ' + focus}
                     onClick={() => onNavigate(alert.modulo, alertDestination(alert), alert.categoria === 'caixa' && alert.referenciaId
-                      ? { 'financial.caixaMes': alert.referenciaId } : alert.obraId
+                      ? { 'financial.caixaMes': alert.referenciaId } : alert.categoria === 'encerramento'
+                      ? { 'conformidade.documentos.obra': alert.obraId || '' } : alert.obraId
                       ? { 'planning.obra': alert.obraId, registro: alert.referenciaId ?? '' }
                       : alert.categoria === 'notaFiscal' ? { registro: alert.referenciaId ?? '' } : undefined)}>
                     <StatusBadge label={alert.nivel} /><span className="min-w-0 flex-1 break-words">{alert.mensagem}</span>

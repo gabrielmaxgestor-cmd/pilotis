@@ -304,7 +304,7 @@ test('obra integralmente paga na entrada encerra e gera garantia, DRE e pós-obr
   db.set('projects/' + projectId, { ...db.get('projects/' + projectId), status: 'Em execução', scheduleStageIds: ['done'] });
   db.set('stages/done', { ...audit, projectId, name: 'Etapa', status: 'Concluída', progressPct: 100, budgetedCost: 4000 });
   await assert.rejects(service.closeProject(uid, actor, projectId), /ART\/RRT.*CNO/);
-  for (const doc of rows('complianceItems').filter((doc) => doc.title !== 'Contrato assinado')) {
+  for (const doc of rows('complianceItems')) {
     const { id, ownerUid, createdBy, updatedBy, createdAt, updatedAt, ...payload } = doc;
     await service.saveComplianceItem(uid, actor, { ...payload, fileName: 'protocolo', status: 'Anexado' }, id);
   }
@@ -317,6 +317,33 @@ test('obra integralmente paga na entrada encerra e gera garantia, DRE e pós-obr
   assert.equal(row('projectClosures', projectId).date, today);
   assert.equal(row('projectFollowUps', projectId).projectId, projectId);
   assert.equal(row('clients', 'client').status, 'Em garantia');
+});
+
+test('encerra com motivo e lista de pendências, inicia garantia e remove o alerta após regularização', async () => {
+  db.clear();
+  const { projectId } = await service.confirmQuoteAndGenerateProject(prepareQuote(100));
+  db.set('projects/' + projectId, { ...db.get('projects/' + projectId), status: 'Em execução', scheduleStageIds: ['done'] });
+  db.set('stages/done', { ...audit, projectId, name: 'Etapa', status: 'Em andamento', progressPct: 50, budgetedCost: 0 });
+  await assert.rejects(service.closeProject(uid, actor, projectId, [], '', 'Documentação em emissão'), /etapas/i);
+  db.set('stages/done', { ...db.get('stages/done'), status: 'Concluída', progressPct: 100 });
+  await assert.rejects(service.closeProject(uid, actor, projectId), /motivo/i);
+  assert.equal(row('projects', projectId).status, 'Em execução');
+  const reason = 'Documentação em emissão pelo responsável técnico';
+  await service.closeProject(uid, actor, projectId, [], '', reason);
+  const closed = row('projects', projectId);
+  const closure = row('projectClosures', projectId);
+  assert.equal(closed.status, 'Concluída'); assert.equal(closed.warrantyStartDate, today);
+  assert.equal(closure.pendingReason, reason); assert.ok(closure.pendingIds.includes('art'));
+  const state = () => ({ settings: null, clients: rows('clients'), quotes: rows('quotes'), projects: rows('projects'),
+    stages: rows('stages'), pops: [], installments: rows('parcelas'), transactions: rows('transactions'),
+    complianceItems: rows('complianceItems'), projectClosures: rows('projectClosures'),
+    debts: [], employees: [], allocations: [], tenders: [], warrantyCalls: [], dailyLogs: [], auditLogs: [] });
+  assert.ok(domain.calcularAlertasSistema(state(), today).some((item) => item.id.endsWith('-art')));
+  const art = rows('complianceItems').find((item) => item.title === 'ART/RRT');
+  db.set('complianceItems/' + art.id, { ...db.get('complianceItems/' + art.id), fileName: 'ART.pdf', status: 'Anexado' });
+  assert.equal(domain.getActiveClosurePendencies(state(), today).some((item) => item.id === 'art'), false);
+  assert.equal(domain.calcularPainelDashboard(state(), today).alerts.some((item) => item.id.endsWith('-art')), false);
+  assert.deepEqual(row('projectClosures', projectId).pendingIds, closure.pendingIds);
 });
 
 test('paginação mantém o histórico e refaz o cursor quando a primeira página muda', async () => {

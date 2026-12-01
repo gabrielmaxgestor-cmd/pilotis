@@ -4,7 +4,7 @@ import { resolverStatusConformidade } from './conformidade';
 import { gerarParcelas } from './orcamentos';
 import { linkedPopChecklist } from './pops';
 import { calcularDreObra } from './pilotisAdapters';
-import type { ComplianceItem, FinancialTransaction, Installment, Pop, Project, ProjectStage, WarrantyCall } from '../types/pilotis';
+import type { ComplianceItem, FinancialTransaction, Installment, Pop, Project, ProjectStage, WarrantyCall, PilotisDataState } from '../types/pilotis';
 
 type ClosureData = {
   stages: ProjectStage[];
@@ -69,8 +69,34 @@ export function getClosureReview(project: Project, data: ClosureData, date: stri
         : actual.length || payable.length ? 'Notas emitidas ou marcadas como “Não se aplica”.' : 'Sem lançamentos fiscais para conferir.' },
     { id: 'art', label: 'ART/RRT', cleared: attached('ART/RRT'), detail: 'Documento da obra com arquivo registrado em Conformidade.' },
     { id: 'cno', label: 'CNO', cleared: attached('CNO'), detail: 'Matrícula da obra com arquivo registrado em Conformidade.' },
+    ...[...new Set(documents.map(resolveWorkDocumentCategory))].filter((category) => !['ART/RRT', 'CNO'].includes(category)).map((category) => {
+      const rows = documents.filter((row) => resolveWorkDocumentCategory(row) === category);
+      return { id: 'document:' + category, label: category,
+        cleared: rows.every((row) => Boolean(row.fileName?.trim()) && ['Anexado', 'Válida', 'Em dia'].includes(resolverStatusConformidade({ tipo: row.kind, status: row.status, vencimento: row.dueDate }, date))),
+        detail: rows.map((row) => row.title).join(', '),
+      };
+    }),
   ];
-  return { items, canClose: project.status === 'Em execução' && items.every((item) => item.cleared), dre };
+  const blockers = items.filter((item) => item.id === 'stages' && !item.cleared);
+  const pending = items.filter((item) => item.id !== 'stages' && !item.cleared);
+  return { items, blockers, pending, canClose: project.status === 'Em execução' && !blockers.length && !pending.length,
+    canCloseWithPending: project.status === 'Em execução' && !blockers.length, dre };
+}
+
+export function getActiveClosurePendencies(data: ClosureData & Pick<PilotisDataState, 'projects' | 'projectClosures'>, date: string) {
+  return (data.projectClosures ?? []).flatMap((closure) => {
+    const project = data.projects.find((row) => row.id === closure.projectId && row.status === 'Concluída' && !row.archive);
+    if (!project || !closure.pendingIds?.length) return [];
+    const review = getClosureReview(project, data, date);
+    return closure.pendingIds.flatMap((id) => {
+      const item = review.items.find((row) => row.id === id);
+      // Deleted documents remain pending until a valid replacement of the same category is registered.
+      const index = closure.pendingIds.indexOf(id);
+      if (!item && id.startsWith('document:')) return [{ id, label: closure.pendingDescriptions?.[index] || 'Documento removido',
+        detail: 'Regularize o documento da obra em Conformidade.', projectId: project.id, projectName: project.name, reason: closure.pendingReason || '' }];
+      return item && !item.cleared ? [{ ...item, projectId: project.id, projectName: project.name, reason: closure.pendingReason || '' }] : [];
+    });
+  });
 }
 
 export function getWarrantyWindow(project: Pick<Project, 'status' | 'warrantyStartDate'>, date: string) {

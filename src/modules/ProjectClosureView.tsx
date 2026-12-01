@@ -1,4 +1,5 @@
 import { useActor } from '../hooks/useActor';
+import { getActiveClosurePendencies } from '../domain/projectClosure';
 import { WhatsAppShortcut } from '../components/ui/WhatsAppShortcut';
 import { useViewParam } from '../hooks/useViewUrl';
 import { useEffect, useState } from 'react';
@@ -122,11 +123,13 @@ export function ProjectClosureView({ uid, project, data, onAftercare }: {
   const actor = useActor();
   const [marketingPhotos, setMarketingPhotos] = useState<MarketingPhotoRef[]>([]);
   const [authorizationNote, setAuthorizationNote] = useState('');
+  const [pendingReason, setPendingReason] = useState('');
   const now = planningTodayISO();
   const review = getClosureReview(project, data, now);
   const closure = data.projectClosures?.find((row) => row.projectId === project.id);
   const warranty = getWarrantyWindow(project, now);
   const closed = project.status === 'Concluída';
+  const activePending = getActiveClosurePendencies(data, now).filter((row) => row.projectId === project.id);
 
   return (
     <div className="grid items-start gap-4 lg:grid-cols-2">
@@ -138,18 +141,25 @@ export function ProjectClosureView({ uid, project, data, onAftercare }: {
         {closed ? (
           <div className="grid gap-2 text-sm">
             <p>Garantia · <strong>{warranty ? formatDateBR(warranty.start) + ' a ' + formatDateBR(warranty.end) : 'Sem dados'}</strong></p>
+            {activePending.length > 0 && <section aria-label="Pendências do encerramento" className="grid gap-2 rounded-lg bg-[#FFF4DC] p-3">
+              <strong>Encerrada com pendências</strong>
+              <p>Motivo: {closure?.pendingReason}</p>
+              <ul className="list-disc pl-5">{activePending.map((item) => <li key={item.id}>{item.label} · {item.detail}</li>)}</ul>
+              <p className="text-xs">Regularize os itens nos módulos de origem. Os alertas são atualizados automaticamente.</p>
+            </section>}
             <button type="button" className={secondary + ' justify-self-start'} onClick={onAftercare}>Abrir pós-obra</button>
           </div>
         ) : (
           <>
             <ul className="grid gap-2">{review.items.map((item) => <li key={item.id} className="grid gap-1 rounded-lg bg-[#F6F5F2] p-2 text-sm">
               <div className="flex flex-wrap justify-between gap-2"><strong>{item.label}</strong>
-                <StatusBadge label={item.cleared ? 'Conferido' : 'Pendente'} tone={item.cleared ? 'ok' : 'warn'} />
+                <StatusBadge label={item.cleared ? 'Conferido' : item.id === 'stages' ? 'Impede encerramento' : 'Pendente'} tone={item.cleared ? 'ok' : 'warn'} />
               </div>
               <p className="break-words text-xs text-[#5B6472]">{item.detail}</p>
             </li>)}</ul>
             {project.status !== 'Em execução' && <p className="text-sm text-[#5B6472]">Inicie a execução para habilitar o encerramento.</p>}
-            <button type="button" className={primary + ' justify-self-start'} disabled={!review.canClose} onClick={() => { setOpen(true); setError(''); }}>Encerrar obra</button>
+            <button type="button" className={primary + ' justify-self-start'} disabled={!review.canCloseWithPending} onClick={() => { setOpen(true); setError(''); }}>
+              {review.pending.length ? 'Encerrar com pendências' : 'Encerrar obra'}</button>
           </>
         )}
       </section>
@@ -159,21 +169,29 @@ export function ProjectClosureView({ uid, project, data, onAftercare }: {
       <Modal open={open} onClose={() => setOpen(false)} title="Encerrar obra" maxWidth="max-w-2xl">
         <form className="grid gap-3" onSubmit={async (event) => {
           event.preventDefault();
+          if (saving) return;
           setSaving(true); setError('');
           try {
-            await closeProject(uid, actor, project.id, marketingPhotos, authorizationNote);
+            await closeProject(uid, actor, project.id, marketingPhotos, authorizationNote, pendingReason);
             setOpen(false); onAftercare();
           } catch (err) { setError(err instanceof Error ? err.message : 'Não foi possível encerrar a obra.'); }
           finally { setSaving(false); }
         }}>
           <p className="text-sm text-[#5B6472]">O encerramento consolida o DRE, inicia a garantia de um ano, libera a equipe e abre os pedidos de depoimento e indicação.</p>
+          {review.pending.length > 0 && <section className="grid gap-2 rounded-lg bg-[#FFF4DC] p-3">
+            <strong>Pendências que continuarão em acompanhamento</strong>
+            <ul className="list-disc pl-5 text-sm">{review.pending.map((item) => <li key={item.id}>{item.label} · {item.detail}</li>)}</ul>
+            <label className={label}>Motivo do encerramento com pendências
+              <textarea required maxLength={300} rows={2} className={input} value={pendingReason} onChange={(event) => setPendingReason(event.target.value)} />
+            </label>
+          </section>}
           <PhotoSelection logs={data.dailyLogs.filter((log) => log.projectId === project.id)} photos={marketingPhotos}
             onChange={setMarketingPhotos} note={authorizationNote} onNoteChange={setAuthorizationNote} />
           <ActingAs />
           {error && <p role="alert" className="text-sm text-[#B42318]">{error}</p>}
           <div className="flex flex-wrap justify-end gap-2">
             <button type="button" className={secondary} disabled={saving} onClick={() => setOpen(false)}>Cancelar</button>
-            <button type="submit" className={primary} disabled={saving}>{saving ? 'Encerrando...' : 'Confirmar encerramento'}</button>
+            <button type="submit" className={primary} disabled={saving || !review.canCloseWithPending}>{saving ? 'Encerrando...' : review.pending.length ? 'Confirmar encerramento com pendências' : 'Confirmar encerramento'}</button>
           </div>
         </form>
       </Modal>

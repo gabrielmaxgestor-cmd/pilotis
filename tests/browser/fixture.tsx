@@ -16,6 +16,8 @@ import { MaisView } from '../../src/pages/MaisView';
 import { ComplianceView } from '../../src/modules/ComplianceView';
 import { DashboardView } from '../../src/modules/DashboardView';
 import { FinancialView } from '../../src/modules/FinancialView';
+import { ProjectClosureView } from '../../src/modules/ProjectClosureView';
+import { getClosureReview } from '../../src/domain/projectClosure';
 import { ProjectPlanningView } from '../../src/modules/ProjectPlanningView';
 import { SettingsView } from '../../src/modules/SettingsView';
 import type { FinancialTransaction, PilotisDataState } from '../../src/types/pilotis';
@@ -77,6 +79,25 @@ function Fixture() {
       dueDate: '', installmentLabel: '', quoteId: '', debtId: '', source: 'manual',
     }],
   };
+  const closureMode = params.get('closure');
+  const closureClosed = ['closed', 'resolved'].includes(closureMode || '');
+  const closureProject = { ...planningData.projects[0], quoteId: '', contractValue: 0,
+    status: closureClosed ? 'Concluída' as const : 'Em execução' as const,
+    warrantyStartDate: closureClosed ? '2026-11-28' : '', closureDate: closureClosed ? '2026-11-28' : undefined };
+  const closureData: PilotisDataState = {
+    ...data, projects: [closureProject],
+    stages: [{ id: 'closure-stage', ownerUid: 'browser-test', createdBy: 'Sócio', updatedBy: 'Sócio', projectId: closureProject.id,
+      wbsCode: '1', phase: 'Entrega', name: 'Entrega final', responsible: '', durationWeeks: 1, startWeek: 0,
+      baselineStartWeek: 0, baselineDurationWeeks: 1, progressPct: closureMode === 'blocked' ? 50 : 100,
+      budgetedCost: 0, popId: '', dependsOn: [], isMilestone: false, status: closureMode === 'blocked' ? 'Em andamento' : 'Concluída',
+      materialExpectedDate: '', delayCategory: '', delayJustification: '', checklistCompleted: [] }],
+    complianceItems: ['ART/RRT', 'CNO'].map((title) => ({ id: 'closure-' + title, ownerUid: 'browser-test', createdBy: 'Sócio', updatedBy: 'Sócio',
+      projectId: closureProject.id, projectName: closureProject.name, kind: 'Documento de obra', title, category: title, competence: '', dueDate: '', issuedDate: '', mandatory: true,
+      status: title === 'CNO' || closureMode === 'resolved' ? 'Anexado' : 'Pendente', fileName: title === 'CNO' || closureMode === 'resolved' ? title + '.pdf' : '', notes: '' })),
+  };
+  if (closureClosed) closureData.projectClosures = [{ id: closureProject.id, ownerUid: 'browser-test', createdBy: 'Sócio', updatedBy: 'Sócio',
+    projectId: closureProject.id, date: '2026-11-28', dre: getClosureReview(closureProject, closureData, '2026-11-28').dre,
+    pendingIds: ['art'], pendingDescriptions: ['ART/RRT sem arquivo'], pendingReason: 'Aguardando emissão pelo responsável técnico' }];
   const chartProject = { ...planningData.projects[0], budgetedLabor: 4000, budgetedTax: 600 };
   const quickFinanceData: PilotisDataState = {
     ...financeData, projects: [chartProject],
@@ -216,19 +237,19 @@ function Fixture() {
       <main id="main-content" tabIndex={-1} className="flex-1 min-w-0 px-4 py-4 pb-24 md:px-8 md:py-6 md:pb-8 max-w-[1360px]">
         <div className="hidden md:flex md:justify-end"><SearchButton onClick={showSearch} /></div>
         {route === 'today' && <TodayView data={todayData} onOpen={(target) => navigate(target.module, target.tab, target.params)} />}
-        {route === 'dashboard' && <DashboardView data={todayScenario ? todayData : fromInvoices ? fiscalData : materialsData} onNavigate={navigate}
+        {route === 'dashboard' && <DashboardView data={closureMode ? closureData : todayScenario ? todayData : fromInvoices ? fiscalData : materialsData} onNavigate={navigate}
           onOpenProject={noAction} onOpenNewTransaction={() => { navigate('financial'); setNewExpense(true); }}
           onOpenNewQuote={noAction} />}
         {route === 'more' && <MaisView onSelect={navigate} onLogout={noAction} />}
         {route === 'agenda' && <AgendaView data={agendaData} onOpen={(target) => navigate(target.module, target.tab, target.params)} />}
-        {route === 'compliance' && <ComplianceView uid="browser-test" data={todayScenario ? todayData : fromInvoices ? fiscalData : complianceData} />}
+        {route === 'compliance' && <ComplianceView uid="browser-test" data={closureMode ? closureData : todayScenario ? todayData : fromInvoices ? fiscalData : complianceData} />}
         {route === 'team' && <TeamView uid="browser-test" data={todayData} />}
         {route === 'reports' && <HistoryReportsView data={params.get('history') === 'empty' ? data : chartData} />}
         {route === 'clients' && <ClientsQuotesView uid="browser-test" data={params.has('quoteWorkflow') ? quoteData : data} />}
         {route === 'financial' && <FinancialView uid="browser-test" data={finance} externalNewTxOpen={newExpense}
           onCloseExternalNewTx={() => setNewExpense(false)} />}
-        {route === 'planning' && <ProjectPlanningView uid="browser-test" data={todayScenario ? todayData : fromMaterials ? materialsData : fromAgenda ? agendaData : planningData}
-          selectedProjectId={fromAgenda || todayScenario ? params.get('planning.obra') ?? '' : 'construction'} onSelectProject={noAction} />}
+        {route === 'planning' && (closureMode ? <ProjectClosureView uid="browser-test" project={closureProject} data={closureData} onAftercare={noAction} /> : <ProjectPlanningView uid="browser-test" data={todayScenario ? todayData : fromMaterials ? materialsData : fromAgenda ? agendaData : planningData}
+          selectedProjectId={fromAgenda || todayScenario ? params.get('planning.obra') ?? '' : 'construction'} onSelectProject={noAction} />)}
         {route === 'settings' && <SettingsView uid="browser-test" data={todayScenario ? todayData : data} initialTab={params.get('settings.aba') || 'Importar dados'} />}
       </main>
       <MobileNav active={route} onSelect={navigate} />

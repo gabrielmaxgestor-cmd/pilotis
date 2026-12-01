@@ -2262,6 +2262,7 @@ async function verifyMarketingPhotos(
 export async function closeProject(
   uid: string, actor: ActorRole, projectId: string,
   marketingPhotos: MarketingPhotoRef[] = [], authorizationNote = '',
+  pendingReason = '',
 ) {
   const [stages, installments, transactions, documents] = await Promise.all(
     ['stages', 'parcelas', 'transactions', 'complianceItems'].map((name) => workDocuments(uid, projectId, name)),
@@ -2290,12 +2291,19 @@ export async function closeProject(
       stages: currentStages, installments: currentInstallments, transactions: currentTransactions,
       complianceItems: currentDocuments, pops,
     }, date);
-    if (!review.canClose) {
-      throw new Error('Conclua a conferência: ' + review.items.filter((item) => !item.cleared).map((item) => item.label).join(', ') + '.');
+    if (!review.canCloseWithPending) {
+      throw new Error('Conclua as etapas antes de encerrar: ' + review.blockers.map((item) => item.label).join(', ') + '.');
     }
+    const reason = pendingReason.trim();
+    if (review.pending.length && (!reason || reason.length > 300)) throw new Error('Para encerrar com pendências, informe um motivo de até 300 caracteres: ' + review.pending.map((item) => item.label).join(', ') + '.');
+    if (review.pending.length > 100) throw new Error('Regularize os documentos até restarem no máximo 100 pendências para registrar o encerramento.');
 
     await verifyMarketingPhotos(tx, uid, projectId, marketingPhotos, authorizationNote);
-    tx.set(doc(db, 'projectClosures', projectId), { ...auditFields(uid, actor), projectId, date, dre: review.dre });
+    tx.set(doc(db, 'projectClosures', projectId), { ...auditFields(uid, actor), projectId, date, dre: review.dre,
+      pendingIds: review.pending.map((item) => item.id),
+      pendingDescriptions: review.pending.map((item) => clampStr(item.label + ' · ' + item.detail, 1000)),
+      pendingReason: review.pending.length ? reason : '',
+    });
     tx.set(doc(db, 'projectFollowUps', projectId), {
       ...auditFields(uid, actor), projectId, ...newFollowUp, marketingPhotos, authorizationNote: authorizationNote.trim(),
     });
@@ -2309,9 +2317,29 @@ export async function closeProject(
     tx.set(doc(db, 'auditLogs', generateId('aud')), {
       ownerUid: uid, registeredBy: actor, action: 'Atualização', entityType: 'projects',
       summary: clampStr('Encerramento da obra ' + current.name, 240),
-      beforeValue: current.status, afterValue: 'Concluída · Garantia iniciada', createdAt: serverTimestamp(),
+      beforeValue: current.status, afterValue: 'Concluída · Garantia iniciada' + (review.pending.length
+        ? ' · Pendências: ' + review.pending.map((item) => item.label).join(', ') + ' · Motivo: ' + reason : ''), createdAt: serverTimestamp(),
     });
     return review.dre;
+  });
+}
+
+export async function regularizeClosedStageChecklist(uid: string, actor: ActorRole, stageId: string, checked: string[]) {
+  await runTransaction(db, async (tx) => {
+    const ref = doc(db, 'stages', stageId);
+    const stage = (await tx.get(ref)).data() as ProjectStage | undefined;
+    if (!stage || stage.ownerUid !== uid || stage.status !== 'Concluída') throw new Error('Etapa indisponível para regularização.');
+    const project = (await tx.get(doc(db, 'projects', stage.projectId))).data() as Project | undefined;
+    const closure = (await tx.get(doc(db, 'projectClosures', stage.projectId))).data();
+    if (!project || project.ownerUid !== uid || project.status !== 'Concluída' || !closure?.pendingIds?.includes('quality')) throw new Error('Selecione um checklist pendente do encerramento.');
+    const pop = stage.popId && stage.popReview?.popId !== stage.popId
+      ? (await tx.get(doc(db, 'pops', stage.popId))).data() as Pop | undefined : undefined;
+    const review = linkedPopChecklist(stage, pop ? { ...pop, id: stage.popId } : undefined);
+    if (!review || !review.acceptanceCriteria.every((item) => checked.includes(item))) throw new Error('Confira todos os critérios do POP publicado antes de confirmar.');
+    tx.update(ref, { checklistCompleted: review.acceptanceCriteria, popReview: review, updatedBy: actor, updatedAt: serverTimestamp() });
+    tx.set(doc(db, 'auditLogs', generateId('aud')), { ownerUid: uid, registeredBy: actor, action: 'Atualização', entityType: 'stages', entityId: stageId,
+      summary: clampStr('Checklist regularizado após encerramento: ' + stage.name, 240), beforeValue: (stage.checklistCompleted || []).join('; '),
+      afterValue: review.acceptanceCriteria.join('; '), createdAt: serverTimestamp() });
   });
 }
 

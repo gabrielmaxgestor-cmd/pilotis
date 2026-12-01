@@ -106,7 +106,7 @@ test('do login ao encerramento da obra e garantia', async ({ page, context }, in
       await dialog.getByLabel('Número da nota').fill('101');
       await dialog.getByRole('button', { name: 'Salvar nota fiscal' }).click();
       await expect(dialog).toHaveCount(0);
-      for (const item of (await rows('complianceItems')).filter((row) => ['ART/RRT', 'Matrícula CNO'].includes(row.title))) {
+      for (const item of (await rows('complianceItems')).filter((row) => row.projectId === project.id)) {
         await page.goto('/conformidade?registro=' + item.id);
         await dialog.getByRole('button', { name: 'Editar registro' }).click();
         await dialog.getByLabel('Referência do arquivo ou protocolo').fill('Protocolo E2E ' + item.title);

@@ -584,6 +584,9 @@ export interface ProjectClosure extends AuditMeta {
   projectId: string;
   date: string;
   dre: import('../domain/dre').DreObraResult;
+  pendingIds?: string[];
+  pendingDescriptions?: string[];
+  pendingReason?: string;
 }
 
 export interface MarketingPhotoRef {

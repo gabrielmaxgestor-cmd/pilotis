@@ -1414,7 +1414,12 @@ service cloud.firestore {
       allow list: if isBoundedList() && isOwner(existing().ownerUid);
       allow create: if isValidId(projectId) && isSignedIn() && hasAuditFields(incoming())
         && validNewReference(incoming(), 'projects', 'projectId')
-        && incoming().keys().hasOnly(['ownerUid', 'projectId', 'date', 'dre', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt'])
+        && incoming().keys().hasOnly(['ownerUid', 'projectId', 'date', 'dre', 'pendingIds', 'pendingDescriptions', 'pendingReason', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt'])
+        && isValidStringList(incoming().get('pendingIds', []), 100, 180)
+        && isValidStringList(incoming().get('pendingDescriptions', []), 100, 1000)
+        && incoming().get('pendingIds', []).size() == incoming().get('pendingDescriptions', []).size()
+        && isValidStr(incoming().get('pendingReason', ''), 300)
+        && (incoming().get('pendingIds', []).size() == 0 || isValidNonEmptyStr(incoming().get('pendingReason', ''), 300))
         && incoming().projectId == projectId && isValidNonEmptyStr(incoming().date, 10)
         && incoming().dre is map && incoming().dre.obraId == projectId
         && incoming().createdAt == request.time && incoming().updatedAt == request.time
