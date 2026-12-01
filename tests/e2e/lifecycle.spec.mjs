@@ -39,6 +39,8 @@ test('do login ao encerramento da obra e garantia', async ({ page, context }, in
       await page.getByLabel('Usuário da empresa').fill(email);
       await page.locator('#login-password').fill(password);
       await button('Entrar').click();
+      await page.getByRole('dialog', { name: 'Quem está usando' }).getByLabel('Perfil de uso').selectOption('Responsável administrativo');
+      await page.getByRole('dialog', { name: 'Quem está usando' }).getByRole('button', { name: 'Confirmar perfil' }).click();
       await expect(page.getByLabel('Usuário da empresa')).toHaveCount(0);
       await page.goto('/clientes?clients.aba=Clientes');
       await expect(button('Novo cliente').first()).toBeVisible();
@@ -51,6 +53,9 @@ test('do login ao encerramento da obra e garantia', async ({ page, context }, in
       await dialog.getByRole('button', { name: 'Salvar cliente' }).click();
       await expect(dialog).toHaveCount(0);
       await expect.poll(async () => (await rows('clients')).map((row) => row.name)).toEqual([client]);
+      expect((await rows('clients'))[0]).toMatchObject({
+        createdBy: 'Responsável administrativo', updatedBy: 'Responsável administrativo',
+      });
       await button('Novo orçamento').first().click();
       await dialog.locator('#quote-client').selectOption({ label: client });
       await dialog.getByLabel('Nome da obra / orçamento').fill(title);
@@ -77,6 +82,7 @@ test('do login ao encerramento da obra e garantia', async ({ page, context }, in
       await expect.poll(async () => (await rows('projects')).length).toBe(1);
       [project] = await rows('projects');
       const [quote] = await rows('quotes');
+      expect(quote).toMatchObject({ createdBy: 'Responsável administrativo', updatedBy: 'Responsável administrativo' });
       expect(quote.projectId).toBe(project.id);
       expect(project).toMatchObject({ quoteId: quote.id, clientName: client, status: 'Contratada' });
       const installments = await rows('parcelas');

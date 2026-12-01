@@ -1,3 +1,4 @@
+import { useActor } from '../hooks/useActor';
 import { InvoiceReceiptActions, InvoiceReceiptDialog } from '../components/ui/InvoiceReceiptDialog';
 import { ComplianceAttachmentsDialog } from '../components/ui/ComplianceAttachmentsDialog';
 import { COMPLIANCE_FILE_ACCEPT } from '../domain/complianceAttachments';
@@ -6,7 +7,7 @@ import { ListToolbar, useListFilters, type ColumnSort } from '../components/ui/L
 import { recordDay } from '../domain/listQuery';
 import { useViewParam, useViewTab } from '../hooks/useViewUrl';
 import { DataList, type DataListColumn } from '../components/ui/DataList';
-import { AlertNote, KpiCard, Modal, PageHeader, ProgressBar, RegisteredBySelect, StatusBadge, Tabs } from '../components/ui/PilotisUI';
+import { AlertNote, KpiCard, Modal, PageHeader, ProgressBar, ActingAs, StatusBadge, Tabs } from '../components/ui/PilotisUI';
 import {
   addDaysISO, addMonthsISO, calcularResumoConformidade, CERTIFICATE_TYPES, formatBRL, formatDateBR,
   formatMonthLabelBR, getInvoiceReceipts, normalizeCompetence, normalizeTenderCategory, OBLIGATION_TYPES,
@@ -15,7 +16,7 @@ import {
   toDomainComplianceItems, WORK_DOCUMENT_TYPES, type InvoiceReceipt,
 } from '../domain';
 import { saveComplianceItem } from '../services/pilotisService';
-import type { ActorRole, ComplianceItem, ComplianceKind, ComplianceStatus, PilotisDataState } from '../types/pilotis';
+import type { ComplianceItem, ComplianceKind, ComplianceStatus, PilotisDataState } from '../types/pilotis';
 
 const tabs = ['Obrigações', 'Certidões', 'Documentos por obra', 'Notas fiscais', 'Licitações'];
 const panel = 'grid min-w-0 gap-3 rounded-xl border border-[#E4E1DA] bg-white p-4 sm:p-5';
@@ -156,7 +157,7 @@ export function ComplianceView({ uid, data, companyEmail, initialTab }: {
   const [attachmentItemId, setAttachmentItemId] = useState('');
   const attachmentItem = data.complianceItems.find((row) => row.id === attachmentItemId);
   const [invoice, setInvoice] = useState<InvoiceReceipt | null>(null);
-  const [actor, setActor] = useState<ActorRole>('Responsável administrativo');
+  const actor = useActor();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null);
@@ -433,7 +434,7 @@ export function ComplianceView({ uid, data, companyEmail, initialTab }: {
             <input type="checkbox" checked={draft.mandatory} onChange={(event) => setDraft({ ...draft, mandatory: event.target.checked })} />
             Item obrigatório
           </label>}
-          <RegisteredBySelect id="compliance-record-actor" value={actor} onChange={setActor} />
+          <ActingAs />
           {error && <p role="alert" className="text-sm text-[#B42318]">{error}</p>}
           <button type="submit" className={primary + ' justify-self-end'} disabled={saving}>{saving ? 'Salvando...' : 'Salvar registro'}</button>
         </form>}

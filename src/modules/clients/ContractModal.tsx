@@ -1,3 +1,4 @@
+import { useActor } from '../../hooks/useActor';
 import { ComplianceAttachmentsDialog } from '../../components/ui/ComplianceAttachmentsDialog';
 import { PurchasingScheduleButton } from '../../components/ui/PurchasingScheduleButton';
 import { getProjectSchedule, planningTodayISO } from '../../domain/pilotisAdapters';
@@ -8,14 +9,13 @@ import {
   Input,
   Modal,
   Note,
-  RegisteredBySelect,
+  ActingAs,
   Select,
   StatusBadge,
 } from '../../components/ui/PilotisUI';
 import { simularPagamentoOrcamento } from '../../domain/orcamentos';
 import { saveContractSignature, updateRecord } from '../../services/pilotisService';
 import type {
-  ActorRole,
   CompanySettings,
   ComplianceItem,
   ContractSignStatus,
@@ -74,7 +74,7 @@ export function ContractModal({
 }) {
   const [signStatus, setSignStatus] = useState<ContractSignStatus>('Aguardando assinatura');
   const [signedAt, setSignedAt] = useState('');
-  const [signActor, setSignActor] = useState<ActorRole>('Sócio');
+  const signActor = useActor();
   const [savingSign, setSavingSign] = useState(false);
   const [togglingDocId, setTogglingDocId] = useState<string | null>(null);
   const [attachmentItem, setAttachmentItem] = useState<ComplianceItem | null>(null);
@@ -83,7 +83,7 @@ export function ContractModal({
   const [addendumModalOpen, setAddendumModalOpen] = useState(false);
   const [addendumDesc, setAddendumDesc] = useState('');
   const [addendumAmount, setAddendumAmount] = useState('');
-  const [addendumActor, setAddendumActor] = useState<ActorRole>('Sócio');
+  const addendumActor = useActor();
   const [savingAddendum, setSavingAddendum] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 
@@ -546,11 +546,7 @@ export function ContractModal({
                         onChange={(e) => setSignedAt(e.target.value)}
                       />
                     )}
-                    <RegisteredBySelect
-                      value={signActor}
-                      onChange={setSignActor}
-                      id="contract-sign-actor"
-                    />
+                    <ActingAs />
                     <Button type="submit" variant="secondary" fullWidth disabled={savingSign}>
                       {savingSign ? 'Salvando...' : 'Atualizar status de assinatura'}
                     </Button>
@@ -606,11 +602,7 @@ export function ContractModal({
             onChange={(e) => setAddendumAmount(e.target.value)}
             className="tabular-nums"
           />
-          <RegisteredBySelect
-            value={addendumActor}
-            onChange={setAddendumActor}
-            id="addendum-actor"
-          />
+          <ActingAs />
           <div className="flex justify-end gap-2.5">
             <Button variant="secondary" onClick={() => setAddendumModalOpen(false)}>
               Cancelar

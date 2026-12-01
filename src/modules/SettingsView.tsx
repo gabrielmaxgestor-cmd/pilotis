@@ -1,3 +1,4 @@
+import { useActor } from '../hooks/useActor';
 import { cashWarningPolicy, MAX_CASH_MINIMUM, MAX_CASH_WARNING_MONTHS, validCashMinimum, validCashWarningMonths } from '../domain/cashWarnings';
 import { NoticeSettings } from './NoticeSettings';
 import { invoiceAlertDays, safeInvoiceUrl } from '../domain/receiptInvoices';
@@ -25,7 +26,7 @@ import {
   Card,
   Modal,
   PageHeader,
-  RegisteredBySelect,
+  ActingAs,
   ScrollableChips,
   Select,
   StatusBadge,
@@ -38,7 +39,6 @@ import {
   upsertCompanySettings,
 } from '../services/pilotisService';
 import type {
-  ActorRole,
   AuditLog,
   CompanySettings,
   FinancialTransaction,
@@ -103,20 +103,20 @@ export function SettingsView({
   const { minimum, monthsAhead } = cashWarningPolicy(data.settings);
   const [cashMinimum, setCashMinimum] = useState(String(minimum));
   const [cashWarningMonths, setCashWarningMonths] = useState(String(monthsAhead));
-  const [cashActor, setCashActor] = useState<ActorRole>('Sócio');
+  const cashActor = useActor();
   useEffect(() => {
     setCashMinimum(String(minimum));
     setCashWarningMonths(String(monthsAhead));
   }, [minimum, monthsAhead]);
   const [issuerUrl, setIssuerUrl] = useState(data.settings?.invoiceIssuerUrl ?? '');
   const [invoiceDays, setInvoiceDays] = useState(String(invoiceAlertDays(data.settings)));
-  const [invoiceActor, setInvoiceActor] = useState<ActorRole>('Responsável administrativo');
+  const invoiceActor = useActor();
   const configuredIssuer = data.settings?.invoiceIssuerUrl ?? '';
   const configuredInvoiceDays = invoiceAlertDays(data.settings);
   useEffect(() => { setIssuerUrl(configuredIssuer); setInvoiceDays(String(configuredInvoiceDays)); }, [configuredIssuer, configuredInvoiceDays]);
   const savedWhatsApp = data.settings?.whatsappTemplates;
   const [messages, setMessages] = useState(() => whatsappTemplates(savedWhatsApp));
-  const [messageActor, setMessageActor] = useState<ActorRole>('Sócio');
+  const messageActor = useActor();
   useEffect(() => setMessages(whatsappTemplates(savedWhatsApp)), [savedWhatsApp]);
   const [feedback, setFeedback] = useState<{
     tone: 'ok' | 'bad' | 'info' | 'warn';
@@ -146,7 +146,7 @@ export function SettingsView({
   const [pdfShowLogo, setPdfShowLogo] = useState(data.settings?.pdfShowLogo ?? true);
   const [popPdfHeader, setPopPdfHeader] = useState(data.settings?.popPdfHeader ?? '');
   const [popPdfFooter, setPopPdfFooter] = useState(data.settings?.popPdfFooter ?? '');
-  const [companyActor, setCompanyActor] = useState<ActorRole>('Sócio');
+  const companyActor = useActor();
 
   // Tax parameters & margin target form
   const [inssRate, setInssRate] = useState(
@@ -168,7 +168,7 @@ export function SettingsView({
   const [targetMarginPct, setTargetMarginPct] = useState(
     data.settings?.targetMarginPct ? String(data.settings.targetMarginPct) : ''
   );
-  const [paramsActor, setParamsActor] = useState<ActorRole>('Sócio');
+  const paramsActor = useActor();
 
   useEffect(() => {
     if (data.settings) {
@@ -212,7 +212,7 @@ export function SettingsView({
   });
   const [previewRows, setPreviewRows] = useState<ImportPreviewRow[]>([]);
   const [skippedRowsCount, setSkippedRowsCount] = useState(0);
-  const [importActor, setImportActor] = useState<ActorRole>('Responsável administrativo');
+  const importActor = useActor();
   const [importError, setImportError] = useState<string | null>(null);
 
   // Password change modal state
@@ -220,7 +220,7 @@ export function SettingsView({
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
-  const [passwordActor, setPasswordActor] = useState<ActorRole>('Sócio');
+  const passwordActor = useActor();
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [passwordBusy, setPasswordBusy] = useState(false);
 
@@ -750,11 +750,7 @@ export function SettingsView({
               </div>
             </div>
 
-            <RegisteredBySelect
-              value={companyActor}
-              onChange={setCompanyActor}
-              id="set-company-actor"
-            />
+            <ActingAs />
 
             <div className="flex justify-end pt-2">
               <Button type="submit" variant="primary" disabled={saving}>
@@ -902,7 +898,7 @@ export function SettingsView({
               {WHATSAPP_MODELS[model].variables.map((variable) => '{' + variable + '}').join(' · ')}
             </span>
           </label>)}
-          <RegisteredBySelect id="whatsapp-templates-actor" value={messageActor} onChange={setMessageActor} />
+          <ActingAs />
           <Button type="submit" disabled={saving} className="justify-self-start">{saving ? 'Salvando…' : 'Salvar modelos'}</Button>
         </form>
       </Card>}
@@ -935,7 +931,7 @@ export function SettingsView({
               type="number" min={0} max={365} step={1} required value={invoiceDays} onChange={(event) => setInvoiceDays(event.target.value)} />
             <span className="text-xs font-normal text-[#424D5D]">Use 0 para alertar no dia do recebimento.</span>
           </label>
-          <RegisteredBySelect id="invoice-settings-actor" value={invoiceActor} onChange={setInvoiceActor} />
+          <ActingAs />
           <Button type="submit" disabled={saving} className="justify-self-start">{saving ? 'Salvando…' : 'Salvar configurações de notas'}</Button>
         </form>
       </Card>}
@@ -972,7 +968,7 @@ export function SettingsView({
               type="number" min={1} max={MAX_CASH_WARNING_MONTHS} step={1} required value={cashWarningMonths} onChange={(event) => setCashWarningMonths(event.target.value)} />
             <span className="text-xs font-normal text-[#424D5D]">Informe quantos meses futuros acompanhar além do mês atual.</span>
           </label>
-          <RegisteredBySelect id="cash-settings-actor" value={cashActor} onChange={setCashActor} />
+          <ActingAs />
           <Button type="submit" disabled={saving} className="justify-self-start">{saving ? 'Salvando…' : 'Salvar limites de caixa'}</Button>
         </form>
       </Card>}
@@ -1119,11 +1115,7 @@ export function SettingsView({
                   Usada como referência em Orçamentos e DRE por obra.
                 </span>
               </div>
-              <RegisteredBySelect
-                value={paramsActor}
-                onChange={setParamsActor}
-                id="set-params-actor"
-              />
+              <ActingAs />
             </div>
 
             <div className="flex justify-end pt-2">
@@ -1591,11 +1583,7 @@ export function SettingsView({
                   ))}
                 </div>
 
-                <RegisteredBySelect
-                  value={importActor}
-                  onChange={setImportActor}
-                  id="imp-actor"
-                />
+                <ActingAs />
 
                 <div className="flex flex-wrap justify-end gap-2">
                   <Button
@@ -1642,7 +1630,7 @@ export function SettingsView({
                   </strong>
                 </div>
                 <AlertNote tone="soft" title="Quem registrou cada ação">
-                  Como o login é único em nome da empresa, cada formulário exige o campo “Registrado por” para diferenciar Sócio e Responsável administrativo.
+                  O seletor “Quem está usando” identifica a autoria dos próximos registros. A escolha fica lembrada neste aparelho e pode ser alterada pelo link “Trocar” nos formulários.
                 </AlertNote>
               </div>
               <div className="flex justify-start">
@@ -1801,11 +1789,7 @@ export function SettingsView({
             />
           </div>
 
-          <RegisteredBySelect
-            value={passwordActor}
-            onChange={setPasswordActor}
-            id="pwd-actor"
-          />
+          <ActingAs />
 
           <div className="flex justify-end gap-2 pt-2">
             <Button

@@ -1,3 +1,4 @@
+import { useActor } from '../hooks/useActor';
 import { MAX_CASH_WARNING_MONTHS } from '../domain/cashWarnings';
 import { InvoiceReceiptActions, InvoiceReceiptDialog } from '../components/ui/InvoiceReceiptDialog';
 import { getInvoiceReceipts, pendingInvoiceReceipts, sumPendingInvoices, type InvoiceReceipt } from '../domain/complianceWorkflows';
@@ -22,7 +23,7 @@ import {
   Modal,
   PageHeader,
   ProgressBar,
-  RegisteredBySelect,
+  ActingAs,
   SegmentedControl,
   StatusBadge,
   Tabs,
@@ -71,7 +72,6 @@ import {
   updateRecord,
 } from '../services/pilotisService';
 import type {
-  ActorRole,
   Debt,
   DebtStatus,
   DebtType,
@@ -88,7 +88,7 @@ type ReversalTarget = { id: string; title: string; kind: 'transaction' | 'instal
 function ReversalDialog({ uid, target, onClose }: { uid: string; target: ReversalTarget; onClose: () => void }) {
   const { showToast } = useToast();
   const [reason, setReason] = useState('');
-  const [actor, setActor] = useState<ActorRole>('Sócio');
+  const actor = useActor();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const receipt = target.kind === 'installment';
@@ -113,7 +113,7 @@ function ReversalDialog({ uid, target, onClose }: { uid: string; target: Reversa
         <textarea rows={3} maxLength={200} required value={reason} onChange={(event) => setReason(event.target.value)}
           className="rounded-lg border border-[#E4E1DA] px-3 py-2 font-normal" />
       </label>
-      <RegisteredBySelect id="reversal-actor" value={actor} onChange={setActor} />
+      <ActingAs />
       {error && <p role="alert" className="text-sm text-[#B42318]">{error}</p>}
       <button type="submit" disabled={saving || !reason.trim()} className="justify-self-end rounded-lg bg-[#1F3A5F] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
         {saving ? 'Registrando…' : action}
@@ -257,7 +257,7 @@ export function FinancialView({
   const [loanCreditor, setLoanCreditor] = useState('');
   const [loanInstallments, setLoanInstallments] = useState('');
   const [loanNextDue, setLoanNextDue] = useState('');
-  const [txActor, setTxActor] = useState<ActorRole>('Sócio');
+  const txActor = useActor();
   const [txSaving, setTxSaving] = useState(false);
   const [txSubmitError, setTxSubmitError] = useState<string | null>(null);
 
@@ -272,13 +272,13 @@ export function FinancialView({
   const [editingDebt, setEditingDebt] = useState<Debt | null>(null);
   const [debtError, setDebtError] = useState<string | null>(null);
   const [debtStatus, setDebtStatus] = useState<DebtStatus>('Em dia');
-  const [debtActor, setDebtActor] = useState<ActorRole>('Sócio');
+  const debtActor = useActor();
   const [debtSaving, setDebtSaving] = useState(false);
 
   // Import Statement Modal state (OFX / CSV with assisted reconciliation from src/domain)
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [importRows, setImportRows] = useState<ExtratoLinhaConciliada[]>([]);
-  const [importActor, setImportActor] = useState<ActorRole>('Sócio');
+  const importActor = useActor();
   const [invalidStatementRows, setInvalidStatementRows] = useState(0);
   const [importError, setImportError] = useState<string | null>(null);
   const [importSaving, setImportSaving] = useState(false);
@@ -287,27 +287,27 @@ export function FinancialView({
   const [receivingInstallment, setReceivingInstallment] = useState<Installment | null>(null);
   const [receivingDate, setReceivingDate] = useState(todayISO());
   const [receivingMethod, setReceivingMethod] = useState('');
-  const [receivingActor, setReceivingActor] = useState<ActorRole>('Sócio');
+  const receivingActor = useActor();
   const [receivingSaving, setReceivingSaving] = useState(false);
   const [receivingError, setReceivingError] = useState<string | null>(null);
 
   // Confirm Pay / Receive Standalone Transaction Modal state
   const [settlingTx, setSettlingTx] = useState<FinancialTransaction | null>(null);
   const [settlingDate, setSettlingDate] = useState(todayISO());
-  const [settlingActor, setSettlingActor] = useState<ActorRole>('Sócio');
+  const settlingActor = useActor();
   const [settlingSaving, setSettlingSaving] = useState(false);
   const [settlingError, setSettlingError] = useState<string | null>(null);
 
   function openSettlement(transaction: FinancialTransaction) {
     setSettlingTx(transaction);
     setSettlingDate(todayStr);
-    setSettlingActor('Sócio');
+
     setSettlingError(null);
   }
 
   // Confirm Settle Debt Modal state
   const [settlingDebt, setSettlingDebt] = useState<Debt | null>(null);
-  const [settlingDebtActor, setSettlingDebtActor] = useState<ActorRole>('Sócio');
+  const settlingDebtActor = useActor();
   const [settlingDebtSaving, setSettlingDebtSaving] = useState(false);
 
   const parcelaIdsSet = useMemo(
@@ -710,7 +710,7 @@ export function FinancialView({
     setReceivingInstallment(row);
     setReceivingDate(todayStr);
     setReceivingMethod('');
-    setReceivingActor('Sócio');
+
     setReceivingError(null);
   }
 
@@ -1142,7 +1142,7 @@ export function FinancialView({
                           onClick={() => {
                             setSettlingTx(tx);
                             setSettlingDate(todayStr);
-                            setSettlingActor('Sócio');
+
                             setSettlingError(null);
                           }}>Receber</button> },
                     ]} />
@@ -1378,7 +1378,7 @@ export function FinancialView({
                     <span className="flex flex-wrap justify-end gap-3">
                       <button type="button" onClick={() => openDebtModal(row)} className="text-sm text-[#1F3A5F] underline">Editar</button>
                       {row.status !== 'Quitada' && (
-                        <button type="button" onClick={() => { setSettlingDebt(row); setSettlingDebtActor('Sócio'); }}
+                        <button type="button" onClick={() => { setSettlingDebt(row); }}
                           className="text-sm text-[#1F3A5F] underline">Quitar</button>
                       )}
                     </span>
@@ -1865,7 +1865,7 @@ export function FinancialView({
               </label>
             </div>
           )}
-          <RegisteredBySelect value={txActor} onChange={setTxActor} id="tx-actor" />
+          <ActingAs />
 
           {formRulesErrorCount > 0 && (
             <AlertNote tone="warn" title={`${formRulesErrorCount} campo(s) precisam de correção`}>
@@ -1990,7 +1990,7 @@ export function FinancialView({
             </div>
           </div>
           {debtError && <AlertNote tone="bad" title="Não foi possível salvar a dívida">{debtError}</AlertNote>}
-          <RegisteredBySelect value={debtActor} onChange={setDebtActor} id="debt-actor" />
+          <ActingAs />
           <div className="flex justify-end gap-2.5 pt-2">
             <button
               type="button"
@@ -2218,11 +2218,7 @@ export function FinancialView({
                   </tbody>
                 </table>
               </div>
-              <RegisteredBySelect
-                value={importActor}
-                onChange={setImportActor}
-                id="import-actor"
-              />
+              <ActingAs />
             </>
           )}
 
@@ -2314,11 +2310,7 @@ export function FinancialView({
               <input required maxLength={60} value={receivingMethod}
                 onChange={(e) => setReceivingMethod(e.target.value)} className="rounded-lg border border-[#E4E1DA] p-2" />
             </label>
-            <RegisteredBySelect
-              value={receivingActor}
-              onChange={setReceivingActor}
-              id="receive-installment-actor"
-            />
+            <ActingAs />
 
             {receivingError && (
               <AlertNote tone="bad" title="Erro ao confirmar recebimento">
@@ -2383,11 +2375,7 @@ export function FinancialView({
               <input type="date" required max={todayStr} value={settlingDate}
                 onChange={(e) => setSettlingDate(e.target.value)} className="rounded-lg border border-[#E4E1DA] p-2" />
             </label>
-            <RegisteredBySelect
-              value={settlingActor}
-              onChange={setSettlingActor}
-              id="settle-tx-actor"
-            />
+            <ActingAs />
 
             {settlingError && (
               <AlertNote tone="bad" title="Erro ao registrar baixa">
@@ -2441,11 +2429,7 @@ export function FinancialView({
               </div>
             </div>
 
-            <RegisteredBySelect
-              value={settlingDebtActor}
-              onChange={setSettlingDebtActor}
-              id="settle-debt-actor"
-            />
+            <ActingAs />
 
             <div className="flex justify-end gap-2.5">
               <button

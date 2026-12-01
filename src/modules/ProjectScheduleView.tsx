@@ -1,5 +1,6 @@
+import { useActor } from '../hooks/useActor';
 import { useId, useRef, useState } from 'react';
-import { Modal, RegisteredBySelect, StatusBadge } from '../components/ui/PilotisUI';
+import { Modal, ActingAs, StatusBadge } from '../components/ui/PilotisUI';
 import {
   addDaysISO,
   formatDateBR,
@@ -13,7 +14,7 @@ import {
   type CurvaSResult,
 } from '../domain';
 import { replanProjectSchedule } from '../services/pilotisService';
-import type { ActorRole, Project, ProjectStage, ScheduleBaseline, ScheduleBaselineStage } from '../types/pilotis';
+import type { Project, ProjectStage, ScheduleBaseline, ScheduleBaselineStage } from '../types/pilotis';
 
 const NAVY = '#1F3A5F';
 const BRONZE = '#9A6212';
@@ -281,7 +282,7 @@ export function ProjectScheduleView({
   const [reason, setReason] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState('');
-  const [actor, setActor] = useState<ActorRole>('Sócio');
+  const actor = useActor();
   const versions = baselines.filter((record) => record.projectId === project.id).sort((a, b) => b.version - a.version);
   const original = versions.find((version) => version.version === 1);
   const active = versions.find((version) => version.version === (project.scheduleBaselineVersion ?? 1));
@@ -383,7 +384,7 @@ export function ProjectScheduleView({
             <textarea required maxLength={500} value={reason} onChange={(event) => setReason(event.target.value)}
               className="min-h-24 rounded-lg border border-[#E4E1DA] p-2 text-sm font-normal focus-visible:ring-2 focus-visible:ring-[#1F3A5F]" />
           </label>
-          <RegisteredBySelect id="schedule-replan-actor" value={actor} onChange={setActor} />
+          <ActingAs />
           {error && <p role="alert" className="text-sm text-[#B42318]">{error}</p>}
           <div className="flex flex-wrap justify-end gap-2">
             <button type="button" disabled={isSaving} onClick={() => setIsOpen(false)} className="rounded-lg border border-[#E4E1DA] px-3 py-2 text-sm font-semibold">Cancelar</button>

@@ -17,7 +17,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import type { ActorRole } from '../../types/pilotis';
+import { useActorSession } from '../../hooks/useActor';
 
 /* ---------------- Button ---------------- */
 
@@ -882,29 +882,14 @@ export function Modal({
   );
 }
 
-/* ---------------- RegisteredBySelect (Legacy / Shared Form Field) ---------------- */
+/* ---------------- ActingAs ---------------- */
 
-export function RegisteredBySelect({
-  value,
-  onChange,
-  id = 'registered-by',
-}: {
-  value: ActorRole;
-  onChange: (val: ActorRole) => void;
-  id?: string;
-}) {
-  return (
-    <Select
-      id={id}
-      label="Registrado por"
-      value={value}
-      onChange={(e) => onChange(e.target.value as ActorRole)}
-      help="Identifica o responsável pelo lançamento no acesso único da empresa."
-    >
-      <option value="Sócio">Sócio</option>
-      <option value="Responsável administrativo">Responsável administrativo</option>
-    </Select>
-  );
+export function ActingAs() {
+  const { actor, requestChange } = useActorSession();
+  return <p className="text-xs text-[#5B6472]">
+    Registrando como: {actor}{' '}
+    <button type="button" onClick={requestChange} className="font-semibold text-[#1F3A5F] underline">Trocar</button>
+  </p>;
 }
 
 /* ---------------- ErrorBoundary ---------------- */

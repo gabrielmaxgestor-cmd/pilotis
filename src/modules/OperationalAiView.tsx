@@ -1,10 +1,11 @@
+import { useActor } from '../hooks/useActor';
 import { useEffect, useRef, useState } from 'react';
 import { Send } from 'lucide-react';
-import { AlertNote, PageHeader, RegisteredBySelect, SegmentedControl, StatusBadge } from '../components/ui/PilotisUI';
+import { AlertNote, PageHeader, ActingAs, SegmentedControl, StatusBadge } from '../components/ui/PilotisUI';
 import { CONSULTANT_ACTIONS, readWeeklyInsights, WEEKLY_QUESTION, type AiMode, type AiShortcut, type AiTurn } from '../domain/aiContext';
 import { formatDateBR, planningTodayISO } from '../domain';
 import { auth } from '../lib/firebase';
-import type { ActorRole, ModuleKey, PilotisDataState } from '../types/pilotis';
+import type { ModuleKey, PilotisDataState } from '../types/pilotis';
 
 const SUGGESTED_QUESTIONS = [
   'Quanto entra e sai nos próximos 5 meses?',
@@ -89,7 +90,7 @@ export function OperationalAiView({ data, onNavigate, companyEmail }: {
   data: PilotisDataState; onNavigate: Navigate; companyEmail?: string | null;
 }) {
   const [mode, setMode] = useState<AiMode>('Analista');
-  const [actor, setActor] = useState<ActorRole>('Sócio');
+  const actor = useActor();
   const [input, setInput] = useState('');
   const [turns, setTurns] = useState<AiTurn[]>([]);
   const [selected, setSelected] = useState('');
@@ -189,7 +190,7 @@ export function OperationalAiView({ data, onNavigate, companyEmail }: {
           </div>
           {error && <AlertNote tone="bad" title="Consulta da IA">{error}</AlertNote>}
           <form className="grid gap-2 border-t border-[#E4E1DA] pt-3" onSubmit={(event) => { event.preventDefault(); void askAi(input); }}>
-            <RegisteredBySelect id="ai-registered-by" value={actor} onChange={setActor} />
+            <ActingAs />
             <div className="flex items-center gap-2">
               <input value={input} onChange={(event) => setInput(event.target.value)} maxLength={1200} disabled={loading}
                 placeholder="Escreva sua pergunta" aria-label="Pergunta para a IA Operacional"

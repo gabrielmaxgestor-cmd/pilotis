@@ -3,6 +3,8 @@ import { TeamView } from '../../src/modules/TeamView';
 import { HistoryReportsView } from '../../src/modules/HistoryReportsView';
 import { ClientsQuotesView } from '../../src/modules/ClientsQuotesView';
 import { useState } from 'react';
+import { ActorProvider } from '../../src/hooks/useActor';
+import { ActorGate, ActorSelector } from '../../src/components/ui/ActorControls';
 import { createRoot } from 'react-dom/client';
 import { Sidebar, type AppRouteKey } from '../../src/components/ui/Sidebar';
 import { MobileNav, MobileTopBar } from '../../src/components/ui/MobileNav';
@@ -200,4 +202,9 @@ function Fixture() {
   );
 }
 
-createRoot(document.getElementById('root')!).render(<ToastProvider><Fixture /></ToastProvider>);
+const actorLogin = new URLSearchParams(location.search).get('actorLogin');
+createRoot(document.getElementById('root')!).render(
+  <ActorProvider uid="browser-test" loginId={actorLogin || 'fixture'} requireConfirmation={Boolean(actorLogin)}>
+    <ActorGate><ToastProvider><ActorSelector /><Fixture /></ToastProvider></ActorGate>
+  </ActorProvider>,
+);

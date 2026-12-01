@@ -1,10 +1,11 @@
+import { useActor } from '../../hooks/useActor';
 import { useState } from 'react';
-import { AlertNote, Button, Card, RegisteredBySelect } from '../../components/ui/PilotisUI';
+import { AlertNote, Button, Card, ActingAs } from '../../components/ui/PilotisUI';
 import { buildAccountingPackage, validAccountingPeriod } from '../../domain/accountingPackage';
 import { addDaysISO, addMonthsISO } from '../../domain/formatters';
 import { planningTodayISO } from '../../domain/pilotisAdapters';
 import { recordAccountingPackageExport } from '../../services/pilotisService';
-import type { ActorRole, PilotisDataState } from '../../types/pilotis';
+import type { PilotisDataState } from '../../types/pilotis';
 
 const field = 'min-w-0 rounded-lg border border-[#E4E1DA] bg-white px-3 py-2 text-sm font-normal focus-visible:ring-2 focus-visible:ring-[#1F3A5F]';
 const stamp = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Sao_Paulo' });
@@ -16,7 +17,7 @@ export function AccountingPackageView({ uid, data, loadState = 'ready' }: {
   const monthStart = today.slice(0, 7) + '-01';
   const [start, setStart] = useState(monthStart);
   const [end, setEnd] = useState(() => addDaysISO(addMonthsISO(monthStart, 1), -1));
-  const [actor, setActor] = useState<ActorRole>('Sócio');
+  const actor = useActor();
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ text: string; tone: 'ok' | 'bad' } | null>(null);
 
@@ -52,7 +53,7 @@ export function AccountingPackageView({ uid, data, loadState = 'ready' }: {
             onChange={(event) => { setEnd(event.target.value); setFeedback(null); }} />
         </label>
       </div>
-      <RegisteredBySelect id="accounting-package-actor" value={actor} onChange={setActor} />
+      <ActingAs />
       {loadState === 'loading' && <p role="status" className="text-sm text-[#424D5D]">Aguardando os dados do sistema…</p>}
       {loadState === 'failed' && <p role="alert" className="text-sm text-[#B42318]">Não foi possível carregar todos os dados do pacote. Recarregue a página e tente novamente.</p>}
       {feedback && <AlertNote tone={feedback.tone} title={feedback.tone === 'ok' ? 'Exportação concluída' : 'Verifique a exportação'}>

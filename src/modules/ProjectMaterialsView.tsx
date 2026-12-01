@@ -1,6 +1,7 @@
+import { useActor } from '../hooks/useActor';
 import { WhatsAppShortcut } from '../components/ui/WhatsAppShortcut';
 import { useState } from 'react';
-import { Button, Modal, RegisteredBySelect, StatusBadge } from '../components/ui/PilotisUI';
+import { Button, Modal, ActingAs, StatusBadge } from '../components/ui/PilotisUI';
 import { DataList } from '../components/ui/DataList';
 import { PurchasingScheduleButton } from '../components/ui/PurchasingScheduleButton';
 import {
@@ -26,7 +27,7 @@ function MaterialEditor({ item, stages, project, schedule, onClose, onSave }: {
     stageId: available[0]?.id ?? '', description: '', quantity: null, unit: '', leadDays: DEFAULT_MATERIAL_LEAD_DAYS,
     promisedDate: '', deliveredDate: '', status: 'A comprar', clientContact: '', notes: '',
   });
-  const [actor, setActor] = useState<ActorRole>('Sócio');
+  const actor = useActor();
   const [revision] = useState(project.scheduleRevision);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -90,7 +91,7 @@ function MaterialEditor({ item, stages, project, schedule, onClose, onSave }: {
       <label className={label}>Observações
         <textarea className={field} rows={2} maxLength={600} value={draft.notes} onChange={(event) => set('notes', event.target.value)} />
       </label>
-      <RegisteredBySelect id="material-actor" value={actor} onChange={setActor} />
+      <ActingAs />
       {error && <p role="alert" className="text-sm text-[#B42318]">{error}</p>}
       <Button type="submit" disabled={saving} className="justify-self-end">{saving ? 'Salvando…' : 'Salvar material'}</Button>
     </form>
@@ -105,7 +106,7 @@ export function ProjectMaterialsView({ uid, project, stages, schedule, data }: {
   const [editor, setEditor] = useState<'new' | CustomerMaterial | null>(null);
   const [template, setTemplate] = useState(false);
   const [templateLead, setTemplateLead] = useState(DEFAULT_MATERIAL_LEAD_DAYS);
-  const [actor, setActor] = useState<ActorRole>('Sócio');
+  const actor = useActor();
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
@@ -213,7 +214,7 @@ export function ProjectMaterialsView({ uid, project, stages, schedule, data }: {
           <input className={field} required type="number" min={0} max={3650} step={1} value={Number.isNaN(templateLead) ? '' : templateLead}
             onChange={(event) => setTemplateLead(event.target.valueAsNumber)} />
         </label>
-        <RegisteredBySelect id="material-template-actor" value={actor} onChange={setActor} />
+        <ActingAs />
         {error && <p role="alert" className="text-[#B42318]">{error}</p>}
         <Button type="submit" disabled={saving || !proposals.length} className="justify-self-end">
           {saving ? 'Gerando…' : 'Gerar lista'}

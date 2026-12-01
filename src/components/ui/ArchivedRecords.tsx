@@ -1,11 +1,12 @@
-import { useId, useState } from 'react';
+import { useActor } from '../../hooks/useActor';
+import { useState } from 'react';
 import { DELETE_CONFIRMATION, isArchived, type ArchivableCollection } from '../../domain/recordLifecycle';
 import { recordDay } from '../../domain/listQuery';
 import { formatDateBR } from '../../domain/formatters';
 import { deleteArchivedRecord, setRecordArchived } from '../../services/archiveService';
-import type { ActorRole, PilotisDataState } from '../../types/pilotis';
+import type { PilotisDataState } from '../../types/pilotis';
 import { DataList } from './DataList';
-import { Button, Modal, PageHeader, RegisteredBySelect } from './PilotisUI';
+import { Button, Modal, PageHeader, ActingAs } from './PilotisUI';
 import { ListToolbar, useListFilters } from './ListFilters';
 import { useToast } from './Toast';
 
@@ -23,9 +24,8 @@ export function RecordLifecycleButton({ uid, record, action = 'archive', onSaved
   uid: string; record: RecordChoice; action?: 'archive' | 'restore' | 'delete'; onSaved?: () => void;
 }) {
   const { showToast } = useToast();
-  const id = useId();
   const [open, setOpen] = useState(false);
-  const [actor, setActor] = useState<ActorRole>('Sócio');
+  const actor = useActor();
   const [confirmation, setConfirmation] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -36,7 +36,7 @@ export function RecordLifecycleButton({ uid, record, action = 'archive', onSaved
   return <>
     <Button type="button" size="sm" variant="secondary" onClick={(event) => {
       event.stopPropagation();
-      setError(''); setConfirmation(''); setActor('Sócio'); setOpen(true);
+      setError(''); setConfirmation(''); setOpen(true);
     }}>{label}</Button>
     <Modal open={open} onClose={() => setOpen(false)} title={label + ' · ' + record.title}>
       <form className="grid gap-3" onSubmit={async (event) => {
@@ -62,7 +62,7 @@ export function RecordLifecycleButton({ uid, record, action = 'archive', onSaved
               autoComplete="off" onChange={(event) => setConfirmation(event.target.value)} />
           </label>
         </> : action === 'archive' && <p className="text-sm">O registro poderá ser restaurado na lista de arquivados.</p>}
-        <RegisteredBySelect id={id} value={actor} onChange={setActor} />
+        <ActingAs />
         {error && <p role="alert" className="text-sm text-[#B42318]">{error}</p>}
         <Button type="submit" variant="primary" disabled={saving || (deleting && confirmation !== DELETE_CONFIRMATION)}>
           {saving ? 'Salvando…' : label}

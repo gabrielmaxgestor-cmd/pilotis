@@ -1,8 +1,9 @@
+import { useActor } from '../../hooks/useActor';
 import { useEffect, useState } from 'react';
-import { Button, Modal, RegisteredBySelect, StatusBadge } from './PilotisUI';
+import { Button, Modal, ActingAs, StatusBadge } from './PilotisUI';
 import { getComplianceAttachment, listComplianceVersions, removeComplianceAttachment, type ComplianceVersionPage } from '../../services/complianceAttachmentService';
 import type { ComplianceVersion } from '../../domain/complianceAttachments';
-import type { ActorRole, ComplianceItem } from '../../types/pilotis';
+import type { ComplianceItem } from '../../types/pilotis';
 
 const date = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Sao_Paulo' });
 const empty: ComplianceVersionPage = { activeId: '', versions: [], next: null };
@@ -15,7 +16,7 @@ export function ComplianceAttachmentsDialog({ item, onClose, onEdit }: {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [confirmation, setConfirmation] = useState<ComplianceVersion | null>(null);
-  const [actor, setActor] = useState<ActorRole>('Responsável administrativo');
+  const actor = useActor();
   const [error, setError] = useState('');
   const [refresh, setRefresh] = useState(0);
 
@@ -85,7 +86,7 @@ export function ComplianceAttachmentsDialog({ item, onClose, onEdit }: {
               finally { setBusy(false); }
             }}>
               <p>O arquivo sairá do documento atual e ficará no histórico.</p>
-              <RegisteredBySelect id="compliance-delete-file-actor" value={actor} onChange={setActor} />
+              <ActingAs />
               <div className="flex flex-wrap gap-2">
                 <Button type="submit" size="sm" disabled={busy}>Confirmar remoção</Button>
                 <Button size="sm" variant="secondary" disabled={busy} onClick={() => setConfirmation(null)}>Cancelar</Button>

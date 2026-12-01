@@ -1,3 +1,4 @@
+import { useActor } from '../hooks/useActor';
 import { RecordLifecycleButton } from '../components/ui/ArchivedRecords';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ListToolbar, SortHeading, useListFilters } from '../components/ui/ListFilters';
@@ -10,7 +11,7 @@ import {
   KpiCard,
   Modal,
   PageHeader,
-  RegisteredBySelect,
+  ActingAs,
   SegmentedControl,
   StatusBadge,
   Tabs,
@@ -25,7 +26,6 @@ import {
   upsertCompanySettings,
 } from '../services/pilotisService';
 import type {
-  ActorRole,
   Employee,
   EmployeeOccurrence,
   EmployeeOccurrenceKind,
@@ -115,7 +115,7 @@ export function TeamView({
   const [empNr35, setEmpNr35] = useState('');
   const [empEpi, setEmpEpi] = useState<EpiStatus>('Pendente');
   const [empOnboarding, setEmpOnboarding] = useState<OnboardingStatus>('Em andamento');
-  const [empActor, setEmpActor] = useState<ActorRole>('Sócio');
+  const empActor = useActor();
 
   // Allocation form
   const todayStr = planningTodayISO();
@@ -125,7 +125,7 @@ export function TeamView({
   const [allocStageId, setAllocStageId] = useState('');
   const [allocWeekStart, setAllocWeekStart] = useState(weeks[0] || todayISO());
   const [allocStatus, setAllocStatus] = useState<'Obra' | 'Férias'>('Obra');
-  const [allocActor, setAllocActor] = useState<ActorRole>('Sócio');
+  const allocActor = useActor();
 
   // Safety form
   const [safetyEmpId, setSafetyEmpId] = useState('');
@@ -136,14 +136,14 @@ export function TeamView({
   const [safetyOnboardingStart, setSafetyOnboardingStart] = useState('');
   const [safetyEpi, setSafetyEpi] = useState<EpiStatus>('Em dia');
   const [safetyOnboarding, setSafetyOnboarding] = useState<OnboardingStatus>('Concluída');
-  const [safetyActor, setSafetyActor] = useState<ActorRole>('Responsável administrativo');
+  const safetyActor = useActor();
 
   // Vacation form
   const [vacEmpId, setVacEmpId] = useState('');
   const [vacPeriod, setVacPeriod] = useState('');
   const [vacStart, setVacStart] = useState('');
   const [vacEnd, setVacEnd] = useState('');
-  const [vacActor, setVacActor] = useState<ActorRole>('Responsável administrativo');
+  const vacActor = useActor();
 
   // Occurrence form
   const [occurrences, setOccurrences] = useState<EmployeeOccurrence[]>([]);
@@ -151,7 +151,7 @@ export function TeamView({
   const [occType, setOccType] = useState<EmployeeOccurrenceKind>('Registro');
   const [occDate, setOccDate] = useState(todayStr);
   const [occText, setOccText] = useState('');
-  const [occActor, setOccActor] = useState<ActorRole>('Sócio');
+  const occActor = useActor();
 
   // Tax params form
   const [inssRate, setInssRate] = useState(String(data.settings?.inssRate ?? ''));
@@ -160,10 +160,10 @@ export function TeamView({
   const [thirteenthRate, setThirteenthRate] = useState(String(data.settings?.thirteenthRate ?? ''));
   const [taxEffectiveDate, setTaxEffectiveDate] = useState(data.settings?.taxParamsEffectiveDate || '');
   const [taxSource, setTaxSource] = useState(data.settings?.taxParamsSource || '');
-  const [taxActor, setTaxActor] = useState<ActorRole>('Responsável administrativo');
+  const taxActor = useActor();
 
   // Send payroll actor
-  const [payrollActor, setPayrollActor] = useState<ActorRole>('Responsável administrativo');
+  const payrollActor = useActor();
 
   const [payrollMonthParam, setPayrollMonth] = useViewParam('equipe.folha.mes');
   const payrollMonth = normalizeCompetence(payrollMonthParam) || monthKey(todayStr);
@@ -326,7 +326,7 @@ export function TeamView({
     setEmpNr35('');
     setEmpEpi('Pendente');
     setEmpOnboarding('Em andamento');
-    setEmpActor('Sócio');
+
     setEmpModalOpen(true);
   }
 
@@ -346,7 +346,7 @@ export function TeamView({
     setEmpNr35(emp.nr35Expiry || '');
     setEmpEpi(emp.epiStatus || 'Pendente');
     setEmpOnboarding(emp.onboardingStatus || 'Em andamento');
-    setEmpActor('Sócio');
+
     setEmpModalOpen(true);
   }
 
@@ -647,7 +647,7 @@ export function TeamView({
                 type="button"
                 onClick={() => {
                   setOccText('');
-                  setOccActor('Sócio');
+
                   setOccurrenceModalOpen(true);
                 }}
                 className="px-4 py-2.5 rounded-lg bg-[#1F3A5F] text-white text-sm font-semibold hover:bg-[#182E4C] cursor-pointer"
@@ -859,7 +859,7 @@ export function TeamView({
               />
             </div>
             {feedback?.tone === 'bad' && <AlertNote tone="bad" title={feedback.title}>{feedback.text}</AlertNote>}
-          <RegisteredBySelect value={occActor} onChange={setOccActor} id="occ-actor" />
+          <ActingAs />
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
@@ -1091,7 +1091,7 @@ export function TeamView({
           </div>
 
           {feedback?.tone === 'bad' && <AlertNote tone="bad" title={feedback.title}>{feedback.text}</AlertNote>}
-          <RegisteredBySelect value={empActor} onChange={setEmpActor} id="emp-actor" />
+          <ActingAs />
 
           <div className="flex justify-end gap-2 pt-2">
             <button
@@ -1760,7 +1760,7 @@ export function TeamView({
               </select>
             </label>
           )}
-          <RegisteredBySelect value={allocActor} onChange={setAllocActor} id="alloc-actor" />
+          <ActingAs />
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
@@ -1897,7 +1897,7 @@ export function TeamView({
             </label>
           </div>
           {feedback?.tone === 'bad' && <AlertNote tone="bad" title={feedback.title}>{feedback.text}</AlertNote>}
-          <RegisteredBySelect value={safetyActor} onChange={setSafetyActor} id="saf-actor" />
+          <ActingAs />
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
@@ -1973,7 +1973,7 @@ export function TeamView({
           </div>
           <p className="text-xs text-[#5B6472]">Os dias de férias saem da alocação em obra e vão para o centro Empresa na folha. A projeção mantém a remuneração e as provisões calculadas.</p>
           {feedback?.tone === 'bad' && <AlertNote tone="bad" title={feedback.title}>{feedback.text}</AlertNote>}
-          <RegisteredBySelect value={vacActor} onChange={setVacActor} id="vac-actor" />
+          <ActingAs />
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
@@ -2085,7 +2085,7 @@ export function TeamView({
             </div>
           </div>
           {feedback?.tone === 'bad' && <AlertNote tone="bad" title={feedback.title}>{feedback.text}</AlertNote>}
-          <RegisteredBySelect value={taxActor} onChange={setTaxActor} id="tax-actor" />
+          <ActingAs />
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
@@ -2120,7 +2120,7 @@ export function TeamView({
               onChange={(e) => setPayrollDueDate(e.target.value)} className="block w-full rounded-lg border border-[#E4E1DA] p-2" />
           </label>
           {feedback?.tone === 'bad' && <AlertNote tone="bad" title={feedback.title}>{feedback.text}</AlertNote>}
-          <RegisteredBySelect value={payrollActor} onChange={setPayrollActor} id="pay-actor" />
+          <ActingAs />
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"

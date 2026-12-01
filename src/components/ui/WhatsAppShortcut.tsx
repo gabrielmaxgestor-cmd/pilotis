@@ -1,11 +1,12 @@
-import { useId, useRef, useState } from 'react';
+import { useActor } from '../../hooks/useActor';
+import { useRef, useState } from 'react';
 import { MessageCircle } from 'lucide-react';
-import { Button, Modal, RegisteredBySelect } from './PilotisUI';
+import { Button, Modal, ActingAs } from './PilotisUI';
 import { useToast } from './Toast';
 import { createWhatsAppDraft, WHATSAPP_MODELS, type MessageValues } from '../../domain/whatsapp';
 import { generateId } from '../../services/pilotisService';
 import { recordWhatsAppSend, type WhatsAppTarget } from '../../services/whatsappService';
-import type { ActorRole, Client, WhatsAppTemplates } from '../../types/pilotis';
+import type { Client, WhatsAppTemplates } from '../../types/pilotis';
 
 const linkStyle = 'inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg border border-[#E4E1DA] px-3 py-2 text-sm font-semibold text-[#1F3A5F] hover:bg-[#F6F5F2] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1F3A5F]';
 
@@ -26,17 +27,16 @@ export function WhatsAppShortcut({ uid, client, target, templates, values, label
     messageId: string;
   } | null>(null);
   const [opened, setOpened] = useState(false);
-  const [actor, setActor] = useState<ActorRole>('Sócio');
+  const actor = useActor();
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const submitting = useRef(false);
-  const actorId = useId();
   const { showToast } = useToast();
 
   function prepare() {
     setOpen(true);
     setOpened(false);
-    setActor('Sócio');
+
     setError('');
     setAttempt(null);
     try {
@@ -81,7 +81,7 @@ export function WhatsAppShortcut({ uid, client, target, templates, values, label
           <p className="text-[#424D5D]">Abra a conversa, envie a mensagem e volte aqui para registrar o envio.</p>
           <a className={linkStyle + ' justify-self-start'} href={attempt.draft.href} target="_blank"
             rel="noopener noreferrer" onClick={() => setOpened(true)}>Abrir WhatsApp</a>
-          <RegisteredBySelect id={actorId} value={actor} onChange={setActor} />
+          <ActingAs />
           <Button type="submit" disabled={!opened || saving} className="justify-self-start">
             {saving ? 'Registrando…' : 'Confirmar mensagem enviada'}
           </Button>

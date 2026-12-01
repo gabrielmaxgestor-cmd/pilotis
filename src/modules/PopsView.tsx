@@ -1,5 +1,6 @@
+import { useActor } from '../hooks/useActor';
 import { useEffect, useState } from 'react';
-import { AlertNote, EmptySection, Modal, PageHeader, RegisteredBySelect, StatusBadge } from '../components/ui/PilotisUI';
+import { AlertNote, EmptySection, Modal, PageHeader, ActingAs, StatusBadge } from '../components/ui/PilotisUI';
 import { ListToolbar, useListFilters } from '../components/ui/ListFilters';
 import { recordDay } from '../domain/listQuery';
 import { useViewParam } from '../hooks/useViewUrl';
@@ -7,7 +8,7 @@ import { formatDateBR, isPublishedPop, nextPopVersion, POP_ATTACHMENT_LIMIT, POP
 import { saveProjectStage } from '../services/pilotisService';
 import { downloadPopPdf } from '../services/popPdfExport';
 import { preparePopAttachment, readPopAttachment, savePop, type NewPopFile } from '../services/popService';
-import type { ActorRole, PilotisDataState, Pop, PopAttachment, PopContent, PopVersion } from '../types/pilotis';
+import type { PilotisDataState, Pop, PopAttachment, PopContent, PopVersion } from '../types/pilotis';
 
 const panel = 'grid min-w-0 gap-4 rounded-xl border border-[#E4E1DA] bg-white p-4 sm:p-5';
 const primary = 'rounded-lg bg-[#1F3A5F] px-3 py-2 text-sm font-semibold text-white focus-visible:ring-2 focus-visible:ring-[#1F3A5F] disabled:opacity-50';
@@ -114,7 +115,7 @@ export function PopsView({ uid, data, companyEmail }: { uid: string; data: Pilot
   const [draft, setDraft] = useState<PopContent>(emptyContent);
   const [files, setFiles] = useState<NewPopFile[]>([]);
   const [summary, setSummary] = useState('');
-  const [actor, setActor] = useState<ActorRole>('Sócio');
+  const actor = useActor();
   const [preparing, setPreparing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -332,7 +333,7 @@ export function PopsView({ uid, data, companyEmail }: { uid: string; data: Pilot
           <label className={label}>O que mudou nesta publicação
             <textarea className={field} rows={2} maxLength={500} value={summary} onChange={(event) => setSummary(event.target.value)} />
           </label>
-          <RegisteredBySelect id="pop-actor" value={actor} onChange={setActor} />
+          <ActingAs />
           <p className="text-xs text-[#5B6472]">Ao publicar, a pessoa registrada fica como aprovadora da versão.</p>
           {formError}
           <div className="flex flex-wrap justify-end gap-2">
@@ -365,7 +366,7 @@ export function PopsView({ uid, data, companyEmail }: { uid: string; data: Pilot
           <label className={label}>Registro da mudança
             <textarea required rows={2} maxLength={500} className={field} value={summary} onChange={(event) => setSummary(event.target.value)} />
           </label>
-          <RegisteredBySelect id="pop-restore-actor" value={actor} onChange={setActor} />
+          <ActingAs />
           {formError}
           <button className={primary + ' justify-self-end'} type="submit" disabled={saving}>{saving ? 'Restaurando...' : 'Publicar restauração'}</button>
         </form>
@@ -399,7 +400,7 @@ export function PopsView({ uid, data, companyEmail }: { uid: string; data: Pilot
               <option value="">Selecione a etapa</option>{candidateStages.map((stage) => <option key={stage.id} value={stage.id}>{stage.wbsCode} · {stage.name}</option>)}
             </select>
           </label>
-          <RegisteredBySelect id="pop-link-actor" value={actor} onChange={setActor} />
+          <ActingAs />
           {formError}
           <button type="submit" className={primary + ' justify-self-end'} disabled={saving || !stageId}>Vincular POP</button>
         </form>

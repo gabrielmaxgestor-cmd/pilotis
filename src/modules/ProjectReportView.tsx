@@ -1,11 +1,12 @@
+import { useActor } from '../hooks/useActor';
 import { useEffect, useState } from 'react';
-import { Button, Card, Modal, RegisteredBySelect, StatusBadge } from '../components/ui/PilotisUI';
+import { Button, Card, Modal, ActingAs, StatusBadge } from '../components/ui/PilotisUI';
 import { formatDateBR } from '../domain/formatters';
 import { planningTodayISO } from '../domain/pilotisAdapters';
 import { reportMonth, REPORT_PHOTO_LIMIT, type ClientApproval, type ReportPhotoSelection, type WorkReportRecord } from '../domain/workReport';
 import { readDailyLogPhoto } from '../services/dailyLogPhotos';
 import { reportLogoJpeg, workReportRequest } from '../services/workReportService';
-import type { ActorRole, DailyLog, PilotisDataState, Project } from '../types/pilotis';
+import type { DailyLog, PilotisDataState, Project } from '../types/pilotis';
 
 const field = 'min-w-0 w-full rounded-lg border border-[#E4E1DA] bg-white p-2.5 text-sm font-normal focus-visible:ring-2 focus-visible:ring-[#1F3A5F]';
 const label = 'grid min-w-0 gap-1 text-sm font-semibold';
@@ -38,7 +39,7 @@ function ReportCreator({ project, data, onClose, onCreated }: {
 }) {
   const today = planningTodayISO();
   const [month, setMonth] = useState(today.slice(0, 7));
-  const [actor, setActor] = useState<ActorRole>('Sócio');
+  const actor = useActor();
   const [logId, setLogId] = useState('');
   const [photos, setPhotos] = useState<ReportPhotoSelection[]>([]);
   const [authorized, setAuthorized] = useState(false);
@@ -110,7 +111,7 @@ function ReportCreator({ project, data, onClose, onCreated }: {
           Confirmo a autorização destas fotos para o relatório e conferi que fotos e legendas não contêm valores financeiros.
         </label>}
       </fieldset>
-      <RegisteredBySelect id="report-author" value={actor} onChange={setActor} />
+      <ActingAs />
       {error && <p role="alert" className="text-sm text-[#B42318]">{error}</p>}
       <Button type="submit" disabled={!period || saving} className="justify-self-start">{saving ? 'Gerando…' : 'Gerar PDF'}</Button>
     </form>
@@ -130,7 +131,7 @@ export function ProjectReportView({ project, data }: { project: Project; data: P
   const [approval, setApproval] = useState<ClientApproval | null>(null);
   const [action, setAction] = useState<{ row: WorkReportRecord; type: ReportAction } | null>(null);
   const [share, setShare] = useState('');
-  const [actor, setActor] = useState<ActorRole>('Sócio');
+  const actor = useActor();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState('');
@@ -161,7 +162,7 @@ export function ProjectReportView({ project, data }: { project: Project; data: P
   }
 
   function openAction(row: WorkReportRecord, type: ReportAction) {
-    setActor('Sócio'); setError(''); setFeedback(''); setShare(''); setAction({ row, type });
+    setError(''); setFeedback(''); setShare(''); setAction({ row, type });
   }
   const closeModal = () => { if (!busy) { setApproval(null); setAction(null); setShare(''); setError(''); } };
 
@@ -194,13 +195,13 @@ export function ProjectReportView({ project, data }: { project: Project; data: P
     </Card>
 
     <Card title="Aprovações do cliente" actions={<Button size="sm" variant="secondary" onClick={() => {
-      setActor('Sócio'); setError(''); setApproval({ ...newApproval });
+      setError(''); setApproval({ ...newApproval });
     }}>Nova aprovação</Button>}>
       {rows.approvals.length ? <ul className="grid gap-2">
         {rows.approvals.map((row) => <li key={row.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#F6F5F2] p-2 text-sm">
           <span className="break-words">{row.title} · {row.approvedAt ? 'Aprovada em ' + formatDateBR(row.approvedAt) :
             row.dueDate ? 'Pendente até ' + formatDateBR(row.dueDate) : 'Pendente'}</span>
-          <Button size="sm" variant="secondary" onClick={() => { setError(''); setActor('Sócio'); setApproval(row); }} aria-label={'Editar aprovação ' + row.title}>Editar</Button>
+          <Button size="sm" variant="secondary" onClick={() => { setError(''); setApproval(row); }} aria-label={'Editar aprovação ' + row.title}>Editar</Button>
         </li>)}
       </ul> : <p className="text-sm text-[#424D5D]">Nenhuma aprovação cadastrada.</p>}
     </Card>
@@ -233,7 +234,7 @@ export function ProjectReportView({ project, data }: { project: Project; data: P
             onChange={(event) => setApproval({ ...approval, approvedAt: event.target.value })} />
           <span className="text-xs font-normal text-[#424D5D]">Deixe em branco enquanto estiver pendente.</span>
         </label>
-        <RegisteredBySelect id="report-approval-actor" value={actor} onChange={setActor} />
+        <ActingAs />
         {error && <p role="alert" className="text-sm text-[#B42318]">{error}</p>}
         <Button type="submit" disabled={busy} className="justify-self-start">Salvar aprovação</Button>
       </form>}
@@ -273,7 +274,7 @@ export function ProjectReportView({ project, data }: { project: Project; data: P
         <p>{action.type === 'share' ? (action.row.shareActive ? 'O novo link substitui o atual e vale por 30 dias.' :
           'O link dá acesso ao PDF por 30 dias e pode ser revogado.') : action.type === 'revoke' ?
           'Quem já recebeu este endereço perderá o acesso pelo link.' : 'Confirme depois de enviar o PDF ou o link ao cliente.'}</p>
-        <RegisteredBySelect id="report-action-actor" value={actor} onChange={setActor} />
+        <ActingAs />
         {error && <p role="alert" className="text-[#B42318]">{error}</p>}
         <Button type="submit" disabled={busy} className="justify-self-start">
           {action.type === 'share' ? 'Gerar link' : action.type === 'revoke' ? 'Revogar' : 'Confirmar envio'}

@@ -1,9 +1,10 @@
+import { useActor } from '../hooks/useActor';
 import { withMaterialHold, type CustomerMaterialPlan } from '../domain/customerMaterials';
 import { useEffect, useState } from 'react';
 import { ListToolbar, useListFilters } from '../components/ui/ListFilters';
 import type { ListSchema } from '../domain/listQuery';
 import {
-  AlertNote, Modal, ProgressBar, RegisteredBySelect, StatusBadge,
+  AlertNote, Modal, ProgressBar, ActingAs, StatusBadge,
 } from '../components/ui/PilotisUI';
 import {
   applyFieldStageUpdate, DAILY_PHOTO_LIMIT, FIELD_OFFLINE_NOTICE, formatDateBR,
@@ -15,7 +16,7 @@ import {
   cacheDiaryPhoto, flushFieldQueue, getCachedDiaryPhoto, putFieldJob, readFieldQueue, removeFieldJob, subscribeFieldQueue,
 } from '../services/fieldQueue';
 import { generateId } from '../services/pilotisService';
-import type { ActorRole, DailyLog, Pop, Project, ProjectStage, WeatherType } from '../types/pilotis';
+import type { DailyLog, Pop, Project, ProjectStage, WeatherType } from '../types/pilotis';
 
 const card = 'grid gap-3 rounded-xl border border-[#E4E1DA] bg-white p-4 sm:p-5';
 const input = 'w-full rounded-lg border border-[#E4E1DA] bg-white px-3 py-2 text-sm font-normal focus-visible:ring-2 focus-visible:ring-[#1F3A5F]';
@@ -159,7 +160,7 @@ export function ProjectDiary({ uid, project, logs }: { uid: string; project: Pro
   const [activities, setActivities] = useState('');
   const [occurrences, setOccurrences] = useState('');
   const [photos, setPhotos] = useState<Photo[]>([]);
-  const [actor, setActor] = useState<ActorRole>('Sócio');
+  const actor = useActor();
   const [saving, setSaving] = useState(false);
   const [compressing, setCompressing] = useState(false);
   const [error, setError] = useState('');
@@ -263,7 +264,7 @@ export function ProjectDiary({ uid, project, logs }: { uid: string; project: Pro
                 </li>)}
               </ul>}
             </fieldset>
-            <RegisteredBySelect id="diary-actor" value={actor} onChange={setActor} />
+            <ActingAs />
             {error && <p role="alert" className="text-sm text-[#B42318]">{error}</p>}
             {feedback && <p role="status" className="text-sm text-[#1D6849]">{feedback}</p>}
             <button type="submit" className={primary} disabled={saving || compressing}>{saving ? 'Salvando no aparelho...' : 'Salvar registro do dia'}</button>
@@ -289,7 +290,7 @@ export function FieldStages({ uid, project, stages, pops, stageSchema, projects,
   const [progress, setProgress] = useState('');
   const [material, setMaterial] = useState('');
   const [checklist, setChecklist] = useState<string[]>([]);
-  const [actor, setActor] = useState<ActorRole>('Sócio');
+  const actor = useActor();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState('');
@@ -388,7 +389,7 @@ export function FieldStages({ uid, project, stages, pops, stageSchema, projects,
           </fieldset>}
           {editing?.popId && !review && <p className="text-sm text-[#704509]">Checklist do POP indisponível no aparelho.</p>}
           {waitingForMaterial && <p className="text-sm text-[#8A5200]">Etapa aguardando material do cliente. Confira os itens em atraso na aba Materiais do cliente.</p>}
-          <RegisteredBySelect id="field-stage-actor" value={actor} onChange={setActor} />
+          <ActingAs />
           {error && <p role="alert" className="text-sm text-[#B42318]">{error}</p>}
           <div className="flex flex-wrap justify-end gap-2">
             <button type="submit" className={secondary} disabled={saving}>{saving ? 'Salvando...' : 'Salvar atualização'}</button>

@@ -1,13 +1,14 @@
+import { useActor } from '../hooks/useActor';
 import { WhatsAppShortcut } from '../components/ui/WhatsAppShortcut';
 import { useViewParam } from '../hooks/useViewUrl';
 import { useEffect, useState } from 'react';
-import { Modal, RegisteredBySelect, StatusBadge } from '../components/ui/PilotisUI';
+import { Modal, ActingAs, StatusBadge } from '../components/ui/PilotisUI';
 import { formatBRL, formatDateBR, formatPercentBR, getClosureReview, getWarrantyWindow, planningTodayISO, summarizeWarrantyCalls } from '../domain';
 import type { DreObraResult } from '../domain/dre';
 import { readDailyLogPhoto } from '../services/dailyLogPhotos';
 import { getCachedDiaryPhoto } from '../services/fieldQueue';
 import { closeProject, saveProjectFollowUp, saveWarrantyCall } from '../services/pilotisService';
-import type { ActorRole, DailyLog, MarketingPhotoRef, PilotisDataState, Project, WarrantyCall, WarrantyStatus } from '../types/pilotis';
+import type { DailyLog, MarketingPhotoRef, PilotisDataState, Project, WarrantyCall, WarrantyStatus } from '../types/pilotis';
 
 const card = 'min-w-0 rounded-xl border border-[#E4E1DA] bg-white p-4 sm:p-5';
 const primary = 'rounded-lg bg-[#1F3A5F] px-3 py-2 text-sm font-semibold text-white focus-visible:ring-2 focus-visible:ring-[#1F3A5F] disabled:opacity-50';
@@ -118,7 +119,7 @@ export function ProjectClosureView({ uid, project, data, onAftercare }: {
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const [actor, setActor] = useState<ActorRole>('Sócio');
+  const actor = useActor();
   const [marketingPhotos, setMarketingPhotos] = useState<MarketingPhotoRef[]>([]);
   const [authorizationNote, setAuthorizationNote] = useState('');
   const now = planningTodayISO();
@@ -168,7 +169,7 @@ export function ProjectClosureView({ uid, project, data, onAftercare }: {
           <p className="text-sm text-[#5B6472]">O encerramento consolida o DRE, inicia a garantia de um ano, libera a equipe e abre os pedidos de depoimento e indicação.</p>
           <PhotoSelection logs={data.dailyLogs.filter((log) => log.projectId === project.id)} photos={marketingPhotos}
             onChange={setMarketingPhotos} note={authorizationNote} onNoteChange={setAuthorizationNote} />
-          <RegisteredBySelect id="close-project-actor" value={actor} onChange={setActor} />
+          <ActingAs />
           {error && <p role="alert" className="text-sm text-[#B42318]">{error}</p>}
           <div className="flex flex-wrap justify-end gap-2">
             <button type="button" className={secondary} disabled={saving} onClick={() => setOpen(false)}>Cancelar</button>
@@ -189,7 +190,7 @@ function WarrantyCalls({ uid, project, calls }: { uid: string; project: Project;
   const [deadlineDate, setDeadlineDate] = useState('');
   const [cost, setCost] = useState('');
   const [status, setStatus] = useState<WarrantyStatus>('Aberto');
-  const [actor, setActor] = useState<ActorRole>('Sócio');
+  const actor = useActor();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const today = planningTodayISO();
@@ -266,7 +267,7 @@ function WarrantyCalls({ uid, project, calls }: { uid: string; project: Project;
               </select>
             </label>
           </div>
-          <RegisteredBySelect id="post-warranty-actor" value={actor} onChange={setActor} />
+          <ActingAs />
           {error && <p role="alert" className="text-sm text-[#B42318]">{error}</p>}
           <button type="submit" className={primary + ' justify-self-end'} disabled={saving}>{saving ? 'Salvando...' : 'Salvar chamado'}</button>
         </form>
@@ -286,7 +287,7 @@ function FollowUp({ uid, project, data }: { uid: string; project: Project; data:
   const [referralRequestedAt, setReferralRequestedAt] = useState('');
   const [photos, setPhotos] = useState<MarketingPhotoRef[]>([]);
   const [note, setNote] = useState('');
-  const [actor, setActor] = useState<ActorRole>('Sócio');
+  const actor = useActor();
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState('');
@@ -366,7 +367,7 @@ function FollowUp({ uid, project, data }: { uid: string; project: Project; data:
             <textarea className={input} rows={2} maxLength={2000} value={referrals} onChange={(event) => setReferrals(event.target.value)} />
           </label>
           <PhotoSelection logs={logs} photos={photos} onChange={setPhotos} note={note} onNoteChange={setNote} />
-          <RegisteredBySelect id="post-follow-up-actor" value={actor} onChange={setActor} />
+          <ActingAs />
           {error && <p role="alert" className="text-sm text-[#B42318]">{error}</p>}
           <button type="submit" className={primary + ' justify-self-end'} disabled={saving}>{saving ? 'Salvando...' : 'Salvar acompanhamento'}</button>
         </form>

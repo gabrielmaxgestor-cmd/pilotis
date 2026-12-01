@@ -1,3 +1,4 @@
+import { useActor } from '../../hooks/useActor';
 import { QuotePricingSuggestion } from './QuotePricingSuggestion';
 import type { ProjectHistory } from '../../domain/historyReports';
 import { useEffect, useMemo, useState } from 'react';
@@ -6,7 +7,7 @@ import {
   Input,
   Modal,
   Note,
-  RegisteredBySelect,
+  ActingAs,
   Select,
   StatusBadge,
   Textarea,
@@ -23,7 +24,6 @@ import {
 } from '../../domain';
 import { createRecord, updateRecord } from '../../services/pilotisService';
 import type {
-  ActorRole,
   Client,
   CompanySettings,
   Employee,
@@ -102,7 +102,7 @@ export function QuoteEditorModal({
   const [lossReason, setLossReason] = useState('');
   const [createNewVersion, setCreateNewVersion] = useState(false);
   const [versionNote, setVersionNote] = useState('');
-  const [actor, setActor] = useState<ActorRole>('Sócio');
+  const actor = useActor();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -132,7 +132,7 @@ export function QuoteEditorModal({
       setLossReason(editingQuote.lossReason || '');
       setCreateNewVersion(false);
       setVersionNote('');
-      setActor('Sócio');
+
       return;
     }
 
@@ -158,7 +158,7 @@ export function QuoteEditorModal({
     setLossReason('');
     setCreateNewVersion(false);
     setVersionNote('');
-    setActor('Sócio');
+
   }, [open, editingQuote]);
 
   const preselectedClient = clients.find((client) => client.id === preselectedClientId);
@@ -903,7 +903,7 @@ export function QuoteEditorModal({
           </div>
         )}
 
-        {!isConfirmed && <RegisteredBySelect value={actor} onChange={setActor} id="quote-editor-actor" />}
+        {!isConfirmed && <ActingAs />}
 
         {error && (
           <Note variant="danger" title="Verifique os dados">

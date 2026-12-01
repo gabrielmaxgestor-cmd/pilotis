@@ -7,6 +7,8 @@ import { ACCOUNTING_COLLECTIONS } from './domain/accountingPackage';
 
 import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { MobileNav, MobileTopBar } from './components/ui/MobileNav';
+import { ActorProvider } from './hooks/useActor';
+import { ActorGate, ActorSelector } from './components/ui/ActorControls';
 import { ArchivedRecords } from './components/ui/ArchivedRecords';
 import { activePilotisData, type ArchivableCollection } from './domain/recordLifecycle';
 import { Button, ErrorBoundary } from './components/ui/PilotisUI';
@@ -307,7 +309,9 @@ function AuthenticatedShell({
       />
 
       <main id="main-content" tabIndex={-1} className="flex-1 min-w-0 px-4 py-4 pb-24 md:px-8 md:py-6 md:pb-8 max-w-[1360px]">
-        <div className="mb-4 hidden justify-end md:flex"><SearchButton onClick={() => setSearchOpen(true)} /></div>
+        <div className="mb-4 hidden items-end justify-between gap-4 md:flex">
+          <ActorSelector /><SearchButton onClick={() => setSearchOpen(true)} />
+        </div>
         {archiveEntities && <div className="mb-3">
           <Button type="button" variant="secondary" size="sm" aria-pressed={showArchived}
             onClick={() => updateViewUrl({ [archiveParam]: showArchived ? undefined : 'sim' }, { push: true })}>
@@ -503,12 +507,11 @@ function ProtectedPilotisApp() {
   }
 
   return (
-    <AuthenticatedShell
-      key={user.uid}
-      uid={user.uid}
-      companyEmail={user.email}
-      onLogout={logout}
-    />
+    <ActorProvider key={user.uid} uid={user.uid} loginId={user.metadata.lastSignInTime ?? user.uid}>
+      <ActorGate>
+        <AuthenticatedShell uid={user.uid} companyEmail={user.email} onLogout={logout} />
+      </ActorGate>
+    </ActorProvider>
   );
 }
 

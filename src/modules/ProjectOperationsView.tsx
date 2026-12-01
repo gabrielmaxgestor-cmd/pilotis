@@ -1,6 +1,7 @@
+import { useActor } from '../hooks/useActor';
 import { weeksToCalendarDays } from '../domain/customerMaterials';
 import { useState } from 'react';
-import { AlertNote, Modal, ProgressBar, RegisteredBySelect, StatusBadge } from '../components/ui/PilotisUI';
+import { AlertNote, Modal, ProgressBar, ActingAs, StatusBadge } from '../components/ui/PilotisUI';
 import {
   addDaysISO, DEFAULT_WORK_IN_PROGRESS_LIMIT, DELAY_CATEGORIES, formatDateBR, formatPercentBR,
   getProjectSchedule, MAX_WORK_IN_PROGRESS_LIMIT, plannedWeeks, planningTodayISO, resolveTeamWeek,
@@ -8,7 +9,7 @@ import {
 } from '../domain';
 import { createRecord, saveProjectStage, saveWeeklyAllocation, saveWorkInProgressLimit, updateRecord } from '../services/pilotisService';
 import type {
-  ActorRole, PilotisDataState, Project, ProjectRisk, ProjectRiskCategory, ProjectRiskImpact,
+  PilotisDataState, Project, ProjectRisk, ProjectRiskCategory, ProjectRiskImpact,
   ProjectRiskStatus, ProjectStage, StageStatus,
 } from '../types/pilotis';
 
@@ -29,7 +30,7 @@ export function ProjectKanban({ uid, project, stages, visibleStages = stages, sc
   const [action, setAction] = useState<{ stageId: string; status: StageStatus } | 'limit' | null>(null);
   const [revision, setRevision] = useState<number | undefined>();
   const [limitInput, setLimitInput] = useState('');
-  const [actor, setActor] = useState<ActorRole>('Sócio');
+  const actor = useActor();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState('');
@@ -143,7 +144,7 @@ export function ProjectKanban({ uid, project, stages, visibleStages = stages, sc
               </select>
             </label>
           )}
-          <RegisteredBySelect id="kanban-actor" value={actor} onChange={setActor} />
+          <ActingAs />
           {error && <p role="alert" className="text-sm text-[#B42318]">{error}</p>}
           {error && moving && <button type="button" className={button} onClick={() => { setAction(null); onEdit(moving); }}>Abrir detalhe da etapa</button>}
           <div className="flex justify-end gap-2">
@@ -163,7 +164,7 @@ export function ProjectResources({ uid, project, stages, data }: OperationProps)
   const [employeeId, setEmployeeId] = useState('');
   const [stageId, setStageId] = useState('');
   const [week, setWeek] = useState(weeks[0]);
-  const [actor, setActor] = useState<ActorRole>('Sócio');
+  const actor = useActor();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState('');
@@ -252,7 +253,7 @@ export function ProjectResources({ uid, project, stages, data }: OperationProps)
           <label className="grid gap-1 text-sm font-semibold">Segunda-feira da semana
             <input className={field} required type="date" value={week} onChange={(event) => setWeek(event.target.value)} />
           </label>
-          <RegisteredBySelect value={actor} onChange={setActor} id="resource-actor" />
+          <ActingAs />
           {error && <p role="alert" className="text-sm text-[#B42318]">{error}</p>}
           <button className={primary + ' justify-self-end'} type="submit" disabled={saving}>{saving ? 'Salvando...' : 'Salvar atribuição'}</button>
         </form>
@@ -274,7 +275,7 @@ export function ProjectRisks({ uid, project, stages, data, schedule, onEdit, onS
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<ProjectRisk | null>(null);
   const [draft, setDraft] = useState(initialRisk);
-  const [actor, setActor] = useState<ActorRole>('Sócio');
+  const actor = useActor();
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState('');
@@ -368,7 +369,7 @@ export function ProjectRisks({ uid, project, stages, data, schedule, onEdit, onS
               <select className={field} value={draft.status} onChange={(event) => setDraft({ ...draft, status: event.target.value as ProjectRiskStatus })}>{riskStatuses.map((item) => <option key={item}>{item}</option>)}</select>
             </label>
           </div>
-          <RegisteredBySelect value={actor} onChange={setActor} id="risk-actor" />
+          <ActingAs />
           {error && <p role="alert" className="text-sm text-[#B42318]">{error}</p>}
           <button className={primary + ' justify-self-end'} type="submit" disabled={saving}>{saving ? 'Salvando...' : 'Salvar risco'}</button>
         </form>

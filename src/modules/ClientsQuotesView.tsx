@@ -1,3 +1,4 @@
+import { useActor } from '../hooks/useActor';
 import { PncpTenderSearch } from './clients/PncpTenderSearch';
 import { EMPTY_TENDER_CHECKLIST, pncpNoticeLink, TENDER_CHECKLIST_LABELS, tenderChecklistReadiness, tenderDeadlineText, validPncpValue, type TenderChecklist } from '../domain/pncp';
 import { reportProjectHistory } from '../domain/historyReports';
@@ -19,7 +20,7 @@ import {
   Note,
   PageHeader,
   ProgressBar,
-  RegisteredBySelect,
+  ActingAs,
   ScrollableChips,
   SegmentedControl,
   Select,
@@ -44,7 +45,6 @@ import {
 } from '../domain';
 import { createRecord, updateRecord } from '../services/pilotisService';
 import type {
-  ActorRole,
   Client,
   ClientStatus,
   PilotisDataState,
@@ -133,13 +133,13 @@ export function ClientsQuotesView({
   const [stageNextStatus, setStageNextStatus] = useState<QuoteStatus>('Enviado');
   const [stageNextProb, setStageNextProb] = useState('50');
   const [stageLossReason, setStageLossReason] = useState('');
-  const [stageActor, setStageActor] = useState<ActorRole>('Sócio');
+  const stageActor = useActor();
   const [stageSaving, setStageSaving] = useState(false);
 
   // Discard quote modal
   const [discardQuote, setDiscardQuote] = useState<Quote | null>(null);
   const [discardReason, setDiscardReason] = useState('');
-  const [discardActor, setDiscardActor] = useState<ActorRole>('Sócio');
+  const discardActor = useActor();
   const [discardSaving, setDiscardSaving] = useState(false);
 
   // Reactivate discarded quote modal
@@ -147,7 +147,7 @@ export function ClientsQuotesView({
   const [reactivateStatus, setReactivateStatus] = useState<'Rascunho' | 'Em negociação'>(
     'Em negociação'
   );
-  const [reactivateActor, setReactivateActor] = useState<ActorRole>('Sócio');
+  const reactivateActor = useActor();
   const [reactivateSaving, setReactivateSaving] = useState(false);
 
   // Client Modal (Create / Edit)
@@ -161,14 +161,14 @@ export function ClientsQuotesView({
   const [cEmail, setCEmail] = useState('');
   const [cNotes, setCNotes] = useState('');
   const [cStatus, setCStatus] = useState<ClientStatus>('Potencial');
-  const [cActor, setCActor] = useState<ActorRole>('Sócio');
+  const cActor = useActor();
   const [cSaving, setCSaving] = useState(false);
 
   // Client Referrals & Testimonial Modal
   const [referralModalClient, setReferralModalClient] = useState<Client | null>(null);
   const [rCount, setRCount] = useState('0');
   const [rTestimonial, setRTestimonial] = useState('Aguardando conclusão');
-  const [rActor, setRActor] = useState<ActorRole>('Sócio');
+  const rActor = useActor();
   const [rSaving, setRSaving] = useState(false);
 
   // Tender Modal (Create / Edit)
@@ -185,7 +185,7 @@ export function ClientsQuotesView({
   const [tClosingTime, setTClosingTime] = useState('');
   const [tChecklist, setTChecklist] = useState<TenderChecklist>({ ...EMPTY_TENDER_CHECKLIST });
   const [tError, setTError] = useState('');
-  const [tActor, setTActor] = useState<ActorRole>('Sócio');
+  const tActor = useActor();
   const [tSaving, setTSaving] = useState(false);
 
   const [postInitialProjectId, setPostInitialProjectId] = useState('');
@@ -377,7 +377,7 @@ export function ClientsQuotesView({
     setCEmail('');
     setCNotes('');
     setCStatus('Potencial');
-    setCActor('Sócio');
+
     setClientModalOpen(true);
   }
 
@@ -391,7 +391,7 @@ export function ClientsQuotesView({
     setCEmail(client.email || '');
     setCNotes(client.notes || '');
     setCStatus(client.status);
-    setCActor('Sócio');
+
     setClientModalOpen(true);
   }
 
@@ -448,7 +448,7 @@ export function ClientsQuotesView({
     setStageNextStatus(quote.status === 'Descartado' ? 'Em negociação' : quote.status);
     setStageNextProb(String(quote.probabilityPct ?? ''));
     setStageLossReason(quote.lossReason || '');
-    setStageActor('Sócio');
+
   }
 
   async function handleSaveStageTransition(e: React.FormEvent) {
@@ -569,7 +569,7 @@ export function ClientsQuotesView({
     setTClosingTime('');
     setTChecklist({ ...EMPTY_TENDER_CHECKLIST });
     setTError('');
-    setTActor('Sócio');
+
     setTenderModalOpen(true);
   }
 
@@ -586,7 +586,7 @@ export function ClientsQuotesView({
     setTClosingTime(tender.closingTime || '');
     setTChecklist(tender.qualificationChecklist ?? { ...EMPTY_TENDER_CHECKLIST });
     setTError('');
-    setTActor('Sócio');
+
     setTenderModalOpen(true);
   }
 
@@ -978,7 +978,7 @@ export function ClientsQuotesView({
             onClick={() => {
               setReactivateQuote(q);
               setReactivateStatus('Em negociação');
-              setReactivateActor('Sócio');
+
             }}
           >
             Reativar
@@ -1434,7 +1434,7 @@ export function ClientsQuotesView({
                             onClick={() => {
                               setDiscardQuote(activeQuote);
                               setDiscardReason('');
-                              setDiscardActor('Sócio');
+
                             }}
                           >
                             Descartar e salvar rascunho
@@ -1796,7 +1796,7 @@ export function ClientsQuotesView({
                         setRTestimonial(
                           activeClient.testimonialStatus || 'Aguardando conclusão'
                         );
-                        setRActor('Sócio');
+
                       }}
                     >
                       Atualizar
@@ -2007,7 +2007,7 @@ export function ClientsQuotesView({
             onChange={(e) => setCNotes(e.target.value)}
           />
 
-          <RegisteredBySelect value={cActor} onChange={setCActor} id="client-actor" />
+          <ActingAs />
 
           <div className="flex justify-end gap-2.5 pt-1">
             <Button variant="secondary" onClick={() => setClientModalOpen(false)}>
@@ -2031,7 +2031,7 @@ export function ClientsQuotesView({
             setRecordId('');
             setReactivateQuote(linkedDiscardedQuote);
             setReactivateStatus('Em negociação');
-            setReactivateActor('Sócio');
+
           }}>Reativar orçamento</Button>
         </div>}
       </Modal>
@@ -2152,11 +2152,7 @@ export function ClientsQuotesView({
             </Note>
           )}
 
-          <RegisteredBySelect
-            value={stageActor}
-            onChange={setStageActor}
-            id="stage-transition-actor"
-          />
+          <ActingAs />
 
           <div className="flex justify-end gap-2.5">
             <Button variant="secondary" onClick={() => setStageModalQuote(null)}>
@@ -2183,11 +2179,7 @@ export function ClientsQuotesView({
             onChange={(e) => setDiscardReason(e.target.value)}
             placeholder="Motivo do descarte"
           />
-          <RegisteredBySelect
-            value={discardActor}
-            onChange={setDiscardActor}
-            id="discard-actor"
-          />
+          <ActingAs />
           <div className="flex justify-end gap-2.5">
             <Button variant="secondary" onClick={() => setDiscardQuote(null)}>
               Cancelar
@@ -2220,11 +2212,7 @@ export function ClientsQuotesView({
             <option value="Rascunho">Rascunho</option>
             <option value="Em negociação">Em negociação</option>
           </Select>
-          <RegisteredBySelect
-            value={reactivateActor}
-            onChange={setReactivateActor}
-            id="reactivate-actor"
-          />
+          <ActingAs />
           <div className="flex justify-end gap-2.5">
             <Button variant="secondary" onClick={() => setReactivateQuote(null)}>
               Cancelar
@@ -2310,11 +2298,7 @@ export function ClientsQuotesView({
             value={tNotes}
             onChange={(e) => setTNotes(e.target.value)}
           />
-          <RegisteredBySelect
-            value={tActor}
-            onChange={setTActor}
-            id="tender-actor"
-          />
+          <ActingAs />
           {tError && <p role="alert" className="text-sm text-[#B42318]">{tError}</p>}
           <div className="flex justify-end gap-2.5">
             <Button variant="secondary" onClick={() => setTenderModalOpen(false)}>
@@ -2378,11 +2362,7 @@ export function ClientsQuotesView({
               Recebido · fotos autorizadas
             </option>
           </Select>
-          <RegisteredBySelect
-            value={rActor}
-            onChange={setRActor}
-            id="referral-actor"
-          />
+          <ActingAs />
           <div className="flex justify-end gap-2.5">
             <Button variant="secondary" onClick={() => setReferralModalClient(null)}>
               Cancelar

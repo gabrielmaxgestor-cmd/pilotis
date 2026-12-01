@@ -479,7 +479,7 @@ for (const width of [390, 1440]) {
       const dialog = page.getByRole('dialog', { name: 'Novo lançamento' });
       await expect(dialog).toBeVisible();
       await expect(dialog.getByRole('heading', { name: 'Novo lançamento' })).toBeFocused();
-      await expect(dialog.getByLabel('Registrado por')).toBeVisible();
+      await expect(dialog.getByText(/Registrando como:/)).toBeVisible();
       await checkAccessibility(page);
       await page.keyboard.press('Escape');
       await expect(dialog).toHaveCount(0);

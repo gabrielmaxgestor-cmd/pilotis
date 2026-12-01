@@ -1,10 +1,11 @@
+import { useActor } from '../../hooks/useActor';
 import { useEffect, useMemo, useState } from 'react';
 import {
   Button,
   Input,
   Modal,
   Note,
-  RegisteredBySelect,
+  ActingAs,
   Select,
   StatusBadge,
 } from '../../components/ui/PilotisUI';
@@ -17,7 +18,6 @@ import {
   type ConfirmQuoteResult,
 } from '../../services/pilotisService';
 import type {
-  ActorRole,
   Client,
   ProjectContractKind,
   Quote,
@@ -46,7 +46,7 @@ export function ConfirmQuoteModal({
   const [downPctStr, setDownPctStr] = useState('');
   const [installmentsStr, setInstallmentsStr] = useState('');
   const [startDate, setStartDate] = useState('');
-  const [actor, setActor] = useState<ActorRole>('Sócio');
+  const actor = useActor();
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
@@ -57,7 +57,7 @@ export function ConfirmQuoteModal({
     setDownPctStr(String(quote.downPaymentPct ?? ''));
     setInstallmentsStr(String(quote.installmentsCount ?? ''));
     setStartDate('');
-    setActor('Sócio');
+
     setSubmitError(null);
   }, [open, quote]);
 
@@ -273,11 +273,7 @@ export function ConfirmQuoteModal({
             <span>5. Grava o registro completo na trilha de auditoria. Se qualquer passo falhar, nada é gravado.</span>
           </div>
 
-          <RegisteredBySelect
-            value={actor}
-            onChange={setActor}
-            id="confirm-quote-actor"
-          />
+          <ActingAs />
 
           <div className="flex justify-end gap-2.5 pt-1">
             <Button variant="secondary" onClick={onClose} disabled={submitting}>

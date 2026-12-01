@@ -1,16 +1,17 @@
+import { useActor } from '../hooks/useActor';
 import { useEffect, useState } from 'react';
-import { Button, Card, RegisteredBySelect } from '../components/ui/PilotisUI';
+import { Button, Card, ActingAs } from '../components/ui/PilotisUI';
 import { DEFAULT_NOTICE_PREFERENCES, NOTICE_TYPES, validNoticePreferences, type NoticeType } from '../domain/externalNotices';
 import { isNoticeDeviceEnabled, setNoticeDevice } from '../services/noticeDevices';
 import { upsertCompanySettings } from '../services/pilotisService';
-import type { ActorRole, CompanySettings } from '../types/pilotis';
+import type { CompanySettings } from '../types/pilotis';
 
 const input = 'w-fit rounded-lg border border-[#E4E1DA] bg-white px-3 py-2 focus-visible:ring-2 focus-visible:ring-[#1F3A5F]';
 
 export function NoticeSettings({ uid, settings }: { uid: string; settings: CompanySettings | null }) {
   const configured = settings?.noticePreferences ?? DEFAULT_NOTICE_PREFERENCES;
   const [prefs, setPrefs] = useState(configured);
-  const [actor, setActor] = useState<ActorRole>('Responsável administrativo');
+  const actor = useActor();
   const [device, setDevice] = useState(isNoticeDeviceEnabled);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState('');
@@ -53,7 +54,7 @@ export function NoticeSettings({ uid, settings }: { uid: string; settings: Compa
             onChange={(event) => setPrefs({ ...prefs, leadDays: event.target.valueAsNumber })} />
         </label>
       </fieldset>
-      <RegisteredBySelect id="external-notice-actor" value={actor} onChange={setActor} />
+      <ActingAs />
       <div className="flex flex-wrap gap-2">
         <Button type="submit" disabled={busy}>Salvar preferências</Button>
         <Button variant="secondary" disabled={busy} onClick={() => void perform(async () => {

@@ -1,5 +1,6 @@
+import { useActor } from '../../hooks/useActor';
 import { useEffect, useState, type FormEvent } from 'react';
-import { Button, Card, Input, Modal, RegisteredBySelect, Select } from '../../components/ui/PilotisUI';
+import { Button, Card, Input, Modal, ActingAs, Select } from '../../components/ui/PilotisUI';
 import { DataList } from '../../components/ui/DataList';
 import { formatBRL } from '../../domain/formatters';
 import {
@@ -8,7 +9,7 @@ import {
 } from '../../domain/pncp';
 import { createRecord, deleteRecord, followPncpNotice, updateRecord } from '../../services/pilotisService';
 import { loadPncpMunicipalities, SAVED_PNCP_SEARCH_LIMIT, searchPncp, subscribePncpSearches, type SavedPncpSearch } from '../../services/pncpService';
-import type { ActorRole, Tender } from '../../types/pilotis';
+import type { Tender } from '../../types/pilotis';
 
 type SearchDraft = { id: string; label: string; keywords: string; locations: string[]; min: string; max: string };
 const blankSearch: SearchDraft = { id: '', label: '', keywords: '', locations: [], min: '', max: '' };
@@ -30,7 +31,7 @@ export function PncpTenderSearch({ uid, tenders }: { uid: string; tenders: Tende
   const [cityState, setCityState] = useState<'idle' | 'loading' | 'failed' | 'ready'>('idle');
   const [editError, setEditError] = useState('');
   const [saving, setSaving] = useState(false);
-  const [actor, setActor] = useState<ActorRole>('Sócio');
+  const actor = useActor();
   const [selected, setSelected] = useState<SavedPncpSearch | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<SavedPncpSearch | null>(null);
   const [querying, setQuerying] = useState(false);
@@ -56,7 +57,7 @@ export function PncpTenderSearch({ uid, tenders }: { uid: string; tenders: Tende
   }, [state, Boolean(draft)]);
 
   function openSearch(row?: SavedPncpSearch) {
-    setEditError(''); setActor('Sócio'); setState(''); setCity(''); setMunicipalities([]); setCityState('idle');
+    setEditError(''); setState(''); setCity(''); setMunicipalities([]); setCityState('idle');
     setDraft(row ? { id: row.id, label: row.label, keywords: row.keywords, locations: row.locations.split(','),
       min: row.minValue?.toString() ?? '', max: row.maxValue?.toString() ?? '' } : blankSearch);
   }
@@ -152,7 +153,7 @@ export function PncpTenderSearch({ uid, tenders }: { uid: string; tenders: Tende
       </Button>
       <Button size="sm" variant="secondary" disabled={!activeSearch || querying} onClick={() => activeSearch && openSearch(activeSearch)}>Editar busca</Button>
       <Button size="sm" variant="text" disabled={!activeSearch || querying} onClick={() => {
-        setEditError(''); setActor('Sócio'); setConfirmDelete(activeSearch);
+        setEditError(''); setConfirmDelete(activeSearch);
       }}>Excluir busca</Button>
     </div>}
     {searchError && <p role="alert" className="text-sm text-[#B42318]">{searchError}</p>}
@@ -185,7 +186,7 @@ export function PncpTenderSearch({ uid, tenders }: { uid: string; tenders: Tende
           { key: 'closing', header: 'Prazo final', render: (row) => tenderDeadlineText(row.closingDate, row.closingTime) },
           { key: 'action', header: 'Ação', render: (row) => followedNumbers.has(row.number) ? <span className="text-sm font-semibold">Acompanhando</span> :
             <Button size="sm" variant="secondary" aria-label={'Acompanhar edital ' + row.number} onClick={() => {
-              setEditError(''); setActor('Sócio'); setNotice(row);
+              setEditError(''); setNotice(row);
             }}>Acompanhar</Button> },
         ]} />
     </section>}
@@ -236,7 +237,7 @@ export function PncpTenderSearch({ uid, tenders }: { uid: string; tenders: Tende
           <Input type="number" min={0} max={PNCP_VALUE_LIMIT} step={0.01} label="Valor máximo (R$)" value={draft.max}
             onChange={(event) => changeDraft({ max: event.target.value })} />
         </div>
-        <RegisteredBySelect id="pncp-search-actor" value={actor} onChange={setActor} />
+        <ActingAs />
         {editError && <p role="alert" className="text-sm text-[#B42318]">{editError}</p>}
         <Button type="submit" className="justify-self-end" disabled={saving}>{saving ? 'Salvando…' : 'Salvar busca'}</Button>
       </form>}
@@ -247,7 +248,7 @@ export function PncpTenderSearch({ uid, tenders }: { uid: string; tenders: Tende
         <p className="text-sm font-semibold">{notice.agency} · {notice.number}</p>
         <p className="break-words text-sm">{notice.objectTitle}</p>
         <p className="text-sm">Prazo final · {tenderDeadlineText(notice.closingDate, notice.closingTime)}</p>
-        <RegisteredBySelect id="pncp-follow-actor" value={actor} onChange={setActor} />
+        <ActingAs />
         {editError && <p role="alert" className="text-sm text-[#B42318]">{editError}</p>}
         <Button type="submit" className="justify-self-end" disabled={saving}>{saving ? 'Cadastrando…' : 'Acompanhar'}</Button>
       </form>}
@@ -256,7 +257,7 @@ export function PncpTenderSearch({ uid, tenders }: { uid: string; tenders: Tende
     <Modal open={Boolean(confirmDelete)} onClose={() => { if (!saving) setConfirmDelete(null); }} title="Excluir busca do PNCP">
       {confirmDelete && <form className="grid gap-3" onSubmit={deleteSearch}>
         <p className="break-words text-sm">{confirmDelete.label}</p>
-        <RegisteredBySelect id="pncp-delete-actor" value={actor} onChange={setActor} />
+        <ActingAs />
         {editError && <p role="alert" className="text-sm text-[#B42318]">{editError}</p>}
         <Button type="submit" className="justify-self-end" disabled={saving}>{saving ? 'Excluindo…' : 'Excluir busca'}</Button>
       </form>}

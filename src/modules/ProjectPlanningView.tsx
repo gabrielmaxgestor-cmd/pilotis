@@ -1,3 +1,4 @@
+import { useActor } from '../hooks/useActor';
 import { ProjectReportView } from './ProjectReportView';
 import { WhatsAppShortcut } from '../components/ui/WhatsAppShortcut';
 import { ProjectMaterialsView } from './ProjectMaterialsView';
@@ -20,7 +21,7 @@ import {
   PageHeader,
   Button,
   ProgressBar,
-  RegisteredBySelect,
+  ActingAs,
   SegmentedControl,
   StatusBadge,
   Tabs,
@@ -33,7 +34,6 @@ import {
   saveProjectStage,
 } from '../services/pilotisService';
 import type {
-  ActorRole,
   PilotisDataState,
   ProjectContractKind,
   ProjectStage,
@@ -142,7 +142,7 @@ export function ProjectPlanningView({
   const [npClientName, setNpClientName] = useState('');
   const [linkOpen, setLinkOpen] = useState(false);
   const [linkClient, setLinkClient] = useState('');
-  const [linkActor, setLinkActor] = useState<ActorRole>('Sócio');
+  const linkActor = useActor();
   const [linkSaving, setLinkSaving] = useState(false);
   const [linkError, setLinkError] = useState('');
   const [npType, setNpType] = useState<ProjectType>('Casa residencial');
@@ -152,14 +152,14 @@ export function ProjectPlanningView({
   const [npError, setNpError] = useState<string | null>(null);
   const [npStart, setNpStart] = useState(todayISO());
   const [npMonths, setNpMonths] = useState('');
-  const [npActor, setNpActor] = useState<ActorRole>('Sócio');
+  const npActor = useActor();
   const [npSaving, setNpSaving] = useState(false);
 
   // Schedule Template Onboarding for Contratada projects awaiting cronograma
   const [tplType, setTplType] = useState<ProjectType>('Casa residencial');
   const [tplStart, setTplStart] = useState(todayISO());
   const [tplMonths, setTplMonths] = useState('');
-  const [tplActor, setTplActor] = useState<ActorRole>('Sócio');
+  const tplActor = useActor();
   const [tplSaving, setTplSaving] = useState(false);
   const [tplError, setTplError] = useState<string | null>(null);
 
@@ -183,7 +183,7 @@ export function ProjectPlanningView({
   const [stDelayCat, setStDelayCat] = useState('');
   const [stDelayJust, setStDelayJust] = useState('');
   const [stChecklistDone, setStChecklistDone] = useState<string[]>([]);
-  const [stActor, setStActor] = useState<ActorRole>('Sócio');
+  const stActor = useActor();
   const [stError, setStError] = useState<string | null>(null);
   const [stSaving, setStSaving] = useState(false);
 
@@ -510,7 +510,7 @@ export function ProjectPlanningView({
                     className="rounded-lg border border-[#E4E1DA] bg-white px-3 py-2 text-sm tabular-nums"
                   />
                 </div>
-                <RegisteredBySelect value={tplActor} onChange={setTplActor} id="tpl-actor" />
+                <ActingAs />
               </div>
 
               {tplError && (
@@ -974,7 +974,7 @@ export function ProjectPlanningView({
               />
             </div>
           </div>
-          <RegisteredBySelect value={npActor} onChange={setNpActor} id="np-actor" />
+          <ActingAs />
           {npError && <p role="alert" className="text-sm text-[#B42318]">{npError}</p>}
           <div className="flex justify-end gap-2.5">
             <button
@@ -1016,7 +1016,7 @@ export function ProjectPlanningView({
               </option>)}
             </select>
           </label>
-          <RegisteredBySelect value={linkActor} onChange={setLinkActor} id="project-link-client-actor" />
+          <ActingAs />
           {linkError && <p role="alert" className="text-[#B42318]">{linkError}</p>}
           <Button type="submit" disabled={!linkClient || linkSaving} className="justify-self-start">Vincular cliente</Button>
         </form>
@@ -1299,7 +1299,7 @@ export function ProjectPlanningView({
               {people.length ? people.map((employee) => employee.name).join(', ') : 'Sem atribuições'}
             </p>;
           })()}
-          <RegisteredBySelect value={stActor} onChange={setStActor} id="stage-actor" />
+          <ActingAs />
           {stError && (
             <AlertNote tone="bad" title="Atenção">
               {stError}

@@ -1,12 +1,12 @@
+import { useActor } from '../../hooks/useActor';
 import { useState } from 'react';
-import { AlertNote, Button, Modal, RegisteredBySelect, StatusBadge } from './PilotisUI';
+import { AlertNote, Button, Modal, ActingAs, StatusBadge } from './PilotisUI';
 import { COMPLIANCE_FILE_ACCEPT } from '../../domain/complianceAttachments';
 import type { InvoiceReceipt } from '../../domain/complianceWorkflows';
 import { formatBRL, formatDateBR } from '../../domain/formatters';
 import { planningTodayISO } from '../../domain/pilotisAdapters';
 import { safeInvoiceUrl, validateReceiptInvoice } from '../../domain/receiptInvoices';
 import { downloadReceiptInvoice, saveReceiptInvoice } from '../../services/complianceAttachmentService';
-import type { ActorRole } from '../../types/pilotis';
 
 const linkStyle = 'justify-self-start text-sm font-semibold text-[#1F3A5F] underline focus-visible:ring-2 focus-visible:ring-[#1F3A5F]';
 const field = 'min-w-0 w-full rounded-lg border border-[#E4E1DA] bg-white p-2.5 text-sm font-normal focus-visible:ring-2 focus-visible:ring-[#1F3A5F]';
@@ -32,7 +32,7 @@ export function InvoiceReceiptDialog({ receipt, issuer, onClose, onSaved }: {
   const [issuedDate, setIssuedDate] = useState(current?.issuedDate ?? '');
   const [url, setUrl] = useState(current?.url ?? '');
   const [file, setFile] = useState<File>();
-  const [actor, setActor] = useState<ActorRole>('Responsável administrativo');
+  const actor = useActor();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const portal = safeInvoiceUrl(issuer);
@@ -72,7 +72,7 @@ export function InvoiceReceiptDialog({ receipt, issuer, onClose, onSaved }: {
         try { await downloadReceiptInvoice(receipt.target); }
         catch (failure) { setError(failure instanceof Error ? failure.message : 'Não foi possível abrir o arquivo.'); }
       }}>Baixar {current.file.name}</button>}
-      <RegisteredBySelect id="receipt-invoice-actor" value={actor} onChange={setActor} />
+      <ActingAs />
       {error && <AlertNote tone="bad" title="Verifique os dados"><p role="alert">{error}</p></AlertNote>}
       <Button type="submit" disabled={busy} className="justify-self-start">{busy ? 'Salvando…' : 'Salvar nota fiscal'}</Button>
     </form>
