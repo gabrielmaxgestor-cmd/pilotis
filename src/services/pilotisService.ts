@@ -96,6 +96,7 @@ import {
   validarDadosConfirmacaoOrcamento,
 } from '../domain';
 import { createContractPdf } from '../domain/contractPdf';
+import { missingQuoteConditions, quoteMargin } from '../domain/quoteWorkflow';
 
 const formatDateBR = (val: string | null | undefined) => domainFormatDateBR(val, '—');
 
@@ -684,6 +685,7 @@ export interface ConfirmQuoteParams {
   quoteId: string;
   clientId?: string;
   totalValue: number;
+  expectedTotalValue?: number;
   downPaymentPct: number;
   installmentsCount: number;
   startDate: string;
@@ -732,17 +734,25 @@ export async function confirmQuoteAndGenerateProject(
       }
 
       const resolvedClientId = (params.clientId ?? quoteData.clientId ?? '').trim();
-      const resolvedTotalValue = quoteData.totalValue;
-      if (params.totalValue !== resolvedTotalValue) {
+      const resolvedTotalValue = params.totalValue;
+      if ((params.expectedTotalValue ?? params.totalValue) !== quoteData.totalValue) {
         throw new ConfirmValidationError('O valor do orçamento mudou. Reabra a confirmação e revise os dados.');
       }
       if (quoteData.status === 'Ganho' && (
+        resolvedTotalValue !== quoteData.totalValue ||
         resolvedClientId !== quoteData.clientId ||
         (quoteData.downPaymentPct != null && params.downPaymentPct !== quoteData.downPaymentPct) ||
         (quoteData.installmentsCount != null && params.installmentsCount !== quoteData.installmentsCount)
       )) {
         throw new ConfirmValidationError('O cliente e as condições de pagamento aprovadas estão congelados.');
       }
+
+      const priceChanged = resolvedTotalValue !== quoteData.totalValue;
+      const adjustedMargin = quoteMargin({ ...quoteData, totalValue: resolvedTotalValue });
+      const missing = missingQuoteConditions({ ...quoteData, clientId: resolvedClientId,
+        totalValue: resolvedTotalValue, downPaymentPct: params.downPaymentPct, installmentsCount: params.installmentsCount,
+        ...(priceChanged ? { pricingMarginPct: adjustedMargin } : {}) });
+      if (missing.length) throw new ConfirmValidationError('Falta preencher · ' + missing.join(', '));
 
       const validation = validarDadosConfirmacaoOrcamento({
         clienteId: resolvedClientId,
@@ -852,7 +862,8 @@ export async function confirmQuoteAndGenerateProject(
         updatedBy: actor,
         updatedAt: serverTimestamp(),
       };
-      tx.update(quoteRef, quoteUpdate);
+      tx.update(quoteRef, { ...quoteUpdate,
+        ...(priceChanged ? { totalValue: resolvedTotalValue, pricingMarginPct: adjustedMargin } : {}) });
 
       // 3. Atualizar cliente para Ativo
       tx.update(clientRef, {

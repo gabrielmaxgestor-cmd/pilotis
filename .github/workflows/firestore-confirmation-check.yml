@@ -36,3 +36,9 @@ jobs:
       - run: npm install --no-save --package-lock=false @playwright/test @axe-core/playwright
       - run: npx playwright install --with-deps chromium
       - run: npx playwright test --config tests/browser/playwright.config.mjs
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: interface-falhas
+          path: test-results
+          retention-days: 7

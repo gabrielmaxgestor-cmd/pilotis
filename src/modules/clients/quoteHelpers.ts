@@ -45,7 +45,7 @@ export function serializeVersionEntry(params: {
   registeredBy: ActorRole;
   note: string;
 }): string {
-  const safeNote = sanitizePipeText(params.note || 'Versão registrada').slice(0, 140);
+  const safeNote = sanitizePipeText(params.note || 'Versão registrada').slice(0, 8000);
   return [
     sanitizePipeText(params.version),
     params.dateISO,

@@ -38,6 +38,24 @@ function Fixture() {
   const showSearch = () => setSearchOpen(true);
   useGlobalSearchShortcut(searchOpen, showSearch);
   const [newExpense, setNewExpense] = useState(false);
+  const quoteData: PilotisDataState = {
+    ...data,
+    clients: [{
+      id: 'quote-client', ownerUid: 'browser-test', createdBy: 'Sócio', updatedBy: 'Sócio',
+      name: 'Cliente do orçamento', origin: 'Google', status: 'Potencial', city: 'Valença',
+      referredBy: '', phone: '', email: '', notes: '', referralsCount: 0, testimonialStatus: 'Aguardando conclusão',
+    }],
+    quotes: params.get('quotes') ? [{
+      id: 'quote-complete', ownerUid: 'browser-test', createdBy: 'Sócio', updatedBy: 'Sócio',
+      code: 'Orç. 01', clientId: 'quote-client', clientName: 'Cliente do orçamento',
+      title: 'Reforma do escritório', type: 'Reforma', city: 'Valença', areaM2: 40,
+      estimatedMonths: 2, validityDays: 30, description: '', origin: 'Google',
+      laborCost: 900, subcontractCost: 0, equipmentCost: 0, bdiCost: 0, taxCost: 0,
+      pricingMarginPct: 10, totalValue: 1000, downPaymentPct: 20, installmentsCount: 2,
+      probabilityPct: 80, status: 'Em negociação', discardReason: '', projectId: '',
+      version: 'v1.0', versionHistory: [], promisedStartDate: params.get('quotes') === 'promised' ? '2027-01-15' : '',
+    }] : [],
+  };
   const planningData: PilotisDataState = {
     ...data,
     projects: [{
@@ -186,7 +204,7 @@ function Fixture() {
         {route === 'compliance' && <ComplianceView uid="browser-test" data={todayScenario ? todayData : fromInvoices ? fiscalData : complianceData} />}
         {route === 'team' && <TeamView uid="browser-test" data={todayData} />}
         {route === 'reports' && <HistoryReportsView data={params.get('history') === 'empty' ? data : chartData} />}
-        {route === 'clients' && <ClientsQuotesView uid="browser-test" data={data} />}
+        {route === 'clients' && <ClientsQuotesView uid="browser-test" data={params.has('quoteWorkflow') ? quoteData : data} />}
         {route === 'financial' && <FinancialView uid="browser-test" data={finance} externalNewTxOpen={newExpense}
           onCloseExternalNewTx={() => setNewExpense(false)} />}
         {route === 'planning' && <ProjectPlanningView uid="browser-test" data={todayScenario ? todayData : fromMaterials ? materialsData : fromAgenda ? agendaData : planningData}

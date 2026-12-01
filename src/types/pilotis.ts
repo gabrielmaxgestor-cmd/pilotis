@@ -111,10 +111,11 @@ export interface Quote extends AuditMeta, ArchiveMeta {
   equipmentCost: number;
   bdiCost: number;
   taxCost: number;
-  pricingMarginPct?: number;
+  pricingMarginPct?: number | null;
   totalValue: number;
-  downPaymentPct: number;
-  installmentsCount: number;
+  downPaymentPct: number | null;
+  installmentsCount: number | null;
+  promisedStartDate?: string;
   probabilityPct: number;
   status: QuoteStatus;
   closedOn?: string;

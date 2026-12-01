@@ -159,6 +159,15 @@ service cloud.firestore {
     }
 
     function isValidQuote(data) {
+      let margin = data.get('pricingMarginPct', 0);
+      let entry = data.get('downPaymentPct', null);
+      let installments = data.get('installmentsCount', null);
+      let labor = data.get('laborCost', 0);
+      let subcontract = data.get('subcontractCost', 0);
+      let equipment = data.get('equipmentCost', 0);
+      let bdi = data.get('bdiCost', 0);
+      let tax = data.get('taxCost', 0);
+      let probability = data.get('probabilityPct', 0);
       return data.keys().hasAll([
         'ownerUid', 'code', 'clientId', 'clientName', 'title', 'type', 'totalValue', 'status',
         'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
@@ -169,13 +178,14 @@ service cloud.firestore {
           'equipmentCost', 'bdiCost', 'taxCost', 'pricingMarginPct', 'totalValue', 'downPaymentPct', 'installmentsCount',
           'probabilityPct', 'status', 'discardReason', 'lossReason', 'closedOn', 'version', 'versionHistory',
           'contractSignStatus', 'contractSignedAt', 'contractAddenda', 'addendaTotalValue',
-          'projectId', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt', 'archive', 'archiveAuditId'
+          'projectId', 'promisedStartDate', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt', 'archive', 'archiveAuditId'
         ])
         && hasAuditFields(data)
         && isValidNonEmptyStr(data.code, 30)
-        && isValidId(data.clientId)
-        && isValidNonEmptyStr(data.clientName, 140)
-        && isValidNonEmptyStr(data.title, 160)
+        && (data.clientId == '' || isValidId(data.clientId))
+        && isValidStr(data.clientName, 140)
+        && isValidStr(data.title, 160)
+        && (data.clientId != '' || data.title.size() > 0)
         && data.type in ['Casa residencial', 'Reforma', 'Obra satélite']
         && isValidNonNegNum(data.totalValue)
         && data.status in ['Rascunho', 'Enviado', 'Em negociação', 'Ganho', 'Perdido', 'Descartado']
@@ -185,20 +195,29 @@ service cloud.firestore {
         && isValidNonNegNum(data.get('validityDays', 0))
         && isValidStr(data.get('description', ''), 1500)
         && isValidStr(data.get('origin', ''), 80)
-        && isValidNonNegNum(data.get('laborCost', 0))
-        && isValidNonNegNum(data.get('subcontractCost', 0))
-        && isValidNonNegNum(data.get('equipmentCost', 0))
-        && isValidNonNegNum(data.get('bdiCost', 0))
-        && isValidNonNegNum(data.get('taxCost', 0))
-        && (isValidNonNegNum(data.get('pricingMarginPct', 0)) && data.get('pricingMarginPct', 0) <= 99.99)
-        && (isValidNonNegNum(data.get('downPaymentPct', 0)) && data.get('downPaymentPct', 0) <= 100)
-        && (isValidNonNegNum(data.get('installmentsCount', 0)) && data.get('installmentsCount', 0) <= 36)
-        && (isValidNonNegNum(data.get('probabilityPct', 0)) && data.get('probabilityPct', 0) <= 100)
+        && (labor is number && labor >= 0)
+        && (subcontract is number && subcontract >= 0)
+        && (equipment is number && equipment >= 0)
+        && (bdi is number && bdi >= 0)
+        && (tax is number && tax >= 0)
+        && (margin == null || (margin is number && margin >= 0 && margin <= 99.99))
+        && (entry == null || (entry is number && entry >= 0 && entry <= 100))
+        && (installments == null || (installments is number && installments >= 0 && installments <= 36))
+        && (!('promisedStartDate' in data) || validMaterialDate(data.promisedStartDate))
+        && (data.status in ['Rascunho', 'Descartado', 'Perdido'] || (
+          isValidId(data.clientId) && data.title.size() > 0 && data.totalValue > 0
+          && data.clientName.size() > 0
+          && (labor + subcontract + equipment + bdi + tax) > 0
+          && margin != null
+          && entry != null
+          && installments is int && installments >= 1
+        ))
+        && (probability is number && probability >= 0 && probability <= 100)
         && isValidStr(data.get('discardReason', ''), 300)
         && isValidStr(data.get('lossReason', ''), 300)
         && (!('closedOn' in data) || validMaterialDate(data.closedOn))
         && isValidStr(data.get('version', ''), 20)
-        && (!('versionHistory' in data) || isValidStringList(data.versionHistory, 30, 400))
+        && (!('versionHistory' in data) || isValidStringList(data.versionHistory, 30, 10000))
         && (!('contractSignStatus' in data) || data.contractSignStatus in ['Não gerado', 'Aguardando assinatura', 'Assinado pelo cliente', 'Assinado pelas partes'])
         && isValidStr(data.get('contractSignedAt', ''), 20)
         && (!('contractAddenda' in data) || isValidStringList(data.contractAddenda, 30, 400))
@@ -757,7 +776,7 @@ service cloud.firestore {
         // The stored quote's unchanged fields were validated when they were saved.
         && quote.diff(before).affectedKeys().hasOnly([
           'status', 'probabilityPct', 'projectId', 'clientId', 'clientName',
-          'downPaymentPct', 'installmentsCount', 'contractSignStatus', 'updatedBy', 'updatedAt'
+          'downPaymentPct', 'installmentsCount', 'totalValue', 'pricingMarginPct', 'contractSignStatus', 'updatedBy', 'updatedAt'
         ])
         && quote.status == 'Ganho'
         && quote.probabilityPct == 100
@@ -765,11 +784,14 @@ service cloud.firestore {
         && isValidId(quote.clientId)
         && isValidNonEmptyStr(quote.clientName, 140)
         && isValidNum(quote.totalValue) && quote.totalValue > 0
+        && isValidNonNegNum(quote.get('pricingMarginPct', 0)) && quote.get('pricingMarginPct', 0) <= 99.99
         && isValidNonNegNum(quote.downPaymentPct) && quote.downPaymentPct <= 100
         && quote.installmentsCount is int && quote.installmentsCount >= 1 && quote.installmentsCount <= 36
         && quote.contractSignStatus in ['Aguardando assinatura', 'Assinado pelo cliente', 'Assinado pelas partes']
         && (before.status != 'Ganho' || (
-          quote.clientId == before.clientId
+          quote.totalValue == before.totalValue
+          && quote.get('pricingMarginPct', null) == before.get('pricingMarginPct', null)
+          && quote.clientId == before.clientId
           && (before.get('downPaymentPct', null) == null || quote.downPaymentPct == before.downPaymentPct)
           && (before.get('installmentsCount', null) == null || quote.installmentsCount == before.installmentsCount)
         ))
@@ -784,9 +806,9 @@ service cloud.firestore {
       allow create: if isValidId(quoteId) && isSignedIn() && isValidQuote(incoming())
         && notDeleted('quotes', quoteId)
         && !incoming().keys().hasAny(['archive', 'archiveAuditId']) && incoming().createdAt == request.time && incoming().updatedAt == request.time
-        && confirmationClientBelongsToCompany(incoming().clientId);
+        && (incoming().clientId == '' || confirmationClientBelongsToCompany(incoming().clientId));
       allow update: if isValidId(quoteId) && isSignedIn()
-        && (incoming().clientId == existing().clientId || confirmationClientBelongsToCompany(incoming().clientId))
+        && (incoming().clientId == existing().clientId || incoming().clientId == '' || confirmationClientBelongsToCompany(incoming().clientId))
         && existing().ownerUid == request.auth.uid
         && !('archive' in existing()) && !('archive' in incoming())
         && incoming().get('archiveAuditId', '') == existing().get('archiveAuditId', '')

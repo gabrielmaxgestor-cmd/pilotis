@@ -145,6 +145,26 @@ test('a confirmação grava obra, PDF, parcelas e checklist no banco nomeado', {
     const matching = (name, projectId) => getDocsFromServer(query(collection(db, name),
       where('ownerUid', '==', uid), where('projectId', '==', projectId), limit(100)));
 
+    const minimalDraft = { code: 'DRAFT', clientId: '', clientName: '', title: 'Rascunho mínimo',
+      type: 'Reforma', totalValue: 0, status: 'Rascunho', pricingMarginPct: null,
+      downPaymentPct: null, installmentsCount: null, projectId: '', promisedStartDate: '' };
+    const draftId = await createRecord('quotes', uid, actor, minimalDraft, 'Rascunho mínimo');
+    const draftRef = doc(db, 'quotes', draftId);
+    assert.equal((await getDocFromServer(draftRef)).data().title, minimalDraft.title);
+    const clientDraftId = await createRecord('quotes', uid, actor,
+      { ...minimalDraft, title: '', clientId: clientRef.id, clientName: 'Cliente do teste' }, 'Rascunho com cliente');
+    assert.equal((await getDocFromServer(doc(db, 'quotes', clientDraftId))).data().title, '');
+    await assert.rejects(updateDoc(draftRef, { status: 'Enviado', updatedAt: serverTimestamp() }), { code: 'permission-denied' });
+    await updateDoc(draftRef, { clientId: clientRef.id, clientName: 'Cliente do teste', laborCost: 1000,
+      pricingMarginPct: 20, totalValue: 1250, downPaymentPct: 0, installmentsCount: 2,
+      promisedStartDate: '2027-01-15', updatedAt: serverTimestamp() });
+    const adjusted = await confirmQuoteAndGenerateProject({ uid, actor, quoteId: draftId,
+      clientId: clientRef.id, totalValue: 1500, expectedTotalValue: 1250,
+      downPaymentPct: 0, installmentsCount: 2, startDate: '2027-01-15' });
+    assert.equal((await getDocFromServer(draftRef)).data().totalValue, 1500);
+    assert.equal((await getDocFromServer(doc(db, 'projects', adjusted.projectId))).data().contractValue, 1500);
+    await assert.rejects(updateDoc(draftRef, { totalValue: 1600, updatedAt: serverTimestamp() }), { code: 'permission-denied' });
+
     const cases = [
       { installmentsCount: 4, status: 'Ganho' },
       { installmentsCount: 36, status: 'Em negociação' },
@@ -213,7 +233,7 @@ test('a confirmação grava obra, PDF, parcelas e checklist no banco nomeado', {
       }), { code: 'permission-denied' });
     }
     const audits = await getDocsFromServer(query(collection(db, 'auditLogs'), where('ownerUid', '==', uid), limit(100)));
-    assert.equal(audits.docs.filter((item) => item.data().entityType === 'quote->project').length, 2);
+    assert.equal(audits.docs.filter((item) => item.data().entityType === 'quote->project').length, 3);
 
     await updateRecord('clients', clientRef.id, uid, actor, { notes: 'a'.repeat(500) }, 'Observações registradas');
     await updateRecord('clients', clientRef.id, uid, actor, { notes: 'b'.repeat(500) }, 'Observações atualizadas');

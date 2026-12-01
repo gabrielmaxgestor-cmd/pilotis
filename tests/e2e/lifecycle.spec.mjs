@@ -77,7 +77,7 @@ test('do login ao encerramento da obra e garantia', async ({ page, context }, in
       await dialog.getByLabel('Data de início').fill(new Intl.DateTimeFormat('sv-SE', {
         timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit',
       }).format(new Date()));
-      await dialog.getByRole('button', { name: 'Confirmar orçamento' }).click();
+      await dialog.getByRole('button', { name: 'Confirmar', exact: true }).click();
       await expect(dialog.getByText('Contrato assinado', { exact: true }).first()).toBeVisible();
       await expect.poll(async () => (await rows('projects')).length).toBe(1);
       [project] = await rows('projects');

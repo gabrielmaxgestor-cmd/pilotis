@@ -9,6 +9,7 @@ import { ListToolbar, useListFilters } from '../components/ui/ListFilters';
 import { recordDay, type ListSchema } from '../domain/listQuery';
 import { useViewParam, useViewTab } from '../hooks/useViewUrl';
 import { PostConstructionView } from './ProjectClosureView';
+import { missingQuoteConditions } from '../domain/quoteWorkflow';
 import { DataList, type DataListColumn } from '../components/ui/DataList';
 import {
   Button,
@@ -454,6 +455,13 @@ export function ClientsQuotesView({
   async function handleSaveStageTransition(e: React.FormEvent) {
     e.preventDefault();
     if (!stageModalQuote) return;
+    if (['Enviado', 'Em negociação', 'Ganho'].includes(stageNextStatus)) {
+      const missing = missingQuoteConditions(stageModalQuote);
+      if (missing.length) {
+        showToast({ tone: 'danger', title: 'Falta preencher · ' + missing.join(', ') });
+        return;
+      }
+    }
     if (stageNextStatus === 'Perdido' && !stageLossReason.trim()) return;
     if (stageNextStatus === 'Ganho' && stageModalQuote.totalValue <= 0) {
       showToast({ tone: 'danger', title: 'Edite o orçamento e registre um valor válido antes de marcar como ganho.' });
@@ -2136,6 +2144,10 @@ export function ClientsQuotesView({
             />
           </div>
 
+          {stageModalQuote && ['Enviado', 'Em negociação', 'Ganho'].includes(stageNextStatus) &&
+            missingQuoteConditions(stageModalQuote).length > 0 && <Note variant="warning" title="Falta preencher no orçamento">
+              <ul className="list-disc pl-5">{missingQuoteConditions(stageModalQuote).map((item) => <li key={item}>{item}</li>)}</ul>
+            </Note>}
           {stageNextStatus === 'Perdido' && (
             <Input
               label="Motivo da perda"
