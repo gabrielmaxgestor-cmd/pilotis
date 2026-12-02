@@ -1,4 +1,6 @@
 import { EMPTY_TENDER_CHECKLIST, pncpNoticeParts, pncpTenderId, type PncpNotice } from '../domain/pncp';
+import { quickStageDefaults, standardStageChecklist, validateStandardChecklist } from '../domain/stageQuick';
+import { stageDelayReason } from '../domain/projectOperations';
 import { validCashMinimum, validCashWarningMonths } from '../domain/cashWarnings';
 import { validNoticePreferences } from '../domain/externalNotices';
 import { resolveReceiptInvoiceTarget, safeInvoiceUrl } from '../domain/receiptInvoices';
@@ -1381,18 +1383,20 @@ export async function saveProjectStage(params: {
       : previous?.status === 'Concluída' && payload.progressPct === previous.progressPct ? 0 : payload.progressPct;
     payload = {
       ...payload, progressPct: forecastProgress,
+      ...(!previous ? { wbsCode: payload.wbsCode || quickStageDefaults(stages).wbsCode, phase: payload.phase || quickStageDefaults(stages).phase } : {}),
+      ...(!payload.popId ? { standardChecklist: standardStageChecklist(payload) } : {}),
       completedDate: status === 'Concluída'
         ? previous?.status === 'Concluída' ? previous.completedDate ?? ''
           : params.restoringEdit ? (isValidISODate(payload.completedDate) ? payload.completedDate : '') : today
         : '',
       delayCategory: normalizeDelayCategory(payload.delayCategory ?? ''),
-      delayJustification: (payload.delayJustification ?? '').trim(),
+      delayJustification: stageDelayReason(payload.delayCategory ?? '', payload.delayJustification),
     };
     if (payload.projectId !== project.id) throw new Error('A etapa pertence a outra obra.');
     if (!payload.wbsCode || !payload.phase || !payload.name) {
       throw new Error('Preencha o código, a fase e o nome do pacote de trabalho.');
     }
-    if (!params.stageId && !payload.deliverable) throw new Error('Informe a entrega do pacote de trabalho.');
+    if (!payload.popId) validateStandardChecklist(payload.standardChecklist!);
     if (![payload.startWeek, payload.durationWeeks].every((value) => Number.isInteger(value) && value >= 0)) {
       throw new Error('Informe semanas de início e de duração inteiras e não negativas.');
     }
@@ -1431,12 +1435,13 @@ export async function saveProjectStage(params: {
     if (readLivePop && (!livePop || livePop.ownerUid !== uid || !isPublishedPop(livePop))) {
       throw new Error('Vincule um POP publicado para conferir a etapa.');
     }
-    const popReview = candidate.status === 'Concluída'
+    const popReview = candidate.status === 'Concluída' && candidate.popId
       ? retainedReview ?? linkedPopChecklist({ ...candidate, popReview: null }, livePop) ?? null
       : null;
     const effectiveOthers = others.map((stage) => withMaterialHold(stage, schedule.materials.blockedStages));
     validateStageWorkflow(candidate, previous, effectiveOthers, current, popReview ?? undefined);
-    if (popReview) payload.checklistCompleted = popReview.acceptanceCriteria.filter((item) => payload.checklistCompleted.includes(item));
+    const criteria = popReview?.acceptanceCriteria ?? (!candidate.popId ? payload.standardChecklist : undefined);
+    if (criteria) payload.checklistCompleted = criteria.filter((item) => payload.checklistCompleted.includes(item));
 
     const oldEnd = previous ? beforeSchedule.details.get(stageId)?.terminoMaisCedo : undefined;
     const newEnd = schedule.details.get(stageId)?.terminoMaisCedo;
@@ -2336,7 +2341,8 @@ export async function regularizeClosedStageChecklist(uid: string, actor: ActorRo
       ? (await tx.get(doc(db, 'pops', stage.popId))).data() as Pop | undefined : undefined;
     const review = linkedPopChecklist(stage, pop ? { ...pop, id: stage.popId } : undefined);
     if (!review || !review.acceptanceCriteria.every((item) => checked.includes(item))) throw new Error('Confira todos os critérios do POP publicado antes de confirmar.');
-    tx.update(ref, { checklistCompleted: review.acceptanceCriteria, popReview: review, updatedBy: actor, updatedAt: serverTimestamp() });
+    tx.update(ref, { checklistCompleted: review.acceptanceCriteria, popReview: stage.popId ? review : null,
+      ...(!stage.popId ? { standardChecklist: review.acceptanceCriteria } : {}), updatedBy: actor, updatedAt: serverTimestamp() });
     tx.set(doc(db, 'auditLogs', generateId('aud')), { ownerUid: uid, registeredBy: actor, action: 'Atualização', entityType: 'stages', entityId: stageId,
       summary: clampStr('Checklist regularizado após encerramento: ' + stage.name, 240), beforeValue: (stage.checklistCompleted || []).join('; '),
       afterValue: review.acceptanceCriteria.join('; '), createdAt: serverTimestamp() });

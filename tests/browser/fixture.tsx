@@ -79,6 +79,13 @@ function Fixture() {
       dueDate: '', installmentLabel: '', quoteId: '', debtId: '', source: 'manual',
     }],
   };
+  const stageQuickData: PilotisDataState = {
+    ...data, projects: [{ ...planningData.projects[0], status: 'Em execução', planningStatus: 'Cronograma criado', scheduleStageIds: ['quick-stage'], scheduleRevision: 1 }],
+    stages: [{ id: 'quick-stage', ownerUid: 'browser-test', createdBy: 'Sócio', updatedBy: 'Sócio', projectId: 'construction',
+      wbsCode: '7.2', phase: '7 · Pintura', name: 'Pintura inicial', responsible: '', durationWeeks: 1, startWeek: 0,
+      baselineStartWeek: 0, baselineDurationWeeks: 1, progressPct: 20, budgetedCost: 0, popId: params.get('stageQuick') === 'missing-pop' ? 'missing-pop' : '', dependsOn: [], isMilestone: false,
+      status: 'Em andamento', materialExpectedDate: '', delayCategory: '', delayJustification: '', checklistCompleted: [] }],
+  };
   const closureMode = params.get('closure');
   const closureClosed = ['closed', 'resolved'].includes(closureMode || '');
   const closureProject = { ...planningData.projects[0], quoteId: '', contractValue: 0,
@@ -248,7 +255,7 @@ function Fixture() {
         {route === 'clients' && <ClientsQuotesView uid="browser-test" data={params.has('quoteWorkflow') ? quoteData : data} />}
         {route === 'financial' && <FinancialView uid="browser-test" data={finance} externalNewTxOpen={newExpense}
           onCloseExternalNewTx={() => setNewExpense(false)} />}
-        {route === 'planning' && (closureMode ? <ProjectClosureView uid="browser-test" project={closureProject} data={closureData} onAftercare={noAction} /> : <ProjectPlanningView uid="browser-test" data={todayScenario ? todayData : fromMaterials ? materialsData : fromAgenda ? agendaData : planningData}
+        {route === 'planning' && (closureMode ? <ProjectClosureView uid="browser-test" project={closureProject} data={closureData} onAftercare={noAction} /> : <ProjectPlanningView uid="browser-test" data={params.has('stageQuick') ? stageQuickData : todayScenario ? todayData : fromMaterials ? materialsData : fromAgenda ? agendaData : planningData}
           selectedProjectId={fromAgenda || todayScenario ? params.get('planning.obra') ?? '' : 'construction'} onSelectProject={noAction} />)}
         {route === 'settings' && <SettingsView uid="browser-test" data={todayScenario ? todayData : data} initialTab={params.get('settings.aba') || 'Importar dados'} />}
       </main>

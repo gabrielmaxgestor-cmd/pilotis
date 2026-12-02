@@ -1,4 +1,6 @@
 import { useActor } from '../hooks/useActor';
+import { quickStageDefaults, standardStageChecklist, validateStandardChecklist } from '../domain/stageQuick';
+import { stageDelayReason, validateStageWorkflow } from '../domain/projectOperations';
 import { ProjectReportView } from './ProjectReportView';
 import { WhatsAppShortcut } from '../components/ui/WhatsAppShortcut';
 import { ProjectMaterialsView } from './ProjectMaterialsView';
@@ -183,6 +185,7 @@ export function ProjectPlanningView({
   const [stDelayCat, setStDelayCat] = useState('');
   const [stDelayJust, setStDelayJust] = useState('');
   const [stChecklistDone, setStChecklistDone] = useState<string[]>([]);
+  const [stChecklistText, setStChecklistText] = useState<string | null>(null);
   const stActor = useActor();
   const [stError, setStError] = useState<string | null>(null);
   const [stSaving, setStSaving] = useState(false);
@@ -271,15 +274,16 @@ export function ProjectPlanningView({
   );
 
   function openCreateStage() {
+    const defaults = quickStageDefaults(projectStages);
     setEditingStage(null);
     setStWbs('');
-    setStPhase('');
+    setStPhase(defaults.phase);
     setStDeliverable('');
     setStageRevision(activeProject?.scheduleRevision);
     setStName('');
     setStResp('');
-    setStStartWeek('0');
-    setStDurWeeks('4');
+    setStStartWeek(String(defaults.startWeek));
+    setStDurWeeks('1');
     setStProgress('0');
     setStBudget('0');
     setStPopId('');
@@ -289,6 +293,7 @@ export function ProjectPlanningView({
     setStDelayCat('');
     setStDelayJust('');
     setStChecklistDone([]);
+    setStChecklistText(null);
     setStError(null);
     setStageModalOpen(true);
   }
@@ -313,6 +318,7 @@ export function ProjectPlanningView({
     setStDelayCat(normalizeDelayCategory(st.delayCategory || ''));
     setStDelayJust(st.delayJustification || '');
     setStChecklistDone(st.checklistCompleted || []);
+    setStChecklistText(st.standardChecklist?.join('\n') ?? null);
     setStError(null);
     setStageModalOpen(true);
   }
@@ -324,7 +330,7 @@ export function ProjectPlanningView({
 
   async function handleSaveStage(e: React.FormEvent) {
     e.preventDefault();
-    if (!activeProject || cycleError) return;
+    if (!activeProject || cycleError || stSaving) return;
 
     const startNum = Number(stStartWeek) || 0;
     const durNum = Number(stDurWeeks) || 0;
@@ -352,10 +358,15 @@ export function ProjectPlanningView({
         status: stStatus,
         materialExpectedDate: stMatDate,
         delayCategory: clampStr(stDelayCat, 60),
-        delayJustification: clampStr(stDelayJust, 500),
+        delayJustification: clampStr(stageDelayReason(stDelayCat, stDelayJust), 500),
         checklistCompleted: stChecklistDone,
+        ...(!stPopId ? { standardChecklist: stChecklistText === null ? standardStageChecklist({ name: stName, phase: stPhase }) : stChecklistText.split('\n').map((item) => item.trim()).filter(Boolean) } : {}),
       };
 
+      if (!stPopId) validateStandardChecklist(payload.standardChecklist!);
+      const candidate = { ...editingStage, ...payload, id: editingStage?.id || 'draft', ownerUid: uid, createdBy: stActor, updatedBy: stActor } as ProjectStage;
+      validateStageWorkflow(candidate, editingStage || undefined, projectStages, activeProject,
+        linkedPopChecklist(candidate, data.pops.find((pop) => pop.id === stPopId)));
       await saveProjectStage({
         uid, actor: stActor, project: { ...activeProject, scheduleRevision: stageRevision },
         knownStages: projectStages, stageId: editingStage?.id, payload,
@@ -1054,272 +1065,105 @@ export function ProjectPlanningView({
         maxWidth="max-w-2xl"
       >
         <form onSubmit={handleSaveStage} className="flex flex-col gap-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div className="flex flex-col gap-1">
-              <label htmlFor="stage-code" className="text-xs font-semibold">Código EAP</label>
-              <input
-                type="text"
-                required
-                id="stage-code"
-                value={stWbs}
-                onChange={(e) => setStWbs(e.target.value)}
-                className="rounded-lg border border-[#E4E1DA] px-3 py-2 text-sm"
-              />
-            </div>
-            <div className="sm:col-span-2 flex flex-col gap-1">
-              <label htmlFor="stage-phase" className="text-xs font-semibold">Fase da EAP</label>
-              <input
-                type="text"
-                required
-                id="stage-phase"
-                value={stPhase}
-                onChange={(e) => setStPhase(e.target.value)}
-                className="rounded-lg border border-[#E4E1DA] px-3 py-2 text-sm"
-              />
-            </div>
-          </div>
-
-          <label className="flex flex-col gap-1 text-xs font-semibold">
-            Entrega da EAP
-            <input type="text" required={!editingStage} maxLength={120} value={stDeliverable} onChange={(e) => setStDeliverable(e.target.value)}
-              className="rounded-lg border border-[#E4E1DA] px-3 py-2 text-sm font-normal" />
+          <p className="text-xs text-[#5B6472]">Código EAP: {stWbs || quickStageDefaults(projectStages).wbsCode} · Gerado automaticamente ao criar.</p>
+          <label className="grid gap-1 text-sm font-semibold">Pacote de trabalho
+            <input id="stage-name" required maxLength={140} value={stName} onChange={(event) => setStName(event.target.value)} className="rounded-lg border p-2 font-normal" />
           </label>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="flex flex-col gap-1">
-              <label htmlFor="stage-name" className="text-xs font-semibold">Pacote de trabalho</label>
-              <input
-                type="text"
-                required
-                id="stage-name"
-                value={stName}
-                onChange={(e) => setStName(e.target.value)}
-                className="rounded-lg border border-[#E4E1DA] px-3 py-2 text-sm"
-              />
-            </div>
-            <div className="flex flex-col gap-1">
-              <label htmlFor="stage-owner" className="text-xs font-semibold">Responsável</label>
-              <input
-                type="text"
-                id="stage-owner"
-                value={stResp}
-                onChange={(e) => setStResp(e.target.value)}
-                className="rounded-lg border border-[#E4E1DA] px-3 py-2 text-sm"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div className="flex flex-col gap-1">
-              <label htmlFor="stage-start" className="text-xs font-semibold">Início mais cedo (semana)</label>
-              <input
-                type="number"
-                min={0}
-                id="stage-start"
-                value={stStartWeek}
-                onChange={(e) => setStStartWeek(e.target.value)}
-                className="rounded-lg border border-[#E4E1DA] px-3 py-2 text-sm tabular-nums"
-              />
-            </div>
-            <div className="flex flex-col gap-1">
-              <label htmlFor="stage-duration" className="text-xs font-semibold">Duração (semanas)</label>
-              <input
-                type="number"
-                min={0}
-                id="stage-duration"
-                value={stDurWeeks}
-                onChange={(e) => setStDurWeeks(e.target.value)}
-                className="rounded-lg border border-[#E4E1DA] px-3 py-2 text-sm tabular-nums"
-              />
-            </div>
-            <div className="flex flex-col gap-1">
-              <label htmlFor="stage-progress" className="text-xs font-semibold">Progresso (%)</label>
-              <input
-                type="number"
-                min={0}
-                max={100}
-                id="stage-progress"
-                value={stProgress}
-                onChange={(e) => setStProgress(e.target.value)}
-                className="rounded-lg border border-[#E4E1DA] px-3 py-2 text-sm tabular-nums"
-              />
-            </div>
-            <div className="flex flex-col gap-1">
-              <label htmlFor="stage-budget" className="text-xs font-semibold">Custo orçado (R$)</label>
-              <input
-                type="number"
-                min={0}
-                step="0.01"
-                id="stage-budget"
-                value={stBudget}
-                onChange={(e) => setStBudget(e.target.value)}
-                className="rounded-lg border border-[#E4E1DA] px-3 py-2 text-sm tabular-nums"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="flex flex-col gap-1">
-              <label htmlFor="stage-status" className="text-xs font-semibold">Situação</label>
-              <select
-                id="stage-status"
-                value={stStatus}
-                onChange={(e) => setStStatus(e.target.value as StageStatus)}
-                className="rounded-lg border border-[#E4E1DA] px-3 py-2 text-sm bg-white"
-              >
-                <option value="A fazer">A fazer</option>
-                <option value="Em andamento">Em andamento</option>
-                <option value="Aguardando material">Aguardando</option>
-                <option value="Em conferência">Em conferência</option>
-                <option value="Concluída">Concluída</option>
-              </select>
-            </div>
-            <div className="flex flex-col gap-1">
-              <label htmlFor="stage-pop" className="text-xs font-semibold">POP vinculado</label>
-              <select
-                id="stage-pop"
-                value={stPopId}
-                onChange={(e) => { setStPopId(e.target.value); setStChecklistDone([]); }}
-                className="rounded-lg border border-[#E4E1DA] px-3 py-2 text-sm bg-white"
-              >
-                <option value="">Sem POP vinculado</option>
-                {data.pops.filter((p) => isPublishedPop(p) || p.id === stPopId).map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.title} ({p.version})
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          {/* Dependencies with cycle validation */}
-          {projectStages.filter((s) => s.id !== editingStage?.id).length > 0 && (
-            <div className="flex flex-col gap-1.5">
-              <label className="text-xs font-semibold">Depende de (término-início)</label>
-              <div
-                className={`flex flex-wrap gap-2 p-2.5 rounded-lg border ${
-                  cycleError ? 'border-[#B42318] bg-[#FDECEA]/40' : 'border-[#E4E1DA]'
-                }`}
-              >
-                {projectStages
-                  .filter((s) => s.id !== editingStage?.id)
-                  .map((other) => {
-                    const checked = stDeps.includes(other.id);
-                    return (
-                      <label
-                        key={other.id}
-                        className="inline-flex items-center gap-1.5 text-xs bg-white border border-[#E4E1DA] rounded-md px-2 py-1 cursor-pointer"
-                      >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={(e) => {
-                            if (e.target.checked) setStDeps((prev) => [...prev, other.id]);
-                            else setStDeps((prev) => prev.filter((id) => id !== other.id));
-                          }}
-                        />
-                        <span>
-                          {other.wbsCode} · {other.name}
-                        </span>
-                      </label>
-                    );
-                  })}
-              </div>
-              {cycleError && <span role="alert" className="text-xs font-medium text-[#B42318]">{cycleError}</span>}
-            </div>
-          )}
-
-          {/* POP acceptance checklist */}
-          {(() => {
-            const pop = data.pops.find((p) => p.id === stPopId);
-            const review = linkedPopChecklist({ popId: stPopId, status: stStatus, popReview: editingStage?.popReview }, pop);
-            if (!review?.acceptanceCriteria.length) return null;
-            return (
-              <div className="border border-[#E4E1DA] rounded-xl p-3 flex flex-col gap-2">
-                <strong className="text-xs text-[#14181F]">
-                  Checklist de qualidade do POP · {pop?.title || 'Procedimento vinculado'} · {review.version}
-                </strong>
-                {review.acceptanceCriteria.map((crit) => {
-                  const done = stChecklistDone.includes(crit);
-                  return (
-                    <label key={crit} className="inline-flex items-center gap-2 text-xs cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={done}
-                        onChange={(e) => {
-                          if (e.target.checked) setStChecklistDone((p) => [...p, crit]);
-                          else setStChecklistDone((p) => p.filter((x) => x !== crit));
-                        }}
-                      />
-                      <span>{crit}</span>
-                    </label>
-                  );
-                })}
-              </div>
-            );
-          })()}
-
-          {/* Delay justification */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="flex flex-col gap-1">
-              <label htmlFor="stage-delay-category" className="text-xs font-semibold">Categoria do atraso</label>
-              <select
-                id="stage-delay-category" value={stDelayCat}
-                onChange={(e) => setStDelayCat(e.target.value)}
-                className="rounded-lg border border-[#E4E1DA] px-3 py-2 text-sm bg-white"
-              >
-                <option value="">Sem atraso</option>
-                {DELAY_CATEGORIES.map((category) => <option key={category}>{category}</option>)}
-              </select>
-            </div>
-            <div className="flex flex-col gap-1">
-              <label htmlFor="stage-delay-reason" className="text-xs font-semibold">Justificativa do atraso</label>
-              <input
-                type="text"
-                id="stage-delay-reason" maxLength={500} value={stDelayJust}
-                onChange={(e) => setStDelayJust(e.target.value)}
-                placeholder="Descreva o motivo do desvio"
-                className="rounded-lg border border-[#E4E1DA] px-3 py-2 text-sm"
-              />
-            </div>
-          </div>
-
-          {(stStatus === 'Aguardando material' || stDelayCat === 'Material do cliente' || stMatDate) && (
-            <label className="grid gap-1 text-xs font-semibold">Chegada prevista do material do cliente
-              <input type="date" value={stMatDate} onChange={(event) => setStMatDate(event.target.value)}
-                className="rounded-lg border border-[#E4E1DA] px-3 py-2 text-sm font-normal" />
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="grid gap-1 text-sm font-semibold">Duração (semanas)
+              <input id="stage-duration" type="number" required min={0} step={1} value={stDurWeeks} onChange={(event) => setStDurWeeks(event.target.value)} className="rounded-lg border p-2 font-normal" />
             </label>
-          )}
-          {editingStage && (() => {
-            const week = plannedWeeks(scheduleDate)[0];
-            const people = data.employees.filter((employee) => {
-              const cell = resolveTeamWeek(employee, week, data);
-              return cell.allocation?.stageId === editingStage.id && !cell.vacation && !cell.conflict && cell.started;
-            });
-            return <p className="text-xs text-[#5B6472]"><strong>Colaboradores na semana · </strong>
-              {people.length ? people.map((employee) => employee.name).join(', ') : 'Sem atribuições'}
-            </p>;
+            <label className="grid gap-1 text-sm font-semibold">Fase da EAP
+              <input id="stage-phase" required maxLength={100} value={stPhase} onChange={(event) => setStPhase(event.target.value)} className="rounded-lg border p-2 font-normal" />
+            </label>
+          </div>
+          {editingStage && <label className="grid gap-1 text-sm font-semibold">Situação
+            <select id="stage-status" value={stStatus} onChange={(event) => setStStatus(event.target.value as StageStatus)} className="rounded-lg border bg-white p-2 font-normal">
+              {(['A fazer', 'Em andamento', 'Aguardando material', 'Em conferência', 'Concluída'] as StageStatus[]).map((item) => <option key={item}>{item}</option>)}
+            </select>
+          </label>}
+          <details className="grid gap-3 rounded-lg border border-[#E4E1DA] p-3">
+            <summary className="cursor-pointer text-sm font-semibold">Mais opções</summary>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              {editingStage && <label className="grid gap-1 text-sm">Código EAP
+                <input id="stage-code" required maxLength={24} value={stWbs} onChange={(event) => setStWbs(event.target.value)} className="rounded-lg border p-2" />
+              </label>}
+              <label className="grid gap-1 text-sm">Entrega da EAP (opcional)
+                <input maxLength={120} value={stDeliverable} onChange={(event) => setStDeliverable(event.target.value)} className="rounded-lg border p-2" />
+              </label>
+              <label className="grid gap-1 text-sm">Responsável
+                <input id="stage-owner" maxLength={120} value={stResp} onChange={(event) => setStResp(event.target.value)} className="rounded-lg border p-2" />
+              </label>
+              <label className="grid gap-1 text-sm">Início mais cedo (semana)
+                <input id="stage-start" type="number" min={0} step={1} value={stStartWeek} onChange={(event) => setStStartWeek(event.target.value)} className="rounded-lg border p-2" />
+              </label>
+              <label className="grid gap-1 text-sm">Custo orçado (R$)
+                <input id="stage-budget" type="number" min={0} step="0.01" value={stBudget} onChange={(event) => setStBudget(event.target.value)} className="rounded-lg border p-2" />
+              </label>
+              <label className="grid gap-1 text-sm">Progresso (%)
+                <input id="stage-progress" type="number" min={0} max={100} value={stProgress} onChange={(event) => setStProgress(event.target.value)} className="rounded-lg border p-2" />
+              </label>
+              <label className="grid gap-1 text-sm">POP vinculado
+                <select id="stage-pop" value={stPopId} onChange={(event) => { setStPopId(event.target.value); setStChecklistDone([]); }} className="rounded-lg border bg-white p-2">
+                  <option value="">Sem POP vinculado</option>
+                  {data.pops.filter((pop) => isPublishedPop(pop) || pop.id === stPopId).map((pop) => <option key={pop.id} value={pop.id}>{pop.title} ({pop.version})</option>)}
+                </select>
+              </label>
+              {!editingStage && <label className="grid gap-1 text-sm">Situação
+                <select value={stStatus} onChange={(event) => setStStatus(event.target.value as StageStatus)} className="rounded-lg border bg-white p-2">
+                  {(['A fazer', 'Em andamento', 'Aguardando material', 'Em conferência', 'Concluída'] as StageStatus[]).map((item) => <option key={item}>{item}</option>)}
+                </select>
+              </label>}
+            </div>
+            {!!projectStages.filter((row) => row.id !== editingStage?.id).length && <fieldset className="mt-3 grid gap-2 text-sm">
+              <legend>Depende de (término-início)</legend>
+              {projectStages.filter((row) => row.id !== editingStage?.id).map((row) => <label key={row.id} className="flex gap-2">
+                <input type="checkbox" checked={stDeps.includes(row.id)} onChange={(event) => setStDeps((before) => event.target.checked ? [...before, row.id] : before.filter((id) => id !== row.id))} />{row.wbsCode} · {row.name}
+              </label>)}
+            </fieldset>}
+          </details>
+          {(editingStage || stStatus === 'Em conferência' || stStatus === 'Concluída') && (() => {
+            const standardChecklist = stChecklistText === null ? standardStageChecklist({ name: stName, phase: stPhase }) : stChecklistText.split('\n').map((item) => item.trim()).filter(Boolean);
+            const review = linkedPopChecklist({ popId: stPopId, status: stStatus, popReview: editingStage?.popReview, name: stName, phase: stPhase, standardChecklist }, data.pops.find((pop) => pop.id === stPopId));
+            return <fieldset className="grid gap-2 rounded-lg border border-[#E4E1DA] p-3">
+              <legend className="px-1 text-sm font-semibold">{stPopId ? 'Checklist de qualidade do POP' : 'Checklist padrão da etapa'}</legend>
+              {!stPopId && <><p className="text-xs text-[#5B6472]">Confira com o checklist padrão. Você pode criar e vincular um POP depois.</p>
+                <details><summary className="cursor-pointer text-sm underline">Editar checklist padrão</summary>
+                  <label className="mt-2 grid gap-1 text-sm">Critérios do checklist (um por linha)
+                    <textarea rows={4} maxLength={4020} value={stChecklistText ?? standardChecklist.join('\n')} onChange={(event) => setStChecklistText(event.target.value)} className="rounded-lg border p-2" />
+                  </label>
+                </details></>}
+              {review?.acceptanceCriteria.map((criterion) => <label key={criterion} className="flex min-h-9 items-center gap-2 text-sm">
+                <input type="checkbox" checked={stChecklistDone.includes(criterion)} onChange={(event) => setStChecklistDone((before) => event.target.checked ? [...before, criterion] : before.filter((item) => item !== criterion))} />{criterion}
+              </label>)}
+              {!review && <div className="grid gap-2">
+                <p className="text-sm text-[#704509]">O POP vinculado está indisponível ou ainda não foi publicado. Você pode conferir com o checklist padrão.</p>
+                <Button type="button" variant="secondary" onClick={() => { setStPopId(''); setStChecklistDone([]); }}>Usar checklist padrão</Button>
+              </div>}
+            </fieldset>;
           })()}
+          {editingStage && <fieldset className="grid gap-2 rounded-lg border border-[#E4E1DA] p-3">
+            <legend className="px-1 text-sm font-semibold">Atraso</legend>
+            <div className="flex flex-wrap gap-2">
+              {['', ...DELAY_CATEGORIES].map((category) => <button key={category} type="button" aria-pressed={stDelayCat === category} onClick={() => {
+                setStDelayCat(category);
+                if (!category || stDelayJust === stageDelayReason(stDelayCat)) setStDelayJust('');
+              }} className="rounded-lg border px-3 py-2 text-sm aria-pressed:bg-[#E6EEFB]">{category || 'Sem atraso'}</button>)}
+            </div>
+            <label className="grid gap-1 text-sm">{stDelayCat === 'Outros' ? 'Justificativa do atraso' : 'Complemento da justificativa (opcional)'}
+              <input id="stage-delay-reason" required={stDelayCat === 'Outros'} maxLength={500} value={stDelayJust} onChange={(event) => setStDelayJust(event.target.value)} className="rounded-lg border p-2" />
+            </label>
+            {stDelayCat && <p className="text-xs text-[#5B6472]">Justificativa registrada: {stageDelayReason(stDelayCat, stDelayJust) || 'Informe o motivo acima.'}</p>}
+          </fieldset>}
+          {(stStatus === 'Aguardando material' || stDelayCat === 'Material do cliente' || stMatDate) && <label className="grid gap-1 text-sm">Chegada prevista do material do cliente
+            <input type="date" value={stMatDate} onChange={(event) => setStMatDate(event.target.value)} className="rounded-lg border p-2" />
+          </label>}
+          {cycleError && <p role="alert" className="text-sm text-[#B42318]">{cycleError}</p>}
           <ActingAs />
-          {stError && (
-            <AlertNote tone="bad" title="Atenção">
-              {stError}
-            </AlertNote>
-          )}
+          {stError && <AlertNote tone="bad" title="Atenção">{stError}</AlertNote>}
           <div className="flex justify-end gap-2.5">
-            <button
-              type="button"
-              onClick={() => setStageModalOpen(false)}
-              className="px-4 py-2 rounded-lg border border-[#E4E1DA] bg-white text-sm font-semibold cursor-pointer"
-            >
-              Cancelar
-            </button>
-            <button
-              type="submit"
-              disabled={stSaving || Boolean(cycleError)}
-              className="px-4 py-2 rounded-lg bg-[#1F3A5F] text-white text-sm font-semibold disabled:opacity-45 cursor-pointer"
-            >
-              {stSaving ? 'Salvando...' : 'Salvar etapa'}
-            </button>
+            <Button type="button" variant="secondary" onClick={() => setStageModalOpen(false)}>Cancelar</Button>
+            <Button type="submit" disabled={stSaving || Boolean(cycleError)}>{stSaving ? 'Salvando...' : 'Salvar etapa'}</Button>
           </div>
         </form>
       </Modal>

@@ -24,5 +24,6 @@ export * from './fieldWork';
 export * from './projectClosure';
 
 export * from './pops';
+export * from './stageQuick';
 
 export * from './complianceWorkflows';

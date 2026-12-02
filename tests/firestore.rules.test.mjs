@@ -693,6 +693,32 @@ test('a confirmação grava obra, PDF, parcelas e checklist no banco nomeado', {
       await assert.rejects(regularizeClosedStageChecklist(uid, actor, closingStageId, []), /critérios/i);
       await regularizeClosedStageChecklist(uid, actor, closingStageId, ['Entrega conferida']);
       assert.equal(getActiveClosurePendencies(await closedState(), closure.date).some((item) => item.id === 'art' || item.id === 'quality'), false);
+      const quickProjectId = 'quick-stage-project';
+      const { closureDate: oldClosure, ...quickProject } = (await adminDb.doc('projects/' + adjusted.projectId).get()).data();
+      await adminDb.doc('projects/' + quickProjectId).set({ ...quickProject, name: 'Criação rápida', status: 'Em execução',
+        warrantyStartDate: '', scheduleRevision: 1, scheduleStageIds: [] });
+      const quickPayload = { projectId: quickProjectId, name: 'Pintura', wbsCode: '', phase: '', responsible: '', startWeek: 0,
+        durationWeeks: 1, baselineStartWeek: 0, baselineDurationWeeks: 1, progressPct: 0, budgetedCost: 0,
+        popId: '', dependsOn: [], isMilestone: false, status: 'A fazer', materialExpectedDate: '', delayCategory: '', delayJustification: '', checklistCompleted: [], deliverable: '' };
+      await saveProjectStage({ uid, actor, project: { id: quickProjectId, scheduleRevision: 1 }, knownStages: [], payload: quickPayload });
+      let quickStage = (await matching('stages', quickProjectId)).docs[0];
+      assert.equal(quickStage.data().wbsCode, '1'); assert.equal(quickStage.data().phase, 'Execução');
+      assert.equal(quickStage.data().standardChecklist.length, 3);
+      const quickArgs = async () => ({ uid, actor, project: { id: quickProjectId,
+        scheduleRevision: (await getDocFromServer(doc(db, 'projects', quickProjectId))).data().scheduleRevision }, knownStages: [{ id: quickStage.id }], stageId: quickStage.id });
+      const quickFields = (stage) => { const { ownerUid, createdBy, createdAt, updatedBy, updatedAt, ...fields } = stage; return fields; };
+      await saveProjectStage({ ...await quickArgs(), payload: { ...quickFields(quickStage.data()), status: 'Em andamento', durationWeeks: 2,
+        delayCategory: 'Chuva', delayJustification: '' } });
+      quickStage = await getDocFromServer(quickStage.ref);
+      assert.equal(quickStage.data().delayJustification, 'Atraso por chuva.'); assert.equal(quickStage.data().baselineDurationWeeks, 1);
+      await saveProjectStage({ ...await quickArgs(), moveTo: 'Em conferência' });
+      await assert.rejects(saveProjectStage({ ...await quickArgs(), moveTo: 'Concluída' }), /checklist/i);
+      quickStage = await getDocFromServer(quickStage.ref);
+      await saveProjectStage({ ...await quickArgs(), payload: { ...quickFields(quickStage.data()), status: 'Concluída',
+        standardChecklist: ['Acabamento aprovado', 'Local limpo'], checklistCompleted: ['Acabamento aprovado', 'Local limpo'] } });
+      quickStage = await getDocFromServer(quickStage.ref);
+      assert.equal(quickStage.data().status, 'Concluída'); assert.equal(quickStage.data().popReview, null);
+      assert.deepEqual(quickStage.data().standardChecklist, ['Acabamento aprovado', 'Local limpo']);
     } finally {
       await deleteAdmin(admin);
     }

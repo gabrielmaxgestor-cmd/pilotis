@@ -294,6 +294,32 @@ test('concluir etapa exige checklist publicado e registra 100% na Curva S', asyn
   assert.equal(rows('scheduleProgress')[0].progressPct, 100);
 });
 
+test('etapa rápida gera EAP, herda fase, confere sem POP e registra motivo pronto de chuva', async () => {
+  db.clear();
+  db.set('projects/site', { ...audit, name: 'Obra', startDate: today, status: 'Em execução', forecastEndDate: '', scheduleRevision: 1, scheduleStageIds: ['previous'] });
+  db.set('stages/previous', { ...audit, projectId: 'site', name: 'Pintura inicial', phase: 'Acabamento', wbsCode: '7.2', durationWeeks: 1,
+    startWeek: 0, baselineStartWeek: 0, baselineDurationWeeks: 1, budgetedCost: 0, dependsOn: [], checklistCompleted: [],
+    progressPct: 10, status: 'Em andamento', popId: '', delayCategory: '', delayJustification: '' });
+  const previous = row('stages', 'previous');
+  await service.saveProjectStage({ uid, actor, project: row('projects', 'site'), knownStages: [previous],
+    payload: replaceStage(previous, { wbsCode: '', phase: '', name: 'Pintura final', durationWeeks: 1, startWeek: 1, deliverable: '', status: 'A fazer' }) });
+  let created = rows('stages').find((item) => item.id !== 'previous');
+  assert.equal(created.wbsCode, '7.3'); assert.equal(created.phase, 'Acabamento'); assert.equal(created.deliverable, '');
+  assert.equal(created.standardChecklist.length, 3);
+  const args = () => ({ uid, actor, project: row('projects', 'site'), knownStages: rows('stages'), stageId: created.id });
+  await service.saveProjectStage({ ...args(), payload: replaceStage(created, { status: 'Em andamento', durationWeeks: 2, delayCategory: 'Chuva', delayJustification: '' }) });
+  created = row('stages', created.id);
+  assert.equal(created.delayJustification, 'Atraso por chuva.'); assert.equal(created.baselineDurationWeeks, 1);
+  await service.saveProjectStage({ ...args(), moveTo: 'Em conferência' });
+  await assert.rejects(service.saveProjectStage({ ...args(), moveTo: 'Concluída' }), /checklist/i);
+  created = row('stages', created.id);
+  const custom = ['Acabamento conferido', 'Ambiente limpo'];
+  await service.saveProjectStage({ ...args(), payload: replaceStage(created, { status: 'Concluída', standardChecklist: custom, checklistCompleted: custom }) });
+  assert.equal(row('stages', created.id).status, 'Concluída');
+  assert.equal(row('stages', created.id).popReview, null);
+  assert.deepEqual(row('stages', created.id).standardChecklist, custom);
+});
+
 test('obra integralmente paga na entrada encerra e gera garantia, DRE e pós-obra', async () => {
   db.clear();
   const { projectId } = await service.confirmQuoteAndGenerateProject(prepareQuote(100));

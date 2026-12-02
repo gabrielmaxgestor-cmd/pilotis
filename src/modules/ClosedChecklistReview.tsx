@@ -12,7 +12,7 @@ export function ClosedChecklistReview({ uid, data, projectId }: { uid: string; d
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const reviewOf = (row: ProjectStage) => linkedPopChecklist(row, data.pops.find((pop) => pop.id === row.popId));
-  const pending = data.stages.filter((row) => row.projectId === projectId && row.popId &&
+  const pending = data.stages.filter((row) => row.projectId === projectId && (row.popId || row.standardChecklist?.length) &&
     (!reviewOf(row) || reviewOf(row)!.acceptanceCriteria.some((item) => !(row.checklistCompleted || []).includes(item))));
   const review = stage && reviewOf(stage);
   return <div className="grid gap-2">

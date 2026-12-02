@@ -302,7 +302,7 @@ service cloud.firestore {
           'ownerUid', 'projectId', 'wbsCode', 'phase', 'deliverable', 'name', 'responsible', 'durationWeeks',
           'startWeek', 'baselineStartWeek', 'baselineDurationWeeks', 'baselineBudgetedCost', 'progressPct', 'completedDate', 'budgetedCost',
           'popId', 'dependsOn', 'isMilestone', 'status', 'materialExpectedDate', 'delayCategory',
-          'delayJustification', 'checklistCompleted', 'popReview', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
+          'delayJustification', 'checklistCompleted', 'standardChecklist', 'popReview', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
         ])
         && hasAuditFields(data)
         && isValidId(data.projectId)
@@ -328,6 +328,7 @@ service cloud.firestore {
         && (!('delayCategory' in data) || isValidStr(data.delayCategory, 60))
         && (!('delayJustification' in data) || isValidStr(data.delayJustification, 500))
         && (!('checklistCompleted' in data) || isValidStringList(data.checklistCompleted, 20, 200))
+        && (!('standardChecklist' in data) || (isValidStringList(data.standardChecklist, 20, 200) && data.standardChecklist.size() > 0))
         && (data.get('popReview', null) == null || (
           data.status == 'Concluída' && data.popReview is map
           && data.popReview.keys().hasOnly(['popId', 'version', 'acceptanceCriteria'])

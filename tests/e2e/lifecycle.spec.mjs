@@ -125,8 +125,8 @@ test('do login ao encerramento da obra e garantia', async ({ page, context }, in
       await expect(first).toContainText('POP · Proteção do local');
       await first.click();
       await dialog.getByLabel('Duração (semanas)').fill('2');
-      await dialog.getByLabel('Categoria do atraso').selectOption({ index: 1 });
-      await dialog.getByLabel('Justificativa do atraso').fill('Chuva impediu a mobilização por uma semana.');
+      await dialog.getByRole('button', { name: 'Chuva', exact: true }).click();
+      await dialog.getByLabel('Complemento da justificativa (opcional)').fill('Chuva impediu a mobilização por uma semana.');
       await dialog.getByRole('button', { name: 'Salvar etapa' }).click();
       await expect(dialog).toHaveCount(0);
       stage = (await rows('stages')).find((row) => row.name === stageNames[0]);

@@ -198,6 +198,7 @@ export interface ProjectStage extends AuditMeta {
   delayCategory: string;
   delayJustification: string;
   checklistCompleted: string[];
+  standardChecklist?: string[];
   popReview?: StagePopReview | null;
 }
 

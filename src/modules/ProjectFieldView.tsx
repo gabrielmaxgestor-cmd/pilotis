@@ -378,7 +378,7 @@ export function FieldStages({ uid, project, stages, pops, stageSchema, projects,
             <input type="date" className={input} value={material} onChange={(event) => setMaterial(event.target.value)} />
           </label>
           {!!review?.acceptanceCriteria.length && <fieldset className="grid gap-2 rounded-lg border border-[#E4E1DA] p-2">
-            <legend className="px-1 text-sm font-semibold">Checklist · {pop?.title || 'POP vinculado'} · {review.version}</legend>
+            <legend className="px-1 text-sm font-semibold">Checklist · {pop?.title || 'Padrão da etapa'} · {review.version}</legend>
             {review.acceptanceCriteria.map((item) => (
               <label key={item} className="flex min-h-9 items-center gap-2 text-sm">
                 <input type="checkbox" checked={checklist.includes(item)} disabled={editing?.status === 'Concluída'}
@@ -387,6 +387,7 @@ export function FieldStages({ uid, project, stages, pops, stageSchema, projects,
               </label>
             ))}
           </fieldset>}
+          {!editing?.popId && <p className="text-sm text-[#5B6472]">Use o checklist padrão para conferir. Você pode criar e vincular um POP depois.</p>}
           {editing?.popId && !review && <p className="text-sm text-[#704509]">Checklist do POP indisponível no aparelho.</p>}
           {waitingForMaterial && <p className="text-sm text-[#8A5200]">Etapa aguardando material do cliente. Confira os itens em atraso na aba Materiais do cliente.</p>}
           <ActingAs />

@@ -22,7 +22,7 @@ export function getClosureReview(project: Project, data: ClosureData, date: stri
   const installments = data.installments.filter((row) => row.projectId === project.id);
   const entries = data.transactions.filter((row) => row.projectId === project.id && canCountOn(row.date, date));
   const documents = data.complianceItems.filter((row) => row.projectId === project.id && row.kind === 'Documento de obra');
-  const quality = stages.filter((stage) => stage.popId).filter((stage) => {
+  const quality = stages.filter((stage) => stage.popId || stage.standardChecklist?.length).filter((stage) => {
     const pop = data.pops.find((row) => row.id === stage.popId);
     const review = linkedPopChecklist(stage, pop);
     return !review || review.acceptanceCriteria.some((item) => !(stage.checklistCompleted ?? []).includes(item));
