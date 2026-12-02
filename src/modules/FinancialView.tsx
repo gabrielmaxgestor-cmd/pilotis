@@ -1,4 +1,22 @@
+import { useActor } from '../hooks/useActor';
+import { useFinancialDefaults } from '../hooks/useFinancialDefaults';
+import { QuickTransactionDialog } from './financial/QuickTransactionDialog';
+import { FinancialBatchBar, type SettlementChoice } from './financial/FinancialBatchBar';
+import { MAX_CASH_WARNING_MONTHS } from '../domain/cashWarnings';
+import { InvoiceReceiptActions, InvoiceReceiptDialog } from '../components/ui/InvoiceReceiptDialog';
+import { getInvoiceReceipts, pendingInvoiceReceipts, sumPendingInvoices, type InvoiceReceipt } from '../domain/complianceWorkflows';
+import { AccountingPackageView } from './financial/AccountingPackageView';
+import { installmentWhatsAppContext } from '../domain/whatsapp';
+import { formatTimestampBR } from '../domain/formatters';
+import { WhatsAppShortcut } from '../components/ui/WhatsAppShortcut';
 import { useEffect, useMemo, useState } from 'react';
+import { ListToolbar, SortHeading, useListFilters } from '../components/ui/ListFilters';
+import { useViewParam, useViewTab } from '../hooks/useViewUrl';
+import type { ListSchema } from '../domain/listQuery';
+import { useToast } from '../components/ui/Toast';
+import { canReverseMovement, effectiveTransactions, ledgerSignedAmount } from '../domain/recordLifecycle';
+import { projectDreRows } from '../domain/financialCharts';
+import { CashFlowChart, ExpenseCompositionChart, ProjectDreChart } from './financial/FinancialCharts';
 import { DataList } from '../components/ui/DataList';
 import { CompanyPdfHeader } from '../components/ui/CompanyPdfHeader';
 import {
@@ -8,7 +26,7 @@ import {
   Modal,
   PageHeader,
   ProgressBar,
-  RegisteredBySelect,
+  ActingAs,
   SegmentedControl,
   StatusBadge,
   Tabs,
@@ -19,7 +37,7 @@ import {
   addMonthsISO,
   calcularDreEmpresa,
   calculateInstallmentProgress,
-  calcularDreObra,
+  calcularDreAtualObra,
   calcularPrevisaoCaixa,
   calcularResumoDividas,
   calcularResumoFinanceiroPeriodo,
@@ -33,6 +51,7 @@ import {
   formatPercentBR,
   formatShortDateBR,
   getContractCostBudget,
+  isValidISODate,
   monthKey,
   parseBankStatement,
   resolverStatusDivida,
@@ -49,12 +68,15 @@ import {
   createRecord,
   importBankStatement,
   recordFinancialTransaction,
+  reverseFinancialMovement,
+  undoInstallmentReceipt,
   settleFinancialTransaction,
   markInstallmentReceived,
+  correctInstallmentReceipt,
+  type FinancialSettlementTarget,
   updateRecord,
 } from '../services/pilotisService';
 import type {
-  ActorRole,
   Debt,
   DebtStatus,
   DebtType,
@@ -66,6 +88,45 @@ import type {
   TransactionStatus,
 } from '../types/pilotis';
 
+type ReversalTarget = { id: string; title: string; kind: 'transaction' | 'installment' };
+
+function ReversalDialog({ uid, target, onClose }: { uid: string; target: ReversalTarget; onClose: () => void }) {
+  const { showToast } = useToast();
+  const [reason, setReason] = useState('');
+  const actor = useActor();
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const receipt = target.kind === 'installment';
+  const action = receipt ? 'Desfazer recebimento' : 'Estornar';
+  return <Modal open onClose={onClose} title={action + ' · ' + target.title}>
+    <form className="grid gap-3" onSubmit={async (event) => {
+      event.preventDefault();
+      if (saving) return;
+      setSaving(true); setError('');
+      try {
+        if (receipt) await undoInstallmentReceipt(uid, actor, target.id, reason);
+        else await reverseFinancialMovement(uid, actor, target.id, reason);
+        onClose();
+        showToast({ tone: 'success', title: receipt ? 'Recebimento desfeito.' : 'Estorno registrado.' });
+      } catch (error) {
+        setError(error instanceof Error ? error.message : 'Não foi possível concluir a operação.');
+      } finally {
+        setSaving(false);
+      }
+    }}>
+      <label className="grid gap-1 text-sm font-semibold">Motivo
+        <textarea rows={3} maxLength={200} required value={reason} onChange={(event) => setReason(event.target.value)}
+          className="rounded-lg border border-[#E4E1DA] px-3 py-2 font-normal" />
+      </label>
+      <ActingAs />
+      {error && <p role="alert" className="text-sm text-[#B42318]">{error}</p>}
+      <button type="submit" disabled={saving || !reason.trim()} className="justify-self-end rounded-lg bg-[#1F3A5F] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
+        {saving ? 'Registrando…' : action}
+      </button>
+    </form>
+  </Modal>;
+}
+
 const formatDateBR = (val: string | null | undefined) => domainFormatDateBR(val, '—');
 
 const FIN_TABS = [
@@ -75,6 +136,7 @@ const FIN_TABS = [
   'Fluxo de caixa',
   'Dívidas e crédito',
   'DRE por obra',
+  'Pacote para o contador',
 ];
 
 const EXPENSE_CATEGORIES = [
@@ -121,6 +183,7 @@ export function FinancialView({
   initialTab,
   externalNewTxOpen,
   onCloseExternalNewTx,
+  accountingLoadState,
 }: {
   uid: string;
   data: PilotisDataState;
@@ -128,14 +191,40 @@ export function FinancialView({
   initialTab?: string;
   externalNewTxOpen?: boolean;
   onCloseExternalNewTx?: () => void;
+  accountingLoadState?: 'loading' | 'failed' | 'ready';
 }) {
-  const [tab, setTab] = useState(initialTab && FIN_TABS.includes(initialTab) ? initialTab : 'Visão geral');
-
+  const [tab, setTab] = useViewTab('financial', FIN_TABS, initialTab);
+  const { defaults, remember, history } = useFinancialDefaults(uid, data);
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [batchSelection, setBatchSelection] = useState<FinancialSettlementTarget[]>([]);
+  const [quickReceiving, setQuickReceiving] = useState(false);
+  const { showToast } = useToast();
   useEffect(() => {
-    if (initialTab && FIN_TABS.includes(initialTab)) {
-      setTab(initialTab);
-    }
-  }, [initialTab]);
+    const shortcut = (event: KeyboardEvent) => {
+      if (event.altKey && event.key.toLowerCase() === 'l') {
+        event.preventDefault(); setQuickOpen(true);
+      }
+    };
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  }, []);
+  useEffect(() => { setBatchSelection([]); }, [tab]);
+  const [recordId, setRecordId] = useViewParam('registro');
+  const [cashMonth] = useViewParam('financial.caixaMes');
+  const selectedRecord = data.transactions.find((row) => row.id === recordId);
+  const linkedInstallment = !selectedRecord && tab === 'A receber' ? data.installments.find((row) => row.id === recordId) : undefined;
+  const linkedDebt = !selectedRecord && tab === 'Dívidas e crédito' ? data.debts.find((row) => row.id === recordId) : undefined;
+  const selectedInstallment = selectedRecord && data.installments.find((row) =>
+    row.status === 'Recebida' && (row.transactionId === selectedRecord.id || row.id === selectedRecord.installmentId));
+  const [receiptInvoice, setReceiptInvoice] = useState<InvoiceReceipt | null>(null);
+  const invoices = useMemo(() => getInvoiceReceipts(data.transactions, data.installments), [data.transactions, data.installments]);
+  const invoiceByParcel = new Map(invoices.flatMap((row) => row.target.installmentId ? [[row.target.installmentId, row] as const] : []));
+  const invoiceByTransaction = new Map(invoices.flatMap((row) => row.target.transactionId ? [[row.target.transactionId, row] as const] : []));
+  const receivedWithoutInvoice = invoices.length ? sumPendingInvoices(pendingInvoiceReceipts(invoices)) : null;
+  const invoiceActions = (receipt?: InvoiceReceipt) => receipt && <InvoiceReceiptActions uid={uid} receipt={receipt}
+    issuer={data.settings?.invoiceIssuerUrl} onEdit={() => setReceiptInvoice(receipt)} />;
+  const [reversalTarget, setReversalTarget] = useState<ReversalTarget | null>(null);
+  const [visibleTransactions, setVisibleTransactions] = useState(15);
 
   useEffect(() => {
     if (initialTab !== 'Simulador' || tab !== 'Visão geral') return;
@@ -144,12 +233,24 @@ export function FinancialView({
     simulator?.focus({ preventScroll: true });
   }, [initialTab, tab]);
 
-  const [receivableFilter, setReceivableFilter] = useState('A vencer');
-  const [payableFilter, setPayableFilter] = useState('A vencer');
   const [selectedDreProjectId, setSelectedDreProjectId] = useState<string>('');
 
   // DRE da empresa (período)
   const todayStr = planningTodayISO();
+  const clientById = useMemo(() => new Map(data.clients.map((client) => [client.id, client])), [data.clients]);
+  const projectsById = useMemo(() => new Map(data.projects.map((project) => [project.id, project])), [data.projects]);
+
+  function renderInstallmentReminder(row: Installment) {
+    const context = installmentWhatsAppContext(row, todayStr);
+    const project = projectsById.get(row.projectId);
+    return <>
+      {context && project && <WhatsAppShortcut uid={uid} client={clientById.get(row.clientId)}
+        templates={data.settings?.whatsappTemplates} label="Lembrete pelo WhatsApp"
+        target={{ model: context.model, projectId: row.projectId, sourceId: row.id }}
+        values={{ ...context.values, obra: project.name }} />}
+      {row.reminderSentAt ? <p className="text-xs text-[#424D5D]">Lembrete enviado em {formatTimestampBR(row.reminderSentAt)}</p> : null}
+    </>;
+  }
   const [drePeriodStart, setDrePeriodStart] = useState(`${monthKey(todayStr)}-01`);
   const [drePeriodEnd, setDrePeriodEnd] = useState(addDaysISO(addMonthsISO(`${monthKey(todayStr)}-01`, 1), -1));
 
@@ -161,6 +262,13 @@ export function FinancialView({
   // New Transaction Modal state
   const [txModalOpen, setTxModalOpen] = useState(false);
   const isTxOpen = txModalOpen || Boolean(externalNewTxOpen);
+  useEffect(() => {
+    if (!isTxOpen) return;
+    setTxDate(todayISO());
+    setTxPaymentMethod(defaults.paymentMethod || '');
+    setTxProjectId(defaults.projectId || '');
+    setLoanCreditor(defaults.creditor || '');
+  }, [isTxOpen]);
   const [txKind, setTxKind] = useState<TransactionKind>('income');
   const [txDesc, setTxDesc] = useState('');
   const [txAmount, setTxAmount] = useState('');
@@ -176,7 +284,7 @@ export function FinancialView({
   const [loanCreditor, setLoanCreditor] = useState('');
   const [loanInstallments, setLoanInstallments] = useState('');
   const [loanNextDue, setLoanNextDue] = useState('');
-  const [txActor, setTxActor] = useState<ActorRole>('Sócio');
+  const txActor = useActor();
   const [txSaving, setTxSaving] = useState(false);
   const [txSubmitError, setTxSubmitError] = useState<string | null>(null);
 
@@ -191,13 +299,13 @@ export function FinancialView({
   const [editingDebt, setEditingDebt] = useState<Debt | null>(null);
   const [debtError, setDebtError] = useState<string | null>(null);
   const [debtStatus, setDebtStatus] = useState<DebtStatus>('Em dia');
-  const [debtActor, setDebtActor] = useState<ActorRole>('Sócio');
+  const debtActor = useActor();
   const [debtSaving, setDebtSaving] = useState(false);
 
   // Import Statement Modal state (OFX / CSV with assisted reconciliation from src/domain)
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [importRows, setImportRows] = useState<ExtratoLinhaConciliada[]>([]);
-  const [importActor, setImportActor] = useState<ActorRole>('Sócio');
+  const importActor = useActor();
   const [invalidStatementRows, setInvalidStatementRows] = useState(0);
   const [importError, setImportError] = useState<string | null>(null);
   const [importSaving, setImportSaving] = useState(false);
@@ -206,20 +314,28 @@ export function FinancialView({
   const [receivingInstallment, setReceivingInstallment] = useState<Installment | null>(null);
   const [receivingDate, setReceivingDate] = useState(todayISO());
   const [receivingMethod, setReceivingMethod] = useState('');
-  const [receivingActor, setReceivingActor] = useState<ActorRole>('Sócio');
+  const [receivingAmount, setReceivingAmount] = useState('');
+  const receivingActor = useActor();
   const [receivingSaving, setReceivingSaving] = useState(false);
   const [receivingError, setReceivingError] = useState<string | null>(null);
 
   // Confirm Pay / Receive Standalone Transaction Modal state
   const [settlingTx, setSettlingTx] = useState<FinancialTransaction | null>(null);
   const [settlingDate, setSettlingDate] = useState(todayISO());
-  const [settlingActor, setSettlingActor] = useState<ActorRole>('Sócio');
+  const settlingActor = useActor();
   const [settlingSaving, setSettlingSaving] = useState(false);
   const [settlingError, setSettlingError] = useState<string | null>(null);
 
+  function openSettlement(transaction: FinancialTransaction) {
+    setSettlingTx(transaction);
+    setSettlingDate(todayStr);
+
+    setSettlingError(null);
+  }
+
   // Confirm Settle Debt Modal state
   const [settlingDebt, setSettlingDebt] = useState<Debt | null>(null);
-  const [settlingDebtActor, setSettlingDebtActor] = useState<ActorRole>('Sócio');
+  const settlingDebtActor = useActor();
   const [settlingDebtSaving, setSettlingDebtSaving] = useState(false);
 
   const parcelaIdsSet = useMemo(
@@ -250,11 +366,17 @@ export function FinancialView({
     () => calcularResumoFinanceiroPeriodo(data, todayStr),
     [data, todayStr],
   );
+  const cashMonthOffset = tab === 'Fluxo de caixa' && isValidISODate(cashMonth + '-01')
+    ? (Number(cashMonth.slice(0, 4)) - Number(todayStr.slice(0, 4))) * 12 +
+      Number(cashMonth.slice(5, 7)) - Number(todayStr.slice(5, 7))
+    : -1;
+  const forecastMonths = cashMonthOffset <= MAX_CASH_WARNING_MONTHS ? Math.max(5, cashMonthOffset + 1) : 5;
   const cashForecast = useMemo(
-    () => calcularPrevisaoCaixa(data, 5, todayStr),
-    [data, todayStr],
+    () => calcularPrevisaoCaixa(data, forecastMonths, todayStr),
+    [data, forecastMonths, todayStr],
   );
   const projection = cashForecast.meses;
+  const linkedCashMonth = cashMonthOffset >= 0 ? projection[cashMonthOffset] : undefined;
   const debtSummary = useMemo(() => calcularResumoDividas(data.debts), [data.debts]);
   const payrollSummary = useMemo(
     () => calcularResumoFolhaEquipe(data.employees, data.settings, todayStr),
@@ -287,6 +409,7 @@ export function FinancialView({
 
   async function handleSaveTransaction(e: React.FormEvent) {
     e.preventDefault();
+    if (txSaving) return;
     if (formRulesErrorCount > 0) return;
     if (txValidation.erroValorOuDescricao) {
       setTxSubmitError(txValidation.erroValorOuDescricao);
@@ -335,7 +458,7 @@ export function FinancialView({
           isForecast: finalKind === 'loan' ? false : txIsForecast,
           status,
           invoiceStatus: finalKind === 'loan' ? 'Não se aplica' : txInvoiceStatus,
-          paymentMethod: clampStr(txPaymentMethod, 60),
+          paymentMethod: clampStr(txPaymentMethod.trim() || defaults.paymentMethod || '', 60),
           receiptRef: clampStr(txReceiptRef, 160),
           installmentLabel: '',
           quoteId: '',
@@ -351,6 +474,8 @@ export function FinancialView({
         } : undefined,
       );
 
+      remember({ paymentMethod: txPaymentMethod.trim() || defaults.paymentMethod, projectId: txProjectId,
+        ...(finalKind === 'loan' ? { creditor: loanCreditor } : {}) });
       setTxDesc('');
       setTxAmount('');
       setTxProjectId('');
@@ -407,7 +532,7 @@ export function FinancialView({
   function openDebtModal(debt?: Debt) {
     setEditingDebt(debt ?? null);
     setDebtError(null);
-    setDebtCreditor(debt?.creditor ?? '');
+    setDebtCreditor(debt?.creditor ?? defaults.creditor ?? '');
     setDebtType(debt?.debtType ?? 'Empréstimo bancário');
     setDebtBalance(String(debt?.principalBalance ?? ''));
     setDebtMonthlyCost(String(debt?.monthlyCost ?? ''));
@@ -438,6 +563,7 @@ export function FinancialView({
       } else {
         await createRecord('debts', uid, debtActor, { ...payload, notes: '' }, 'Nova dívida: ' + payload.creditor);
       }
+      remember({ creditor: payload.creditor });
       setDebtModalOpen(false);
     } catch (err) {
       setDebtError(err instanceof Error ? err.message : 'Erro ao salvar dívida.');
@@ -562,77 +688,101 @@ export function FinancialView({
       })
     : null;
 
-  // A receber filtering
-  const installmentsSorted = useMemo(
-    () =>
-      [...data.installments].sort(
-        (a, b) => a.dueDate.localeCompare(b.dueDate) || a.number - b.number,
-      ),
-    [data.installments],
-  );
-
-  const installmentsFiltered = installmentsSorted.filter((inst) => {
-    const resolved = resolverStatusParcela(
-      { status: inst.status, vencimento: inst.dueDate },
-      todayStr,
-    );
-    if (receivableFilter === 'Todas') return true;
-    if (receivableFilter === 'Pagas') return resolved === 'Recebida';
-    if (receivableFilter === 'Em atraso') return resolved === 'Em atraso';
-    return resolved === 'A vencer';
+  const centers = [{ id: 'Empresa', name: 'Empresa' }, ...data.projects];
+  function txStatus(row: FinancialTransaction) {
+    return resolverStatusLancamento({
+      tipo: row.entryKind === 'income' ? 'receita' : row.entryKind === 'loan' ? 'emprestimo' : 'despesa',
+      status: row.status, previsto: row.isForecast, data: row.date, vencimento: row.dueDate || row.date,
+    }, todayStr);
+  }
+  const txDateKey = (row: FinancialTransaction) => row.dueDate || row.date;
+  const txSchema: ListSchema<FinancialTransaction> = {
+    text: (row) => [row.description, row.projectName, row.category, row.receiptRef, row.id],
+    status: txStatus, projects: (row) => row.projectId, dates: txDateKey,
+    columns: [
+      { key: 'date', label: 'Data', value: txDateKey },
+      { key: 'description', label: 'Descrição', value: (row) => row.description },
+      { key: 'center', label: 'Obra / centro', value: (row) => row.projectName || row.projectId },
+      { key: 'category', label: 'Categoria', value: (row) => row.category },
+      { key: 'invoice', label: 'Nota fiscal', value: (row) => row.invoiceStatus },
+      { key: 'receipt', label: 'Comprovante', value: (row) => row.receiptFile?.name || row.receiptRef },
+      { key: 'amount', label: 'Valor', value: (row) => row.amount },
+      { key: 'status', label: 'Situação', value: txStatus },
+    ],
+  };
+  const transactions = useListFilters('lancamentos', transactionsSorted, txSchema);
+  const installmentsSorted = useMemo(() => [...data.installments].sort(
+    (a, b) => a.dueDate.localeCompare(b.dueDate) || a.number - b.number), [data.installments]);
+  const installmentStatus = (row: Installment) => {
+    const status = resolverStatusParcela({ status: row.status, vencimento: row.dueDate }, todayStr);
+    return status === 'Recebida' ? 'Recebido' : status;
+  };
+  const installments = useListFilters('receber', installmentsSorted, {
+    text: (row) => [row.projectName, row.clientName, row.label, row.id],
+    status: installmentStatus, projects: (row) => row.projectId, dates: (row) => row.dueDate,
+    columns: [
+      { key: 'center', label: 'Obra · cliente', value: (row) => [row.projectName, row.clientName].filter(Boolean).join(' · ') },
+      { key: 'description', label: 'Parcela / descrição', value: (row) => row.number },
+      { key: 'date', label: 'Vencimento', value: (row) => row.dueDate },
+      { key: 'amount', label: 'Valor', value: (row) => row.amount },
+      { key: 'invoice', label: 'Nota fiscal', value: (row) => row.invoiceStatus },
+      { key: 'status', label: 'Situação', value: installmentStatus },
+      { key: 'receipt', label: 'Recebimento', value: (row) => row.receivedDate },
+    ],
   });
+  const manualReceivables = useListFilters('receber', effectiveTransactions(transactionsSorted).filter((row) =>
+    row.entryKind === 'income' && !row.installmentId), txSchema);
+  const payables = useListFilters('pagar', effectiveTransactions(transactionsSorted).filter((row) => row.entryKind === 'expense'),
+    { ...txSchema, columns: txSchema.columns.filter(({ key }) => key !== 'receipt' && key !== 'invoice') });
+  const installmentsFiltered = installments.rows;
+  const manualReceivablesFiltered = manualReceivables.rows;
+  const payablesFiltered = payables.rows;
 
-  const receivablesAll = transactionsSorted.filter((t) => t.entryKind === 'income');
-  const manualReceivablesAll = receivablesAll.filter((t) => !t.installmentId);
-  const manualReceivablesFiltered = manualReceivablesAll.filter((t) => {
-    const resolved = resolverStatusLancamento(
-      {
-        tipo: 'receita',
-        status: t.status,
-        previsto: t.isForecast,
-        vencimento: t.dueDate || t.date,
-        data: t.date,
-      },
-      todayStr,
-    );
-    if (receivableFilter === 'Todas') return true;
-    if (receivableFilter === 'Pagas') return resolved === 'Recebido';
-    if (receivableFilter === 'Em atraso') return resolved === 'Em atraso';
-    return resolved === 'A vencer';
-  });
+  function openInstallmentReceipt(row: Installment) {
+    setReceivingInstallment(row);
+    setReceivingAmount(String(row.amount));
+    setReceivingDate(row.status === 'Recebida' ? row.receivedDate || todayStr : todayStr);
+    setReceivingMethod(data.transactions.find((item) => item.id === row.transactionId)?.paymentMethod || defaults.paymentMethod || '');
 
-  // A pagar filtering & overdue tax highlighting
-  const payablesAll = transactionsSorted.filter((t) => t.entryKind === 'expense');
+    setReceivingError(null);
+  }
 
-  const payablesFiltered = payablesAll.filter((t) => {
-    const resolved = resolverStatusLancamento(
-      {
-        tipo: 'despesa',
-        status: t.status,
-        previsto: t.isForecast,
-        vencimento: t.dueDate || t.date,
-        data: t.date,
-      },
-      todayStr,
-    );
-    if (payableFilter === 'Todas') return true;
-    if (payableFilter === 'Pagas') return resolved === 'Pago';
-    if (payableFilter === 'Em atraso') return resolved === 'Em atraso';
-    return resolved === 'A vencer';
-  });
+  async function receiveToday(row: Installment) {
+    if (quickReceiving) return;
+    if (!defaults.paymentMethod) { openInstallmentReceipt(row); return; }
+    setQuickReceiving(true);
+    try {
+      await markInstallmentReceived(uid, receivingActor, row, planningTodayISO(), defaults.paymentMethod);
+      remember({ paymentMethod: defaults.paymentMethod });
+      showToast({ tone: 'success', title: 'Parcela recebida hoje.' });
+    } catch (failure) { showToast({ tone: 'danger', title: failure instanceof Error ? failure.message : 'Não foi possível receber.' }); }
+    finally { setQuickReceiving(false); }
+  }
+  const batchChoices: SettlementChoice[] = tab === 'A receber'
+    ? [...installmentsFiltered.filter((row) => row.status !== 'Recebida').map((row) => ({ kind: 'installment' as const, id: row.id, label: row.label + ' · ' + row.projectName, amount: row.amount })),
+      ...manualReceivablesFiltered.filter((row) => row.isForecast).map((row) => ({ kind: 'transaction' as const, id: row.id, label: row.description, amount: row.amount }))]
+    : payablesFiltered.filter((row) => row.isForecast).map((row) => ({ kind: 'transaction' as const, id: row.id, label: row.description, amount: row.amount }));
+  function selectionBox(kind: FinancialSettlementTarget['kind'], id: string, label: string) {
+    const checked = batchSelection.some((row) => row.kind === kind && row.id === id);
+    return <input type="checkbox" aria-label={'Selecionar ' + label} checked={checked}
+      disabled={!checked && batchSelection.length >= 10} onClick={(event) => event.stopPropagation()}
+      onChange={(event) => setBatchSelection((rows) => event.target.checked ? [...rows, { kind, id }] : rows.filter((row) => row.kind !== kind || row.id !== id))} />;
+  }
 
-  // DRE por obra & DRE da empresa via src/domain/dre.ts
   const activeDreProject =
     data.projects.find((p) => p.id === selectedDreProjectId) || data.projects[0] || null;
+  const dreCorrected = data.transactions.some((row) => row.projectId === activeDreProject?.id && row.status === 'Estornado' && !row.isForecast);
   const consolidatedDre = data.projectClosures?.find((row) => row.projectId === activeDreProject?.id);
   const activeDre = useMemo(
-    () => consolidatedDre?.dre ?? (activeDreProject ? calcularDreObra(activeDreProject, data.transactions, data.stages) : null),
-    [consolidatedDre, activeDreProject, data.transactions, data.stages],
+    () => activeDreProject ? calcularDreAtualObra(activeDreProject, data) : null,
+    [activeDreProject, data],
   );
 
   const hasActiveCostBudget = Boolean(activeDreProject && (
     getContractCostBudget(activeDreProject) !== null || (activeDre?.custosTotais.orcado ?? 0) > 0
   ));
+
+  const dreRows = activeDre ? projectDreRows(activeDre, hasActiveCostBudget) : [];
 
   const companyDre = useMemo(
     () => calcularDreEmpresa(data, drePeriodStart, drePeriodEnd),
@@ -640,6 +790,7 @@ export function FinancialView({
   );
   const companyDreCategories = Object.entries(companyDre.despesasPorCategoria);
   const companyDreHasData =
+    companyDre.possuiRealizado ||
     companyDre.receitas.orcado > 0 ||
     companyDre.receitas.realizado > 0 ||
     companyDreCategories.length > 0;
@@ -652,6 +803,8 @@ export function FinancialView({
         companyEmail={companyEmail}
         actions={
           <>
+            <button type="button" onClick={() => setQuickOpen(true)} title="Alt+L" aria-keyshortcuts="Alt+L"
+              className="rounded-lg bg-[#1F3A5F] px-4 py-2.5 text-sm font-semibold text-white">Lançamento rápido</button>
             <button
               type="button"
               onClick={() => setImportModalOpen(true)}
@@ -671,6 +824,14 @@ export function FinancialView({
       />
 
       <Tabs items={FIN_TABS} active={tab} onChange={setTab} />
+      {tab === 'Pacote para o contador' && <AccountingPackageView uid={uid} data={data} loadState={accountingLoadState} />}
+      {tab === 'Visão geral' && <ListToolbar label="lançamentos" list={transactions} projects={centers} />}
+      {tab === 'A receber' && <ListToolbar label="recebimentos" list={{
+        ...installments, statuses: [...new Set([...installments.statuses, ...manualReceivables.statuses])],
+      }} projects={centers} />}
+      {tab === 'A pagar' && <ListToolbar label="contas a pagar" list={payables} projects={centers} />}
+      {(tab === 'A receber' || tab === 'A pagar') && <FinancialBatchBar key={tab} uid={uid} choices={batchChoices}
+        selected={batchSelection} onChange={setBatchSelection} method={defaults.paymentMethod || ''} remember={(paymentMethod) => remember({ paymentMethod })} />}
 
       {tab === 'Visão geral' && (
         <>
@@ -701,18 +862,14 @@ export function FinancialView({
             />
             <KpiCard
               label="Receita sem nota emitida"
-              value={
-                periodSummary.possuiReceitasComNf
-                  ? formatBRL(periodSummary.receitaSemNota)
-                  : 'Sem dados'
-              }
+              value={formatBRL(receivedWithoutInvoice)}
               subtext="Sincronizado com Conformidade"
-              isEmpty={!periodSummary.possuiReceitasComNf}
+              isEmpty={receivedWithoutInvoice === null}
             />
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-            <section className="lg:col-span-2 bg-white border border-[#E4E1DA] rounded-xl p-5 flex flex-col gap-4">
+            <section className="min-w-0 lg:col-span-2 bg-white border border-[#E4E1DA] rounded-xl p-5 flex flex-col gap-4">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <h2 className="text-base font-semibold text-[#14181F]">Fluxo de caixa mensal</h2>
                 <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -726,23 +883,7 @@ export function FinancialView({
                 </div>
               </div>
 
-              {projection.length === 0 ? (
-                <p className="text-sm text-[#5B6472] py-10 text-center">
-                  Sem dados suficientes para exibir o fluxo mensal.
-                </p>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
-                  {projection.map((row) => (
-                    <div key={row.mesKey} className="rounded-lg border border-[#E4E1DA] p-2.5">
-                      <strong className="text-sm">{row.rotulo}</strong>
-                      <span className="block text-xs text-[#5B6472]">Saldo projetado</span>
-                      <span className={row.negativo ? 'text-sm font-semibold text-[#B42318]' : 'text-sm font-semibold'}>
-                        {formatBRL(row.saldoProjetado)}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
+              <CashFlowChart forecast={cashForecast} />
             </section>
 
             <section id="financial-commercial-simulator" tabIndex={-1} aria-label="Simulador de condições comerciais" className="bg-white border border-[#E4E1DA] rounded-xl p-5 flex flex-col gap-3">
@@ -810,15 +951,19 @@ export function FinancialView({
             </section>
           </div>
 
+          <section className="min-w-0 rounded-xl border border-[#E4E1DA] bg-white p-5">
+            <ExpenseCompositionChart composition={periodSummary.composicaoDespesas} period={formatMonthLabelBR(monthKey(todayStr))} />
+          </section>
+
           <section className="bg-white border border-[#E4E1DA] rounded-xl p-5 flex flex-col gap-4">
             <div className="flex items-center justify-between">
               <h2 className="text-base font-semibold text-[#14181F]">Lançamentos recentes</h2>
-              <span className="text-xs text-[#5B6472]">{transactionsSorted.length} registro(s)</span>
+              <span className="text-xs text-[#5B6472]">{transactions.rows.length} registro(s)</span>
             </div>
 
-            {transactionsSorted.length === 0 ? (
+            {transactions.rows.length === 0 ? (
               <EmptySection
-                title="Nenhum lançamento financeiro cadastrado"
+                title={transactionsSorted.length ? 'Nenhum lançamento neste filtro' : 'Nenhum lançamento financeiro cadastrado'}
                 description="Registre o primeiro lançamento ou importe seu extrato/planilha para calcular saldos e projeções."
                 actionLabel="Novo lançamento"
                 onAction={() => setTxModalOpen(true)}
@@ -829,18 +974,18 @@ export function FinancialView({
                   <table className="w-full border-collapse">
                     <thead>
                       <tr className="bg-[#F0EEE9] text-left text-xs font-semibold text-[#5B6472]">
-                        <th className="py-2.5 px-3 rounded-l-lg">Data</th>
-                        <th className="py-2.5 px-3">Descrição</th>
-                        <th className="py-2.5 px-3">Obra / centro</th>
-                        <th className="py-2.5 px-3">Categoria</th>
-                        <th className="py-2.5 px-3">Nota fiscal</th>
-                        <th className="py-2.5 px-3">Comprovante</th>
-                        <th className="py-2.5 px-3 text-right">Valor</th>
-                        <th className="py-2.5 px-3 rounded-r-lg">Status</th>
+                        <SortHeading column="date" label="Data" sort={transactions.sort} className="py-2.5 px-3 rounded-l-lg" />
+                        <SortHeading column="description" label="Descrição" sort={transactions.sort} className="py-2.5 px-3" />
+                        <SortHeading column="center" label="Obra / centro" sort={transactions.sort} className="py-2.5 px-3" />
+                        <SortHeading column="category" label="Categoria" sort={transactions.sort} className="py-2.5 px-3" />
+                        <SortHeading column="invoice" label="Nota fiscal" sort={transactions.sort} className="py-2.5 px-3" />
+                        <SortHeading column="receipt" label="Comprovante" sort={transactions.sort} className="py-2.5 px-3" />
+                        <SortHeading column="amount" label="Valor" sort={transactions.sort} className="py-2.5 px-3 text-right" />
+                        <SortHeading column="status" label="Status" sort={transactions.sort} className="py-2.5 px-3 rounded-r-lg" />
                       </tr>
                     </thead>
                     <tbody>
-                      {transactionsSorted.slice(0, 15).map((tx) => (
+                      {transactions.rows.slice(0, visibleTransactions).map((tx) => (
                         <tr
                           key={tx.id}
                           className="border-b border-[#E4E1DA] text-[13px] hover:bg-[#F6F5F2]/60"
@@ -848,7 +993,7 @@ export function FinancialView({
                           <td className="py-3 px-3 text-[#14181F] font-medium tabular-nums">
                             {formatShortDateBR(tx.dueDate || tx.date)}
                           </td>
-                          <td className="py-3 px-3 text-[#14181F]">{tx.description}</td>
+                          <td className="py-3 px-3 text-[#14181F]"><button type="button" className="min-w-0 break-words text-left font-semibold text-[#1F3A5F] underline" onClick={() => setRecordId(tx.id, { push: true })}>{tx.description}</button></td>
                           <td className="py-3 px-3 text-[#5B6472]">
                             {tx.projectName || tx.projectId}
                           </td>
@@ -872,8 +1017,7 @@ export function FinancialView({
                             )}
                           </td>
                           <td className="py-3 px-3 text-right font-semibold text-[#14181F] tabular-nums">
-                            {tx.entryKind === 'expense' ? '− ' : ''}
-                            {formatBRL(tx.amount)}
+                            {formatBRL(ledgerSignedAmount(tx))}
                           </td>
                           <td className="py-3 px-3">
                             <StatusBadge
@@ -901,13 +1045,13 @@ export function FinancialView({
                 </div>
 
                 <div className="md:hidden flex flex-col gap-2.5">
-                  {transactionsSorted.slice(0, 12).map((tx) => (
+                  {transactions.rows.slice(0, visibleTransactions).map((tx) => (
                     <div
                       key={tx.id}
                       className="border border-[#E4E1DA] rounded-xl p-3.5 flex flex-col gap-1.5"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <strong className="text-sm text-[#14181F] truncate">{tx.description}</strong>
+                        <button type="button" className="min-w-0 break-words text-left font-semibold text-[#1F3A5F] underline" onClick={() => setRecordId(tx.id, { push: true })}>{tx.description}</button>
                         <StatusBadge
                           label={resolverStatusLancamento(
                             {
@@ -931,8 +1075,7 @@ export function FinancialView({
                           {formatDateBR(tx.dueDate || tx.date)} · {tx.projectName || tx.projectId}
                         </span>
                         <strong className="text-sm text-[#14181F] tabular-nums">
-                          {tx.entryKind === 'expense' ? '− ' : ''}
-                          {formatBRL(tx.amount)}
+                          {formatBRL(ledgerSignedAmount(tx))}
                         </strong>
                       </div>
                       {tx.invoiceStatus && tx.invoiceStatus !== 'Não se aplica' && (
@@ -949,6 +1092,9 @@ export function FinancialView({
                 </div>
               </>
             )}
+            {transactions.rows.length > visibleTransactions && <button type="button"
+              className="self-start rounded-lg border border-[#E4E1DA] px-3 py-2 text-sm font-semibold text-[#1F3A5F]"
+              onClick={() => setVisibleTransactions((current) => current + 15)}>Mostrar mais lançamentos</button>}
           </section>
         </>
       )}
@@ -988,13 +1134,9 @@ export function FinancialView({
             />
             <KpiCard
               label="Sem nota emitida"
-              value={
-                periodSummary.possuiReceitasComNf
-                  ? formatBRL(periodSummary.receitaSemNota)
-                  : 'Sem dados'
-              }
+              value={formatBRL(receivedWithoutInvoice)}
               subtext="Recebimentos sem NF"
-              isEmpty={!periodSummary.possuiReceitasComNf}
+              isEmpty={receivedWithoutInvoice === null}
             />
           </div>
 
@@ -1009,11 +1151,7 @@ export function FinancialView({
                     Entrada e parcelas geradas na confirmação do orçamento
                   </p>
                 </div>
-                <SegmentedControl
-                  items={['Todas', 'A vencer', 'Pagas', 'Em atraso']}
-                  active={receivableFilter}
-                  onChange={setReceivableFilter}
-                />
+
               </div>
 
               {installmentsFiltered.length === 0 ? (
@@ -1023,23 +1161,30 @@ export function FinancialView({
               ) : (
                 <DataList
                   rows={installmentsFiltered}
+                  sort={installments.sort}
                   keyExtractor={(row) => row.id}
                   columns={[
-                    { key: 'project', header: 'Obra · cliente', render: (row) => [row.projectName, row.clientName].filter(Boolean).join(' · ') },
-                    { key: 'number', header: 'Parcela', render: (row) => row.label },
-                    { key: 'due', header: 'Vencimento', render: (row) => formatDateBR(row.dueDate) },
+                    { key: 'select', header: 'Selecionar', render: (row) => row.status !== 'Recebida' && selectionBox('installment', row.id, row.label) },
+                    { key: 'center', header: 'Obra · cliente', render: (row) => [row.projectName, row.clientName].filter(Boolean).join(' · ') },
+                    { key: 'description', header: 'Parcela', render: (row) => row.label },
+                    { key: 'date', header: 'Vencimento', render: (row) => formatDateBR(row.dueDate) },
                     { key: 'amount', header: 'Valor', numeric: true, align: 'right', render: (row) => formatBRL(row.amount) },
-                    { key: 'invoice', header: 'Nota fiscal', render: (row) => <StatusBadge label={row.invoiceStatus || 'A emitir'} /> },
+                    { key: 'invoice', header: 'Nota fiscal', render: (row) => invoiceActions(invoiceByParcel.get(row.id)) || <StatusBadge label={row.invoiceStatus || 'A emitir'} /> },
                     { key: 'status', header: 'Status', render: (row) => <StatusBadge label={resolverStatusParcela({ status: row.status, vencimento: row.dueDate }, todayStr)} /> },
-                    { key: 'receipt', header: 'Recebimento', render: (row) => row.status === 'Recebida'
-                      ? formatDateBR(row.receivedDate)
-                      : <button type="button" className="text-sm font-semibold text-[#1F3A5F] underline" onClick={() => {
-                          setReceivingInstallment(row);
-                          setReceivingDate(todayStr);
-                          setReceivingMethod('');
-                          setReceivingActor('Sócio');
-                          setReceivingError(null);
-                        }}>Receber</button> },
+                    { key: 'receipt', header: 'Recebimento', render: (row) => <div className="grid justify-items-start gap-1">
+                      {row.status === 'Recebida' ? <>
+                        <span>{formatDateBR(row.receivedDate)}</span>
+                        <button type="button" className="text-sm underline" onClick={() => openInstallmentReceipt(row)}>Editar recebimento</button>
+                        <button type="button" className="text-left text-sm font-semibold text-[#1F3A5F] underline"
+                          onClick={() => setReversalTarget({ id: row.id, title: row.label, kind: 'installment' })}>Desfazer recebimento</button>
+                      </> : <>
+                        <span className="text-xs">{formatDateBR(todayStr)} · {defaults.paymentMethod || 'Escolha a forma ao receber'}</span>
+                        <button type="button" disabled={quickReceiving} className="text-sm font-semibold text-[#1F3A5F] underline"
+                          aria-label={'Recebida hoje · ' + row.label + ' · ' + formatBRL(row.amount)} onClick={() => receiveToday(row)}>Recebida hoje</button>
+                        <button type="button" className="text-xs underline" onClick={() => openInstallmentReceipt(row)}>Receber</button>
+                      </>}
+                      {renderInstallmentReminder(row)}
+                    </div> },
                   ]}
                 />
               )}
@@ -1049,20 +1194,22 @@ export function FinancialView({
                   <h3 className="text-sm font-semibold text-[#14181F]">
                     Outros recebimentos avulsos
                   </h3>
-                  <DataList caption="Outros recebimentos avulsos" rows={manualReceivablesFiltered} keyExtractor={(tx) => tx.id}
+                  <DataList caption="Outros recebimentos avulsos" rows={manualReceivablesFiltered} sort={manualReceivables.sort} onRowClick={(row) => setRecordId(row.id, { push: true })} keyExtractor={(tx) => tx.id}
                     columns={[
+                      { key: 'select', header: 'Selecionar', render: (row) => row.isForecast && selectionBox('transaction', row.id, row.description) },
                       { key: 'description', header: 'Descrição', render: (tx) => tx.description },
                       { key: 'date', header: 'Vencimento', render: (tx) => formatDateBR(tx.dueDate || tx.date) },
                       { key: 'amount', header: 'Valor', align: 'right', numeric: true, render: (tx) => formatBRL(tx.amount) },
                       { key: 'status', header: 'Situação', render: (tx) => <StatusBadge label={resolverStatusLancamento({
                         tipo: 'receita', status: tx.status, previsto: tx.isForecast, vencimento: tx.dueDate || tx.date, data: tx.date,
                       }, todayStr)} /> },
+                      { key: 'invoice', header: 'Nota fiscal', render: (tx) => invoiceActions(invoiceByTransaction.get(tx.id)) },
                       { key: 'action', header: 'Ação', render: (tx) => tx.status !== 'Recebido' && <button type="button"
                           className="rounded-md border border-[#E4E1DA] px-2.5 py-1 text-xs font-semibold text-[#1F3A5F] hover:bg-[#F0EEE9]"
                           onClick={() => {
                             setSettlingTx(tx);
                             setSettlingDate(todayStr);
-                            setSettlingActor('Sócio');
+
                             setSettlingError(null);
                           }}>Receber</button> },
                     ]} />
@@ -1114,11 +1261,6 @@ export function FinancialView({
           <section className="bg-white border border-[#E4E1DA] rounded-xl p-5 flex flex-col gap-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-base font-semibold text-[#14181F]">Contas a pagar</h2>
-              <SegmentedControl
-                items={['Todas', 'A vencer', 'Pagas', 'Em atraso']}
-                active={payableFilter}
-                onChange={setPayableFilter}
-              />
             </div>
 
             {payablesFiltered.length === 0 ? (
@@ -1137,10 +1279,12 @@ export function FinancialView({
             ) : (
               <DataList
                 rows={payablesFiltered}
+                sort={payables.sort} onRowClick={(row) => setRecordId(row.id, { push: true })}
                 keyExtractor={(row) => row.id}
                 columns={[
+                  { key: 'select', header: 'Selecionar', render: (row) => row.isForecast && selectionBox('transaction', row.id, row.description) },
                   { key: 'description', header: 'Descrição', render: (row) => row.description },
-                  { key: 'due', header: 'Vencimento', render: (row) => formatDateBR(row.dueDate || row.date) },
+                  { key: 'date', header: 'Vencimento', render: (row) => formatDateBR(row.dueDate || row.date) },
                   { key: 'category', header: 'Categoria', render: (row) => row.category },
                   { key: 'center', header: 'Obra / centro', render: (row) => row.projectName || row.projectId },
                   { key: 'amount', header: 'Valor', numeric: true, align: 'right', render: (row) => formatBRL(row.amount) },
@@ -1154,10 +1298,7 @@ export function FinancialView({
                   { key: 'payment', header: 'Pagamento', render: (row) => row.status === 'Pago'
                     ? formatDateBR(row.date)
                     : <button type="button" className="text-sm font-semibold text-[#1F3A5F] underline" onClick={() => {
-                        setSettlingTx(row);
-                        setSettlingDate(todayStr);
-                        setSettlingActor('Sócio');
-                        setSettlingError(null);
+                        openSettlement(row);
                       }}>Pagar</button> },
                 ]}
               />
@@ -1168,6 +1309,9 @@ export function FinancialView({
 
       {tab === 'Fluxo de caixa' && (
         <div className="flex flex-col gap-4">
+          {linkedCashMonth && <AlertNote tone="info" title={linkedCashMonth.rotulo}>
+            Saldo projetado sem funil · {formatBRL(linkedCashMonth.saldoProjetado)}
+          </AlertNote>}
           {cashForecast.mesesNegativos.length > 0 && (
             <AlertNote tone="bad" title="Alerta de caixa negativo projetado">
               Saldo projetado negativo nos meses:{' '}
@@ -1182,6 +1326,7 @@ export function FinancialView({
             <AlertNote tone="warn" title="Encargos trabalhistas não configurados">
               A projeção considera apenas o salário-base da equipe até que INSS, FGTS, férias e 13º
               sejam configurados em Configurações.
+              {' '}<a className="underline font-semibold" href="/configuracoes?primeirosPassos=charges">Configurar encargos no assistente</a>
             </AlertNote>
           )}
 
@@ -1191,6 +1336,8 @@ export function FinancialView({
               <StatusBadge label="Contratado separado do funil" tone="info" />
             </div>
 
+            <CashFlowChart forecast={cashForecast} />
+
             {!cashForecast.possuiDados || projection.length === 0 ? (
               <EmptySection
                 title="Sem dados para projetar fluxo de caixa"
@@ -1198,6 +1345,8 @@ export function FinancialView({
               />
             ) : (
               <DataList
+                caption="Projeção mensal do caixa"
+                keyboardScroll
                 rows={projection}
                 keyExtractor={(row) => row.mesKey}
                 columns={[
@@ -1298,7 +1447,7 @@ export function FinancialView({
                     <span className="flex flex-wrap justify-end gap-3">
                       <button type="button" onClick={() => openDebtModal(row)} className="text-sm text-[#1F3A5F] underline">Editar</button>
                       {row.status !== 'Quitada' && (
-                        <button type="button" onClick={() => { setSettlingDebt(row); setSettlingDebtActor('Sócio'); }}
+                        <button type="button" onClick={() => { setSettlingDebt(row); }}
                           className="text-sm text-[#1F3A5F] underline">Quitar</button>
                       )}
                     </span>
@@ -1313,10 +1462,15 @@ export function FinancialView({
       {tab === 'DRE por obra' && (
         <div className="flex flex-col gap-6">
           {data.projects.length === 0 || !activeDreProject || !activeDre ? (
-            <EmptySection
-              title="Nenhuma obra para calcular DRE"
-              description="Confirme um orçamento ou cadastre uma obra para comparar orçamento x realizado e acompanhar a margem real."
-            />
+            <>
+              <EmptySection
+                title="Nenhuma obra para calcular DRE"
+                description="Confirme um orçamento ou cadastre uma obra para comparar orçamento x realizado e acompanhar a margem real."
+              />
+              <section className="min-w-0 rounded-xl border border-[#E4E1DA] bg-white p-5">
+                <ProjectDreChart rows={[]} />
+              </section>
+            </>
           ) : (
             <>
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1337,7 +1491,7 @@ export function FinancialView({
                 </button>
               </div>
 
-              {consolidatedDre && <p className="text-sm font-semibold text-[#1F3A5F]">DRE consolidado no encerramento em {formatDateBR(consolidatedDre.date)}</p>}
+              {consolidatedDre && <p className="text-sm font-semibold text-[#1F3A5F]">{dreCorrected ? 'DRE atual com estornos · encerramento em ' : 'DRE consolidado no encerramento em '}{formatDateBR(consolidatedDre.date)}</p>}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <KpiCard
@@ -1383,23 +1537,16 @@ export function FinancialView({
                   )}
                 </div>
 
-                <DataList caption="DRE por obra" keyExtractor={(row) => row.label}
-                  rows={([
-                    ['Receita de obra', activeDre.receita],
-                    ['(−) Mão de obra', activeDre.maoDeObra],
-                    ['(−) Subempreitadas', activeDre.empreita],
-                    ['(−) Equipamentos e EPI', activeDre.equipamentos],
-                    ['(−) Tributos', activeDre.impostos],
-                    ['(−) BDI e comissões', activeDre.bdi],
-                    ['(−) Ajuste do orçamento pela EAP', activeDre.ajusteEap],
-                    ['Resultado / margem da obra', activeDre.resultado],
-                  ] as const).filter(([, line]) => line !== activeDre.ajusteEap || line.orcado !== 0).map(([label, line]) => ({ label, line }))}
+                <div className="no-print min-w-0">
+                  <ProjectDreChart rows={dreRows} projectName={activeDreProject.name} />
+                </div>
+
+                <DataList caption="DRE por obra" keyboardScroll keyExtractor={(row) => row.label}
+                  rows={dreRows}
                   columns={[
                     { key: 'label', header: 'Linha', render: (row) => row.label },
-                    { key: 'budget', header: 'Orçado', numeric: true, align: 'right', render: ({ line }) =>
-                      formatBRL(line === activeDre.receita || hasActiveCostBudget ? line.orcado : null) },
-                    { key: 'actual', header: 'Realizado', numeric: true, align: 'right', render: ({ line }) =>
-                      formatBRL(activeDre.possuiRealizado && line !== activeDre.ajusteEap ? line.realizado : null) },
+                    { key: 'budget', header: 'Orçado', numeric: true, align: 'right', render: (row) => formatBRL(row.budget) },
+                    { key: 'actual', header: 'Realizado', numeric: true, align: 'right', render: (row) => formatBRL(row.actual) },
                     { key: 'variance', header: 'Variação / margem', render: ({ label, line }) => {
                       if (!activeDre.possuiRealizado || line === activeDre.ajusteEap) return 'Sem dados';
                       if (!hasActiveCostBudget && line !== activeDre.receita) {
@@ -1495,6 +1642,77 @@ export function FinancialView({
         </div>
       )}
 
+      <Modal open={Boolean(linkedInstallment)} onClose={() => setRecordId('')}
+        title={linkedInstallment ? 'Parcela · ' + linkedInstallment.label : 'Parcela'}>
+        {linkedInstallment && <div className="grid gap-3 text-sm">
+          <StatusBadge label={resolverStatusParcela({ status: linkedInstallment.status, vencimento: linkedInstallment.dueDate }, todayStr)} />
+          <dl className="grid gap-2 sm:grid-cols-2">
+            <div><dt>Vencimento</dt><dd>{formatDateBR(linkedInstallment.dueDate)}</dd></div>
+            <div><dt>Valor</dt><dd>{formatBRL(linkedInstallment.amount)}</dd></div>
+            <div><dt>Obra</dt><dd>{linkedInstallment.projectName || 'Sem dados'}</dd></div>
+            <div><dt>Cliente</dt><dd>{linkedInstallment.clientName || 'Sem dados'}</dd></div>
+            {linkedInstallment.receivedDate && <div><dt>Recebida em</dt><dd>{formatDateBR(linkedInstallment.receivedDate)}</dd></div>}
+          </dl>
+          {linkedInstallment.status !== 'Recebida' && <button type="button"
+            className="justify-self-start font-semibold text-[#1F3A5F] underline"
+            onClick={() => { setRecordId(''); openInstallmentReceipt(linkedInstallment); }}>Receber parcela</button>}
+          {invoiceActions(invoiceByParcel.get(linkedInstallment.id))}
+          <div className="grid justify-items-start gap-1">{renderInstallmentReminder(linkedInstallment)}</div>
+        </div>}
+      </Modal>
+      <Modal open={Boolean(linkedDebt)} onClose={() => setRecordId('')}
+        title={linkedDebt ? 'Dívida · ' + linkedDebt.creditor : 'Dívida'}>
+        {linkedDebt && <div className="grid gap-3 text-sm">
+          <StatusBadge label={resolverStatusDivida({ status: linkedDebt.status, proximoVencimento: linkedDebt.nextDueDate }, todayStr)} />
+          <dl className="grid gap-2 sm:grid-cols-2">
+            <div><dt>Tipo</dt><dd>{linkedDebt.debtType}</dd></div>
+            <div><dt>Próximo vencimento</dt><dd>{formatDateBR(linkedDebt.nextDueDate)}</dd></div>
+            <div><dt>Saldo em aberto</dt><dd>{formatBRL(linkedDebt.principalBalance)}</dd></div>
+          </dl>
+          <button type="button" className="justify-self-start font-semibold text-[#1F3A5F] underline"
+            onClick={() => { setRecordId(''); openDebtModal(linkedDebt); }}>Editar dívida</button>
+        </div>}
+      </Modal>
+      <Modal open={Boolean(selectedRecord)} onClose={() => setRecordId('')} title={selectedRecord?.description || 'Lançamento'}>
+        {selectedRecord && <div className="grid gap-3 text-sm">
+          <StatusBadge label={txStatus(selectedRecord)} />
+          <dl className="grid grid-cols-2 gap-3">
+            <div><dt>Valor</dt><dd className="font-semibold">{formatBRL(ledgerSignedAmount(selectedRecord))}</dd></div>
+            <div><dt>Data</dt><dd>{formatDateBR(selectedRecord.date)}</dd></div>
+            <div><dt>Vencimento</dt><dd>{formatDateBR(selectedRecord.dueDate)}</dd></div>
+            <div><dt>Obra / centro</dt><dd>{selectedRecord.projectName || selectedRecord.projectId || 'Sem dados'}</dd></div>
+            <div><dt>Categoria</dt><dd>{selectedRecord.category}</dd></div>
+            <div><dt>Nota fiscal</dt><dd>{selectedRecord.invoiceStatus || 'Sem dados'}</dd></div>
+            <div><dt>Forma</dt><dd>{selectedRecord.paymentMethod || 'Sem dados'}</dd></div>
+          </dl>
+          {tab === 'A pagar' && selectedRecord.entryKind === 'expense' &&
+            (txStatus(selectedRecord) === 'A vencer' || txStatus(selectedRecord) === 'Em atraso') &&
+            <button type="button" className="justify-self-start font-semibold text-[#1F3A5F] underline"
+              onClick={() => { setRecordId(''); openSettlement(selectedRecord); }}>Pagar conta</button>}
+          {invoiceActions(invoiceByTransaction.get(selectedRecord.id))}
+          {selectedRecord.receiptFile ? <button type="button" className="justify-self-start font-semibold text-[#1F3A5F] underline"
+            onClick={() => selectedRecord.receiptFile && downloadReceipt(selectedRecord.receiptFile)}>Baixar comprovante</button>
+            : selectedRecord.receiptRef && <p>Comprovante · {selectedRecord.receiptRef}</p>}
+          {selectedRecord.reversalReason && <p className="break-words">Motivo do estorno · {selectedRecord.reversalReason}</p>}
+          {(selectedRecord.reversalId || selectedRecord.reversalOfId) && <button type="button"
+            className="justify-self-start font-semibold text-[#1F3A5F] underline"
+            onClick={() => setRecordId(selectedRecord.reversalId || selectedRecord.reversalOfId || '', { push: true })}>
+            {selectedRecord.reversalOfId ? 'Ver lançamento original' : 'Ver lançamento inverso'}
+          </button>}
+          {selectedInstallment && selectedRecord.status === 'Recebido' && <button type="button"
+            className="justify-self-start font-semibold text-[#1F3A5F] underline"
+            onClick={() => setReversalTarget({ id: selectedInstallment.id, title: selectedInstallment.label, kind: 'installment' })}>Desfazer recebimento</button>}
+          {!selectedInstallment && canReverseMovement(selectedRecord) && <button type="button"
+            className="justify-self-start font-semibold text-[#B42318] underline"
+            onClick={() => setReversalTarget({ id: selectedRecord.id, title: selectedRecord.description, kind: 'transaction' })}>Estornar</button>}
+        </div>}
+      </Modal>
+
+      {receiptInvoice && <InvoiceReceiptDialog receipt={receiptInvoice} issuer={data.settings?.invoiceIssuerUrl}
+        onClose={() => setReceiptInvoice(null)} onSaved={() => setReceiptInvoice(null)} />}
+      {reversalTarget && <ReversalDialog uid={uid} target={reversalTarget} onClose={() => setReversalTarget(null)} />}
+
+      {quickOpen && <QuickTransactionDialog uid={uid} data={data} defaults={defaults} history={history} remember={remember} onClose={() => setQuickOpen(false)} />}
       {/* Modal: Novo lançamento com validação estrita de Empréstimo != Receita e comprovante */}
       <Modal open={isTxOpen} onClose={closeTxModal} title="Novo lançamento">
         <form onSubmit={handleSaveTransaction} className="flex flex-col gap-4">
@@ -1650,7 +1868,7 @@ export function FinancialView({
                   className="rounded-lg border border-[#E4E1DA] px-3.5 py-2.5 text-sm bg-white"
                 >
                   <option value="A emitir">A emitir</option>
-                  <option value="Emitida">Emitida</option>
+                  {txKind === 'expense' && <option value="Emitida">Emitida</option>}
                   <option value="Não emitida">Não emitida</option>
                   {txKind === 'expense' && <option value="Não se aplica">Não se aplica</option>}
                 </select>
@@ -1661,7 +1879,7 @@ export function FinancialView({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <label className="flex flex-col gap-1.5 text-[13px] font-semibold">
               {txKind === 'expense' ? 'Forma de pagamento' : 'Forma de recebimento'}
-              <input type="text" required maxLength={60} value={txPaymentMethod}
+              <input type="text" required={!defaults.paymentMethod} placeholder={defaults.paymentMethod} maxLength={60} value={txPaymentMethod}
                 onChange={(e) => setTxPaymentMethod(e.target.value)} className="rounded-lg border border-[#E4E1DA] px-3.5 py-2.5 text-sm font-normal" />
             </label>
             <div className="flex flex-col gap-1.5">
@@ -1717,7 +1935,7 @@ export function FinancialView({
               </label>
             </div>
           )}
-          <RegisteredBySelect value={txActor} onChange={setTxActor} id="tx-actor" />
+          <ActingAs />
 
           {formRulesErrorCount > 0 && (
             <AlertNote tone="warn" title={`${formRulesErrorCount} campo(s) precisam de correção`}>
@@ -1842,7 +2060,7 @@ export function FinancialView({
             </div>
           </div>
           {debtError && <AlertNote tone="bad" title="Não foi possível salvar a dívida">{debtError}</AlertNote>}
-          <RegisteredBySelect value={debtActor} onChange={setDebtActor} id="debt-actor" />
+          <ActingAs />
           <div className="flex justify-end gap-2.5 pt-2">
             <button
               type="button"
@@ -2070,11 +2288,7 @@ export function FinancialView({
                   </tbody>
                 </table>
               </div>
-              <RegisteredBySelect
-                value={importActor}
-                onChange={setImportActor}
-                id="import-actor"
-              />
+              <ActingAs />
             </>
           )}
 
@@ -2114,10 +2328,13 @@ export function FinancialView({
           <form
             onSubmit={async (e) => {
               e.preventDefault();
+              if (receivingSaving) return;
               setReceivingSaving(true);
               setReceivingError(null);
               try {
-                await markInstallmentReceived(uid, receivingActor, receivingInstallment, receivingDate, receivingMethod);
+                if (receivingInstallment.status === 'Recebida') await correctInstallmentReceipt(uid, receivingActor, receivingInstallment.id, receivingDate, receivingMethod, Number(receivingAmount));
+                else await markInstallmentReceived(uid, receivingActor, receivingInstallment, receivingDate, receivingMethod);
+                remember({ paymentMethod: receivingMethod });
                 setReceivingInstallment(null);
               } catch (err) {
                 setReceivingError(
@@ -2161,16 +2378,15 @@ export function FinancialView({
               <input type="date" required max={todayStr} value={receivingDate}
                 onChange={(e) => setReceivingDate(e.target.value)} className="rounded-lg border border-[#E4E1DA] p-2" />
             </label>
+            {receivingInstallment.status === 'Recebida' && <label className="grid gap-1 text-sm">Valor recebido (R$)
+              <input type="number" required min="0.01" step="0.01" value={receivingAmount} onChange={(event) => setReceivingAmount(event.target.value)} className="rounded-lg border p-2" />
+            </label>}
             <label className="flex flex-col gap-1 text-sm">
               Forma do recebimento
               <input required maxLength={60} value={receivingMethod}
                 onChange={(e) => setReceivingMethod(e.target.value)} className="rounded-lg border border-[#E4E1DA] p-2" />
             </label>
-            <RegisteredBySelect
-              value={receivingActor}
-              onChange={setReceivingActor}
-              id="receive-installment-actor"
-            />
+            <ActingAs />
 
             {receivingError && (
               <AlertNote tone="bad" title="Erro ao confirmar recebimento">
@@ -2235,11 +2451,7 @@ export function FinancialView({
               <input type="date" required max={todayStr} value={settlingDate}
                 onChange={(e) => setSettlingDate(e.target.value)} className="rounded-lg border border-[#E4E1DA] p-2" />
             </label>
-            <RegisteredBySelect
-              value={settlingActor}
-              onChange={setSettlingActor}
-              id="settle-tx-actor"
-            />
+            <ActingAs />
 
             {settlingError && (
               <AlertNote tone="bad" title="Erro ao registrar baixa">
@@ -2293,11 +2505,7 @@ export function FinancialView({
               </div>
             </div>
 
-            <RegisteredBySelect
-              value={settlingDebtActor}
-              onChange={setSettlingDebtActor}
-              id="settle-debt-actor"
-            />
+            <ActingAs />
 
             <div className="flex justify-end gap-2.5">
               <button

@@ -1,3 +1,9 @@
+import type { CashWarningPolicy } from './cashWarnings';
+import { daysWithoutInvoice, invoiceAlertDays } from './receiptInvoices';
+import { getActiveClosurePendencies } from './projectClosure';
+import { materialScheduleRows, materialStartConstraints, weeksToCalendarDays, withMaterialHold } from './customerMaterials';
+import type { CustomerMaterial } from '../types/pilotis';
+import { effectiveTransactions } from './recordLifecycle';
 import type {
   CompanySettings,
   ComplianceItem,
@@ -15,7 +21,7 @@ import type {
   TransactionKind,
   WarrantyCall,
 } from '../types/pilotis';
-import { getInvoiceReceipts, normalizeTenderCategory, pendingInvoiceReceipts, resolveCertificateCategory, sumPendingInvoices } from './complianceWorkflows';
+import { getInvoiceReceipts, normalizeTenderCategory, pendingInvoiceReceipts, receivedWithoutInvoiceTotal, resolveCertificateCategory } from './complianceWorkflows';
 import { alertas, type AlertaDominio } from './alertas';
 import { previsaoCaixa, type PrevisaoCaixaResult } from './caixa';
 import {
@@ -55,7 +61,7 @@ import {
   installmentProgress,
   signedCashAmount,
 } from './financeiro';
-import { addDaysISO, addMonthsISO, diffDaysISO, monthKey, roundCents, todayISO } from './formatters';
+import { addDaysISO, addMonthsISO, diffDaysISO, isValidISODate, monthKey, roundCents, todayISO } from './formatters';
 import { planMonthlyPayroll } from './teamPlanning';
 import {
   indicadoresDashboard,
@@ -365,7 +371,9 @@ export function calcularSaldoInicialCaixa(
   const priorRealizedTxs = lancamentosUnicos.filter(
     (entry) => isRealizedCashEntry(entry) && monthKey(entry.data) < baseMonth,
   );
-  if (priorRealizedTxs.length === 0) return undefined;
+  if (priorRealizedTxs.length === 0) {
+    return transactions.some((row) => row.status === 'Estornado' && !row.isForecast && monthKey(row.date) < baseMonth) ? 0 : undefined;
+  }
   return roundCents(
     priorRealizedTxs.reduce(
       (sum, entry) => sum + signedCashAmount(entry),
@@ -436,6 +444,12 @@ export function calcularDreObra(
   );
 }
 
+export function calcularDreAtualObra(project: Project, data: Pick<PilotisDataState, 'projectClosures' | 'transactions' | 'stages'>) {
+  const consolidated = data.projectClosures?.find((row) => row.projectId === project.id);
+  const corrected = data.transactions.some((row) => row.projectId === project.id && row.status === 'Estornado' && !row.isForecast);
+  return consolidated && !corrected ? consolidated.dre : calcularDreObra(project, data.transactions, data.stages);
+}
+
 export function calcularDreEmpresa(
   data: PilotisDataState,
   dataInicio: string,
@@ -500,9 +514,9 @@ export function calcularResumoDividas(debts: Debt[]): ResumoDividasResult {
 }
 
 export function calcularCaminhoCriticoObra(
-  stages: ProjectStage[],
+  stages: ProjectStage[], minimumStart?: ReadonlyMap<string, number>,
 ): CaminhoCriticoResult {
-  return caminhoCritico(toDomainStages(stages));
+  return caminhoCritico(toDomainStages(stages), minimumStart);
 }
 
 export function calcularCurvaSObra(
@@ -510,8 +524,9 @@ export function calcularCurvaSObra(
   semanaReferencia?: number,
   baseline?: ScheduleBaseline,
   includePoints = true,
+  schedulePath?: CaminhoCriticoResult,
 ): CurvaSResult {
-  const schedule = calcularCaminhoCriticoObra(stages);
+  const schedule = schedulePath ?? calcularCaminhoCriticoObra(stages);
   const starts = new Map(schedule.detalhes.map((item) => [item.etapaId, item.inicioMaisCedo]));
   return curvaS(
     toDomainStages(stages).map((stage) => ({
@@ -568,19 +583,46 @@ export function calcularResumoConformidade(
   installments: Installment[] = [],
 ): ResumoConformidadeResult {
   const summary = resumoConformidade(toDomainComplianceItems(items), [], dataReferencia);
-  const receipts = getInvoiceReceipts(transactions, installments);
-  return { ...summary, receitaSemNotaPendente: receipts.length ? sumPendingInvoices(pendingInvoiceReceipts(receipts)) : null };
+  return { ...summary, receitaSemNotaPendente: receivedWithoutInvoiceTotal(transactions, installments) };
 }
 
 export function calcularAlertasSistema(
   data: PilotisDataState,
   dataReferencia = planningTodayISO(),
-  options: { forecast?: PrevisaoCaixaResult; lateStages?: ReadonlyMap<string, number> } = {},
+  options: { forecast?: PrevisaoCaixaResult; lateStages?: ReadonlyMap<string, number>; cashPolicy?: CashWarningPolicy } = {},
 ): AlertaDominio[] {
   const { obrigacoes, certidoes } = toDomainComplianceCollections(
     data.complianceItems,
   );
-  return alertas(
+  const materialAlerts: AlertaDominio[] = data.projects.flatMap((project) => {
+    if (project.status === 'Concluída' || project.archive) return [];
+    const items = (data.customerMaterials ?? []).filter((row) => row.projectId === project.id);
+    if (!items.length) return [];
+    const stages = data.stages.filter((stage) => stage.projectId === project.id);
+    const { materials } = getProjectSchedule(project, stages, dataReferencia, items);
+    return materials.rows.filter((row) => row.status === 'Atrasado' && row.stage?.status !== 'Concluída').map((row) => ({
+      id: 'customer-material-' + row.item.id, nivel: row.critical ? 'Urgente' : 'Atenção',
+      categoria: 'material', modulo: 'planning', obraId: project.id, referenciaId: row.item.id,
+      mensagem: 'Material do cliente em atraso · ' + row.item.description + ' · ' + project.name,
+    }));
+  });
+  const receivedParcels = new Map(data.installments.filter((row) => row.status === 'Recebida').map((row) => [row.id, row.receivedDate]));
+  const threshold = invoiceAlertDays(data.settings);
+  const invoiceAlerts: AlertaDominio[] = pendingInvoiceReceipts(getInvoiceReceipts(data.transactions, data.installments))
+    .flatMap((row): AlertaDominio[] => {
+      const id = row.target.installmentId;
+      const receivedDate = id ? receivedParcels.get(id) : undefined;
+      const days = daysWithoutInvoice(receivedDate && isValidISODate(receivedDate) ? receivedDate : row.date, dataReferencia, threshold);
+      return id && receivedParcels.has(id) && days !== null ? [{
+        id: 'invoice-' + id, categoria: 'notaFiscal', nivel: 'Atenção', modulo: 'financial', referenciaId: id,
+        mensagem: 'Parcela recebida sem nota há ' + days + (days === 1 ? ' dia · ' : ' dias · ') + row.description,
+      }] : [];
+    });
+  const closureAlerts: AlertaDominio[] = getActiveClosurePendencies(data, dataReferencia).map((item) => ({
+    id: 'closure-' + item.projectId + '-' + item.id, nivel: 'Atenção', categoria: 'encerramento', modulo: 'compliance',
+    obraId: item.projectId, mensagem: 'Encerramento com pendência · ' + item.projectName + ' · ' + item.label,
+  }));
+  return [...closureAlerts, ...materialAlerts, ...invoiceAlerts, ...alertas(
     {
       lancamentos: toDomainTransactions(data.transactions),
       parcelas: toDomainInstallments(data.installments),
@@ -595,8 +637,9 @@ export function calcularAlertasSistema(
       dataReferencia,
       forecast: options.forecast ?? calcularPrevisaoCaixa(data, 5, dataReferencia),
       lateStages: options.lateStages,
+      cashPolicy: options.cashPolicy,
     },
-  );
+  )];
 }
 
 export function conciliarExtratoPilotis(
@@ -605,7 +648,7 @@ export function conciliarExtratoPilotis(
 ): ExtratoLinhaConciliada[] {
   return conciliarExtratoBancario(
     linhas,
-    toDomainTransactions(data.transactions),
+    toDomainTransactions(effectiveTransactions(data.transactions)),
     toDomainInstallments(data.installments),
     data.projects.map((p) => ({ id: p.id, nome: p.name })),
   );
@@ -641,10 +684,14 @@ export function planningTodayISO(date = new Date()): string {
   return planningDateFormatter.format(date);
 }
 
-export function getProjectSchedule(project: Project, stages: ProjectStage[], referenceDate = planningTodayISO()) {
-  const criticalPath = calcularCaminhoCriticoObra(stages);
+export function getProjectSchedule(project: Project, stages: ProjectStage[], referenceDate = planningTodayISO(),
+  customerMaterials: readonly CustomerMaterial[] = []) {
+  const originalPath = calcularCaminhoCriticoObra(stages);
+  const limits = materialStartConstraints(project, stages, customerMaterials, referenceDate);
+  const criticalPath = limits.size ? calcularCaminhoCriticoObra(stages, limits) : originalPath;
+  const materials = materialScheduleRows(project, stages, customerMaterials, referenceDate, criticalPath, originalPath);
   const details = new Map(criticalPath.detalhes.map((detail) => [detail.etapaId, detail]));
-  const ordered = [...stages].sort((a, b) =>
+  const ordered = stages.map((stage) => withMaterialHold(stage, materials.blockedStages)).sort((a, b) =>
     (details.get(a.id)?.inicioMaisCedo ?? a.startWeek) - (details.get(b.id)?.inicioMaisCedo ?? b.startWeek)
     || a.wbsCode.localeCompare(b.wbsCode, 'pt-BR', { numeric: true }));
   const pending = ordered.filter((stage) => stage.status !== 'Concluída');
@@ -654,14 +701,14 @@ export function getProjectSchedule(project: Project, stages: ProjectStage[], ref
     ?? pending[0];
   const elapsedDays = diffDaysISO(referenceDate, project.startDate);
   const forecastEndDate = stages.length && !criticalPath.cicloDetectado && elapsedDays !== null
-    ? addDaysISO(project.startDate, Math.ceil(criticalPath.duracaoTotal * 7))
+    ? addDaysISO(project.startDate, weeksToCalendarDays(criticalPath.duracaoTotal))
     : null;
   const milestones = pending.filter((stage) => stage.isMilestone && details.has(stage.id)).map((stage) => ({
     stage,
-    date: elapsedDays === null ? null : addDaysISO(project.startDate, Math.ceil(details.get(stage.id)!.terminoMaisCedo * 7)),
+    date: elapsedDays === null ? null : addDaysISO(project.startDate, weeksToCalendarDays(details.get(stage.id)!.terminoMaisCedo)),
   })).sort((a, b) => (a.date ?? '').localeCompare(b.date ?? ''));
   const todayWeek = elapsedDays === null ? null : elapsedDays / 7;
-  return { criticalPath, details, nextStage, milestones, forecastEndDate, todayWeek, referenceWeek: Math.max(0, todayWeek ?? 0) };
+  return { criticalPath, details, materials, nextStage, milestones, forecastEndDate, todayWeek, referenceWeek: Math.max(0, todayWeek ?? 0) };
 }
 
 export function getScheduleBaselineStages(

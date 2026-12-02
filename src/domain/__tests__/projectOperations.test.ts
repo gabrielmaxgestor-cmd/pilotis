@@ -34,9 +34,10 @@ test('concluir confere o conteúdo do POP e impede invalidar uma predecessora em
   assert.throws(() => validateStageWorkflow({ ...complete, status: 'A fazer' }, complete, [successor], {}), /Instalação/);
 });
 
-test('atraso exige uma categoria permitida e uma justificativa preenchida', () => {
+test('atraso aceita motivo pronto e exige complemento para Outros', () => {
   assert.throws(() => validateStageDelay(stage('Etapa'), true), /categoria e a justificativa/);
-  assert.throws(() => validateStageDelay(stage('Etapa', { delayCategory: 'Chuva', delayJustification: '  ' }), false), /justificativa/);
+  assert.doesNotThrow(() => validateStageDelay(stage('Etapa', { delayCategory: 'Chuva', delayJustification: '  ' }), true));
+  assert.throws(() => validateStageDelay(stage('Etapa', { delayCategory: 'Outros', delayJustification: '  ' }), true), /justificativa/);
   assert.doesNotThrow(() => validateStageDelay(stage('Etapa', { delayCategory: 'Retrabalho', delayJustification: 'Revisar instalação' }), true));
 });
 

@@ -1,4 +1,5 @@
 import type { Pop, Project, ProjectStage, StageStatus } from '../types/pilotis';
+import { standardStageChecklist, validateStandardChecklist } from './stageQuick';
 
 export const DEFAULT_WORK_IN_PROGRESS_LIMIT = 4;
 export const MAX_WORK_IN_PROGRESS_LIMIT = 100;
@@ -23,9 +24,13 @@ export function normalizeDelayCategory(category: string) {
   return category === 'Fornecedor' || category === 'Outro' ? 'Outros' : category;
 }
 
+const delayReasons: Record<string, string> = { Chuva: 'Atraso por chuva.', 'Material do cliente': 'Entrega de material do cliente em atraso.',
+  Equipe: 'Indisponibilidade da equipe.', Retrabalho: 'Execução de retrabalho.', Projeto: 'Aguardando definição ou revisão de projeto.' };
+export function stageDelayReason(category: string, text = '') { return text.trim() || delayReasons[normalizeDelayCategory(category)] || ''; }
+
 export function validateStageDelay(stage: ProjectStage, requiresReason: boolean) {
   const category = normalizeDelayCategory(stage.delayCategory ?? '');
-  const reason = (stage.delayJustification ?? '').trim();
+  const reason = stageDelayReason(category, stage.delayJustification);
   if (requiresReason || category || reason) {
     if (!DELAY_CATEGORIES.some((item) => item === category) || !reason) {
       throw new Error('Informe a categoria e a justificativa do atraso.');
@@ -52,10 +57,12 @@ export function validateStageWorkflow(
       throw new Error(`Conclua a etapa predecessora “${predecessor?.name ?? pending}” antes de avançar.`);
     }
   }
-  if (stage.status === 'Concluída' && stage.popId) {
-    if (!pop) throw new Error('O POP vinculado está indisponível para conferir o checklist.');
-    if (!(pop.acceptanceCriteria ?? []).every((criterion) => (stage.checklistCompleted ?? []).includes(criterion))) {
-      throw new Error('Complete todos os critérios do checklist de qualidade do POP antes de concluir.');
+  if (stage.status === 'Concluída') {
+    if (stage.popId && !pop) throw new Error('O POP vinculado está indisponível para conferir o checklist.');
+    const criteria = stage.popId ? pop!.acceptanceCriteria ?? [] : standardStageChecklist(stage);
+    if (!stage.popId) validateStandardChecklist(criteria);
+    if (!criteria.every((criterion) => (stage.checklistCompleted ?? []).includes(criterion))) {
+      throw new Error('Complete todos os critérios do checklist de qualidade antes de concluir.');
     }
   }
   if (previous?.status === 'Concluída' && stage.status !== 'Concluída') {

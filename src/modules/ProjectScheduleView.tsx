@@ -1,5 +1,6 @@
+import { useActor } from '../hooks/useActor';
 import { useId, useRef, useState } from 'react';
-import { Modal, RegisteredBySelect, StatusBadge } from '../components/ui/PilotisUI';
+import { Modal, ActingAs, StatusBadge } from '../components/ui/PilotisUI';
 import {
   addDaysISO,
   formatDateBR,
@@ -13,7 +14,7 @@ import {
   type CurvaSResult,
 } from '../domain';
 import { replanProjectSchedule } from '../services/pilotisService';
-import type { ActorRole, Project, ProjectStage, ScheduleBaseline, ScheduleBaselineStage } from '../types/pilotis';
+import type { Project, ProjectStage, ScheduleBaseline, ScheduleBaselineStage } from '../types/pilotis';
 
 const NAVY = '#1F3A5F';
 const BRONZE = '#9A6212';
@@ -85,10 +86,11 @@ function StageBars({ row, x, y }: { row: TimelineRow; x: (week: number) => numbe
 }
 
 function ScheduleTimeline({
-  project, stages, schedule, baseline, onEdit,
+  project, stages, visibleStages, schedule, baseline, onEdit,
 }: {
   project: Project;
   stages: ProjectStage[];
+  visibleStages: ProjectStage[];
   schedule: Schedule;
   baseline?: ScheduleBaseline;
   onEdit: (stage: ProjectStage) => void;
@@ -96,7 +98,8 @@ function ScheduleTimeline({
   const arrowId = useId();
   const viewport = useRef<HTMLDivElement>(null);
   const baselineById = new Map((baseline?.stages ?? getScheduleBaselineStages(stages)).map((item) => [item.stageId, item]));
-  const rows: TimelineRow[] = stages.map((stage) => {
+  const stageCodes = new Map(stages.map((stage) => [stage.id, stage.wbsCode]));
+  const rows: TimelineRow[] = visibleStages.map((stage) => {
     const detail = schedule.details.get(stage.id);
     const base = baselineById.get(stage.id);
     const start = detail?.inicioMaisCedo ?? stage.startWeek;
@@ -124,7 +127,7 @@ function ScheduleTimeline({
   const height = HEADER_HEIGHT + (rows.length + 1) * ROW_HEIGHT;
   const rowY = (index: number) => HEADER_HEIGHT + index * ROW_HEIGHT + 32;
   const delivery = schedule.forecastEndDate ? schedule.criticalPath.duracaoTotal : null;
-  const codeList = (stage: ProjectStage) => (stage.dependsOn ?? []).map((id) => rows[rowIndex.get(id) ?? -1]?.stage.wbsCode ?? id);
+  const codeList = (stage: ProjectStage) => (stage.dependsOn ?? []).map((id) => stageCodes.get(id) ?? id);
   const rowSummary = (row: TimelineRow) => (
     <span className="text-xs text-[#5B6472]">
       Semana {row.start} a {row.end} · {formatPercentBR(row.stage.progressPct, 0)}
@@ -261,11 +264,12 @@ function ScheduleTimeline({
 }
 
 export function ProjectScheduleView({
-  uid, project, stages, schedule, baselines, cycle, onEdit,
+  uid, project, stages, visibleStages = stages, schedule, baselines, cycle, onEdit,
 }: {
   uid: string;
   project: Project;
   stages: ProjectStage[];
+  visibleStages?: ProjectStage[];
   schedule: Schedule;
   baselines: ScheduleBaseline[];
   cycle: string | null;
@@ -278,7 +282,7 @@ export function ProjectScheduleView({
   const [reason, setReason] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState('');
-  const [actor, setActor] = useState<ActorRole>('Sócio');
+  const actor = useActor();
   const versions = baselines.filter((record) => record.projectId === project.id).sort((a, b) => b.version - a.version);
   const original = versions.find((version) => version.version === 1);
   const active = versions.find((version) => version.version === (project.scheduleBaselineVersion ?? 1));
@@ -328,7 +332,9 @@ export function ProjectScheduleView({
               </span>
             </label>
           )}
-          <ScheduleTimeline project={project} stages={stages} schedule={schedule} baseline={selected} onEdit={onEdit} />
+          {visibleStages.length
+            ? <ScheduleTimeline project={project} stages={stages} visibleStages={visibleStages} schedule={schedule} baseline={selected} onEdit={onEdit} />
+            : <p className="text-sm text-[#5B6472]">Nenhuma etapa neste filtro.</p>}
           <details className="rounded-lg border border-[#E4E1DA] px-3 py-2 text-sm">
             <summary className="cursor-pointer rounded font-semibold focus-visible:ring-2 focus-visible:ring-[#1F3A5F]">Histórico de linhas de base</summary>
             {versions.length === 0 ? <p className="mt-2 text-[#5B6472]">Nenhum replanejamento registrado.</p> : (
@@ -351,7 +357,7 @@ export function ProjectScheduleView({
         </>
       )}
 
-      <Modal open={isOpen} onClose={() => { if (!isSaving) setIsOpen(false); }} title="Replanejar cronograma" maxWidth="max-w-lg">
+      <Modal open={isOpen} onClose={() => setIsOpen(false)} title="Replanejar cronograma" maxWidth="max-w-lg">
         <form className="grid gap-4" onSubmit={async (event) => {
           event.preventDefault();
           setError(null);
@@ -378,7 +384,7 @@ export function ProjectScheduleView({
             <textarea required maxLength={500} value={reason} onChange={(event) => setReason(event.target.value)}
               className="min-h-24 rounded-lg border border-[#E4E1DA] p-2 text-sm font-normal focus-visible:ring-2 focus-visible:ring-[#1F3A5F]" />
           </label>
-          <RegisteredBySelect id="schedule-replan-actor" value={actor} onChange={setActor} />
+          <ActingAs />
           {error && <p role="alert" className="text-sm text-[#B42318]">{error}</p>}
           <div className="flex flex-wrap justify-end gap-2">
             <button type="button" disabled={isSaving} onClick={() => setIsOpen(false)} className="rounded-lg border border-[#E4E1DA] px-3 py-2 text-sm font-semibold">Cancelar</button>

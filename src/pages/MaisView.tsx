@@ -1,6 +1,7 @@
-import { ChevronRight, ClipboardList, HardHat, LogOut, Settings, ShieldCheck, Sparkles } from 'lucide-react';
+import { CalendarDays, ChartNoAxesCombined, ChevronRight, ClipboardList, HardHat, LayoutGrid, LogOut, Settings, ShieldCheck, Sparkles } from 'lucide-react';
 import { Badge, Card, PageHeader } from '../components/ui/PilotisUI';
 import type { AppRouteKey } from '../components/ui/Sidebar';
+import { ActorSelector } from '../components/ui/ActorControls';
 
 export function MaisView({
   onSelect,
@@ -15,6 +16,19 @@ export function MaisView({
     description: string;
     icon: typeof Sparkles;
   }> = [
+    { key: 'dashboard', label: 'Dashboard', description: 'Indicadores e previsão de caixa', icon: LayoutGrid },
+    {
+      key: 'agenda',
+      label: 'Agenda',
+      description: 'Vencimentos, prazos, férias e garantias',
+      icon: CalendarDays,
+    },
+    {
+      key: 'reports',
+      label: 'Relatórios',
+      description: 'Margens, custos históricos e desempenho do funil',
+      icon: ChartNoAxesCombined,
+    },
     {
       key: 'ai',
       label: 'IA Operacional',
@@ -56,6 +70,7 @@ export function MaisView({
         />
       </div>
 
+      <div className="md:hidden"><ActorSelector /></div>
       <Card>
         <div className="flex items-center gap-3.5">
           <div className="w-12 h-12 rounded-full bg-[#1F3A5F] text-white font-bold text-base grid place-items-center shrink-0">

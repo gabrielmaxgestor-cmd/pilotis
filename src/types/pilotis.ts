@@ -1,11 +1,16 @@
+import type { TenderChecklist } from '../domain/pncp';
+import type { NoticePreferences } from '../domain/externalNotices';
 import type { Bytes } from 'firebase/firestore';
 
 export type ActorRole = 'Sócio' | 'Responsável administrativo';
 
 export type ModuleKey =
+  | 'today'
   | 'dashboard'
   | 'ai'
   | 'financial'
+  | 'reports'
+  | 'agenda'
   | 'clients'
   | 'planning'
   | 'team'
@@ -21,7 +26,18 @@ export interface AuditMeta {
   updatedAt?: unknown;
 }
 
+export type WhatsAppModel = 'installmentDue' | 'installmentOverdue' | 'material' | 'milestone' | 'testimonial';
+export type WhatsAppTemplates = Record<WhatsAppModel, string>;
+
+export interface WhatsAppSend extends AuditMeta {
+  id: string;
+  model: WhatsAppModel;
+  projectId: string;
+  sourceId: string;
+}
+
 export interface CompanySettings extends AuditMeta {
+  gettingStarted?: import('../domain/gettingStarted').GettingStartedProgress;
   id: string;
   companyName: string;
   cnpj: string;
@@ -34,6 +50,12 @@ export interface CompanySettings extends AuditMeta {
   pdfShowLogo: boolean;
   popPdfHeader?: string;
   popPdfFooter?: string;
+  whatsappTemplates?: WhatsAppTemplates;
+  invoiceIssuerUrl?: string;
+  invoiceAlertDays?: number;
+  cashMinimum?: number;
+  cashWarningMonths?: number;
+  noticePreferences?: NoticePreferences;
   inssRate: number;
   fgtsRate: number;
   vacationRate: number;
@@ -45,7 +67,12 @@ export interface CompanySettings extends AuditMeta {
 
 export type ClientStatus = 'Potencial' | 'Ativo' | 'Em garantia' | 'Inativo';
 
-export interface Client extends AuditMeta {
+export interface ArchiveMeta {
+  archive?: { at: unknown; by: ActorRole };
+  archiveAuditId?: string;
+}
+
+export interface Client extends AuditMeta, ArchiveMeta {
   id: string;
   name: string;
   origin: string;
@@ -67,7 +94,7 @@ export type ContractSignStatus =
   | 'Assinado pelo cliente'
   | 'Assinado pelas partes';
 
-export interface Quote extends AuditMeta {
+export interface Quote extends AuditMeta, ArchiveMeta {
   id: string;
   code: string;
   clientId: string;
@@ -85,12 +112,14 @@ export interface Quote extends AuditMeta {
   equipmentCost: number;
   bdiCost: number;
   taxCost: number;
-  pricingMarginPct?: number;
+  pricingMarginPct?: number | null;
   totalValue: number;
-  downPaymentPct: number;
-  installmentsCount: number;
+  downPaymentPct: number | null;
+  installmentsCount: number | null;
+  promisedStartDate?: string;
   probabilityPct: number;
   status: QuoteStatus;
+  closedOn?: string;
   discardReason: string;
   lossReason?: string;
   version?: string;
@@ -106,7 +135,7 @@ export type ProjectStatus = 'Contratada' | 'Em execução' | 'Concluída';
 export type ProjectContractKind = 'Principal' | 'Satélite';
 export type ProjectPlanningStatus = 'Aguardando modelo de cronograma' | 'Cronograma criado';
 
-export interface Project extends AuditMeta {
+export interface Project extends AuditMeta, ArchiveMeta {
   id: string;
   name: string;
   quoteId: string;
@@ -119,6 +148,7 @@ export interface Project extends AuditMeta {
   workInProgressLimit?: number;
   scheduleBaselineVersion?: number;
   scheduleStageIds?: string[];
+  customerMaterialIds?: string[];
   contractValue: number;
   contractPdf?: Bytes;
   downPaymentPct?: number;
@@ -159,6 +189,7 @@ export interface ProjectStage extends AuditMeta {
   baselineDurationWeeks: number;
   baselineBudgetedCost?: number;
   progressPct: number;
+  completedDate?: string;
   budgetedCost: number;
   popId: string;
   dependsOn: string[];
@@ -168,7 +199,30 @@ export interface ProjectStage extends AuditMeta {
   delayCategory: string;
   delayJustification: string;
   checklistCompleted: string[];
+  standardChecklist?: string[];
   popReview?: StagePopReview | null;
+}
+
+export type CustomerMaterialStatus = 'A comprar' | 'Comprado' | 'Em transporte' | 'Entregue';
+
+export interface CustomerMaterialInput {
+  stageId: string;
+  description: string;
+  quantity: number | null;
+  unit: string;
+  leadDays: number;
+  promisedDate: string;
+  deliveredDate: string;
+  status: CustomerMaterialStatus;
+  clientContact: string;
+  notes: string;
+  templateKey?: string;
+}
+
+export interface CustomerMaterial extends AuditMeta, CustomerMaterialInput {
+  id: string;
+  projectId: string;
+  auditId: string;
 }
 
 export interface ScheduleBaselineStage {
@@ -215,7 +269,14 @@ export interface DailyLog extends AuditMeta {
 }
 
 export type TransactionKind = 'income' | 'expense' | 'loan';
-export type TransactionStatus = 'Recebido' | 'Pago' | 'A vencer' | 'Em atraso' | 'Não é receita';
+export type TransactionStatus = 'Recebido' | 'Pago' | 'A vencer' | 'Em atraso' | 'Não é receita' | 'Estornado' | 'Estorno';
+export interface ReceiptInvoice {
+  number: string;
+  issuedDate: string;
+  url: string;
+  file?: { id: string; name: string; mimeType: string; sizeBytes: number; sha256: string };
+}
+
 export type InvoiceStatus = 'Emitida' | 'A emitir' | 'Não emitida' | 'Não se aplica';
 export type TransactionSource = 'manual' | 'orcamento' | 'planilha' | 'extrato' | 'folha';
 
@@ -234,8 +295,12 @@ export interface Installment extends AuditMeta {
   amount: number;
   status: InstallmentStatus;
   invoiceStatus: InvoiceStatus;
+  invoiceDetails?: ReceiptInvoice;
   receivedDate: string;
   transactionId: string;
+  receiptReversalAuditId?: string;
+  reminderMessageId?: string;
+  reminderSentAt?: unknown;
 }
 
 export interface FinancialTransaction extends AuditMeta {
@@ -250,6 +315,10 @@ export interface FinancialTransaction extends AuditMeta {
   amount: number;
   isForecast: boolean;
   wasForecast?: boolean;
+  reversalId?: string;
+  reversalOfId?: string;
+  reversalReason?: string;
+  reversalAuditId?: string;
   statementKey?: string;
   payrollEmployeeId?: string;
   payrollPeriod?: string;
@@ -258,6 +327,7 @@ export interface FinancialTransaction extends AuditMeta {
   payrollProvisions?: number;
   status: TransactionStatus;
   invoiceStatus: InvoiceStatus;
+  invoiceDetails?: ReceiptInvoice;
   paymentMethod: string;
   receiptRef?: string;
   receiptFile?: { name: string; mimeType: string; content: Bytes };
@@ -299,7 +369,7 @@ export interface EmployeeOccurrence extends AuditMeta {
 export type EpiStatus = 'Em dia' | 'A repor' | 'Pendente';
 export type OnboardingStatus = 'Concluída' | 'Em andamento' | 'Pendente';
 
-export interface Employee extends AuditMeta {
+export interface Employee extends AuditMeta, ArchiveMeta {
   id: string;
   name: string;
   role: string;
@@ -449,7 +519,12 @@ export interface Tender extends AuditMeta {
   agency: string;
   objectTitle: string;
   openingDate: string;
-  estimatedValue: number;
+  openingTime?: string;
+  closingDate?: string;
+  closingTime?: string;
+  estimatedValue: number | null;
+  pncpNumber?: string;
+  qualificationChecklist?: TenderChecklist;
   status: TenderStatus;
   notes: string;
 }
@@ -473,6 +548,7 @@ export interface AuditLog {
   registeredBy: ActorRole;
   action: 'Criação' | 'Atualização' | 'Exclusão' | 'Importação';
   entityType: string;
+  entityId?: string;
   summary: string;
   beforeValue?: string;
   afterValue?: string;
@@ -486,6 +562,7 @@ export interface PilotisDataState {
   projects: Project[];
   installments: Installment[];
   stages: ProjectStage[];
+  customerMaterials?: CustomerMaterial[];
   projectRisks?: ProjectRisk[];
   baselines?: ScheduleBaseline[];
   scheduleProgress?: ScheduleProgress[];
@@ -509,6 +586,9 @@ export interface ProjectClosure extends AuditMeta {
   projectId: string;
   date: string;
   dre: import('../domain/dre').DreObraResult;
+  pendingIds?: string[];
+  pendingDescriptions?: string[];
+  pendingReason?: string;
 }
 
 export interface MarketingPhotoRef {

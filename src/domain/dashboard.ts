@@ -1,3 +1,6 @@
+import { cashWarningPolicy } from './cashWarnings';
+import { receivedWithoutInvoiceTotal } from './complianceWorkflows';
+import { weeksToCalendarDays } from './customerMaterials';
 import type { PilotisDataState, Project, Quote } from '../types/pilotis';
 import { addDaysISO, addMonthsISO, formatMonthLabelBR, isValidISODate, monthKey } from './formatters';
 import {
@@ -64,14 +67,14 @@ export function calcularPainelDashboard(data: PilotisDataState, referenceDate = 
   const lateStages = new Map<string, number>();
   const work = data.projects.filter(isActiveProject).map((project) => {
     const stages = data.stages.filter((stage) => stage.projectId === project.id);
-    const schedule = getProjectSchedule(project, stages, referenceDate);
+    const schedule = getProjectSchedule(project, stages, referenceDate, data.customerMaterials);
     const dates = projectDates(project, schedule.forecastEndDate);
     const window: ContractWindow = { start: dates.start, end: dates.end && dates.end >= referenceDate ? dates.end : null };
     if (!schedule.criticalPath.cicloDetectado && schedule.todayWeek !== null) {
       for (const stage of stages) {
         const plannedEnd = schedule.details.get(stage.id)?.terminoMaisCedo;
         if (stage.status === 'Concluída' || plannedEnd === undefined) continue;
-        const delay = Math.round(schedule.todayWeek * 7) - Math.ceil(plannedEnd * 7);
+        const delay = Math.round(schedule.todayWeek * 7) - weeksToCalendarDays(plannedEnd);
         if (delay > 0) lateStages.set(stage.id, delay);
       }
     }
@@ -81,14 +84,16 @@ export function calcularPainelDashboard(data: PilotisDataState, referenceDate = 
       progress: calcularProgressoObra(project.id, stages),
       nextStage: schedule.nextStage?.name,
       completion: dates.end,
-      delayedStagesCount: stages.filter((stage) => stage.status !== 'Concluída' && (lateStages.has(stage.id) || stage.delayJustification)).length,
+      delayedStagesCount: stages.filter((stage) => stage.status !== 'Concluída' && (lateStages.has(stage.id) || stage.delayJustification || schedule.materials.blockedStages.has(stage.id))).length,
     };
   });
 
   // Project from the current month so its movements carry into the five full months shown.
-  const forecast = calcularPrevisaoCaixa(data, DASHBOARD_MONTHS_AHEAD + 1, referenceDate);
+  const cashPolicy = cashWarningPolicy(data.settings);
+  const forecast = calcularPrevisaoCaixa(data, Math.max(DASHBOARD_MONTHS_AHEAD, cashPolicy.monthsAhead) + 1, referenceDate);
   return {
     metrics,
+    receivedWithoutInvoice: receivedWithoutInvoiceTotal(data.transactions, data.installments),
     referenceDate,
     isEmpty,
     openQuotes,
@@ -96,8 +101,8 @@ export function calcularPainelDashboard(data: PilotisDataState, referenceDate = 
     canConfirmQuote,
     work,
     coverage: data.projects.length || data.quotes.length ? futureCoverage(work.map(({ window }) => window), referenceDate) : [],
-    projection: forecast.meses.slice(1),
+    projection: forecast.meses.slice(1, DASHBOARD_MONTHS_AHEAD + 1),
     currentMonthBalance: forecast.meses[0]?.saldoProjetado ?? null,
-    alerts: calcularAlertasSistema(data, referenceDate, { forecast, lateStages }),
+    alerts: calcularAlertasSistema(data, referenceDate, { forecast, lateStages, cashPolicy }),
   };
 }

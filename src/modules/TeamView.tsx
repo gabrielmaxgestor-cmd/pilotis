@@ -1,4 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useActor } from '../hooks/useActor';
+import { RecordLifecycleButton } from '../components/ui/ArchivedRecords';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ListToolbar, SortHeading, useListFilters } from '../components/ui/ListFilters';
+import { normalizeSearch, recordDay } from '../domain/listQuery';
+import { updateViewUrl, useViewParam, useViewTab } from '../hooks/useViewUrl';
 import { DataList } from '../components/ui/DataList';
 import {
   AlertNote,
@@ -6,7 +11,7 @@ import {
   KpiCard,
   Modal,
   PageHeader,
-  RegisteredBySelect,
+  ActingAs,
   SegmentedControl,
   StatusBadge,
   Tabs,
@@ -21,7 +26,6 @@ import {
   upsertCompanySettings,
 } from '../services/pilotisService';
 import type {
-  ActorRole,
   Employee,
   EmployeeOccurrence,
   EmployeeOccurrenceKind,
@@ -31,6 +35,8 @@ import type {
   PilotisDataState,
 } from '../types/pilotis';
 import {
+  addDaysISO,
+  addMonthsISO,
   avaliarValidadeSst,
   calcularEncargosColaborador,
   calcularPendenciasSegurancaEquipe,
@@ -39,6 +45,7 @@ import {
   formatMonthLabelBR,
   onboardingDeadline,
   isPublishedPop,
+  normalizeCompetence,
   getOnboardingAlert,
   plannedWeeks,
   planningTodayISO,
@@ -70,15 +77,20 @@ export function TeamView({
   data,
   companyEmail,
   initialTab,
+  guided = false,
+  onGuidedBusy,
 }: {
   uid: string;
   data: PilotisDataState;
   companyEmail?: string | null;
   initialTab?: string;
+  guided?: boolean;
+  onGuidedBusy?: (busy: boolean) => void;
 }) {
-  const [tab, setTab] = useState(initialTab && TEAM_TABS.includes(initialTab) ? initialTab : 'Cadastro');
-  const [filterType, setFilterType] = useState('Todos');
-  const [selectedEmployeeId, setSelectedEmployeeId] = useState<string>('');
+  const [selectedTab, setTab] = useViewTab('team', TEAM_TABS, initialTab);
+  const tab = guided ? 'Cadastro' : selectedTab;
+  const [selectedEmployeeId, setSelectedEmployeeId] = useViewParam('team.colaborador');
+  const [recordId, setRecordId] = useViewParam('registro');
 
   // Modals
   const [empModalOpen, setEmpModalOpen] = useState(false);
@@ -91,6 +103,7 @@ export function TeamView({
   const [payrollModalOpen, setPayrollModalOpen] = useState(false);
 
   const [saving, setSaving] = useState(false);
+  useEffect(() => { onGuidedBusy?.(saving); return () => onGuidedBusy?.(false); }, [saving, onGuidedBusy]);
   const [feedback, setFeedback] = useState<{ tone: 'ok' | 'bad' | 'info'; title: string; text: string } | null>(null);
 
   // Employee form
@@ -108,7 +121,7 @@ export function TeamView({
   const [empNr35, setEmpNr35] = useState('');
   const [empEpi, setEmpEpi] = useState<EpiStatus>('Pendente');
   const [empOnboarding, setEmpOnboarding] = useState<OnboardingStatus>('Em andamento');
-  const [empActor, setEmpActor] = useState<ActorRole>('Sócio');
+  const empActor = useActor();
 
   // Allocation form
   const todayStr = planningTodayISO();
@@ -118,7 +131,7 @@ export function TeamView({
   const [allocStageId, setAllocStageId] = useState('');
   const [allocWeekStart, setAllocWeekStart] = useState(weeks[0] || todayISO());
   const [allocStatus, setAllocStatus] = useState<'Obra' | 'Férias'>('Obra');
-  const [allocActor, setAllocActor] = useState<ActorRole>('Sócio');
+  const allocActor = useActor();
 
   // Safety form
   const [safetyEmpId, setSafetyEmpId] = useState('');
@@ -129,14 +142,14 @@ export function TeamView({
   const [safetyOnboardingStart, setSafetyOnboardingStart] = useState('');
   const [safetyEpi, setSafetyEpi] = useState<EpiStatus>('Em dia');
   const [safetyOnboarding, setSafetyOnboarding] = useState<OnboardingStatus>('Concluída');
-  const [safetyActor, setSafetyActor] = useState<ActorRole>('Responsável administrativo');
+  const safetyActor = useActor();
 
   // Vacation form
   const [vacEmpId, setVacEmpId] = useState('');
   const [vacPeriod, setVacPeriod] = useState('');
   const [vacStart, setVacStart] = useState('');
   const [vacEnd, setVacEnd] = useState('');
-  const [vacActor, setVacActor] = useState<ActorRole>('Responsável administrativo');
+  const vacActor = useActor();
 
   // Occurrence form
   const [occurrences, setOccurrences] = useState<EmployeeOccurrence[]>([]);
@@ -144,7 +157,7 @@ export function TeamView({
   const [occType, setOccType] = useState<EmployeeOccurrenceKind>('Registro');
   const [occDate, setOccDate] = useState(todayStr);
   const [occText, setOccText] = useState('');
-  const [occActor, setOccActor] = useState<ActorRole>('Sócio');
+  const occActor = useActor();
 
   // Tax params form
   const [inssRate, setInssRate] = useState(String(data.settings?.inssRate ?? ''));
@@ -153,12 +166,13 @@ export function TeamView({
   const [thirteenthRate, setThirteenthRate] = useState(String(data.settings?.thirteenthRate ?? ''));
   const [taxEffectiveDate, setTaxEffectiveDate] = useState(data.settings?.taxParamsEffectiveDate || '');
   const [taxSource, setTaxSource] = useState(data.settings?.taxParamsSource || '');
-  const [taxActor, setTaxActor] = useState<ActorRole>('Responsável administrativo');
+  const taxActor = useActor();
 
   // Send payroll actor
-  const [payrollActor, setPayrollActor] = useState<ActorRole>('Responsável administrativo');
+  const payrollActor = useActor();
 
-  const [payrollMonth, setPayrollMonth] = useState(monthKey(todayStr));
+  const [payrollMonthParam, setPayrollMonth] = useViewParam('equipe.folha.mes');
+  const payrollMonth = normalizeCompetence(payrollMonthParam) || monthKey(todayStr);
   const [payrollDueDate, setPayrollDueDate] = useState('');
   const monthlyPayroll = useMemo(() => calculateTeamPayroll(data, payrollMonth), [data, payrollMonth]);
   const payroll = useMemo(
@@ -167,17 +181,87 @@ export function TeamView({
   );
 
   const selectedEmployee = data.employees.find((e) => e.id === selectedEmployeeId) || null;
+  const occurrenceEmployeeId = selectedEmployee?.id;
 
   useEffect(() => {
     setOccurrences([]);
     setOccurrenceError(false);
-    if (!selectedEmployeeId) return;
-    return subscribeEmployeeOccurrences(uid, selectedEmployeeId, setOccurrences, () => setOccurrenceError(true));
-  }, [uid, selectedEmployeeId]);
+    if (!occurrenceEmployeeId) return;
+    return subscribeEmployeeOccurrences(uid, occurrenceEmployeeId, setOccurrences, () => setOccurrenceError(true));
+  }, [uid, occurrenceEmployeeId]);
 
-  const filteredEmployees = data.employees.filter((e) => {
-    if (filterType === 'Todos') return true;
-    return e.employmentType === filterType;
+  const allocationsByEmployee = new Map<string, PilotisDataState['allocations']>();
+  for (const allocation of data.allocations) {
+    const records = allocationsByEmployee.get(allocation.employeeId) ?? [];
+    records.push(allocation);
+    allocationsByEmployee.set(allocation.employeeId, records);
+  }
+  const safetyStatus = (row: Employee) => [row.asoExpiry, row.nr18Expiry, row.nr35Expiry, row.epiExpiry]
+    .some((date) => avaliarValidadeSst(date || '', todayStr).expiredOrSoon) || row.epiStatus !== 'Em dia'
+    ? 'Com pendências' : 'Em dia';
+  const vacationStatus = (row: Employee) => row.employmentType !== 'CLT'
+    ? 'Sem férias (não CLT)' : row.vacationScheduled ? 'Aprovada' : 'Pendente';
+  const employeeStatus = (row: Employee) => {
+    if (tab === 'Férias') return vacationStatus(row);
+    if (tab === 'Segurança e capacitação') return safetyStatus(row);
+    if (tab === 'Alocação') {
+      const assignment = resolveTeamWeek(row, weeks[0] ?? todayStr, data);
+      if (assignment.conflict || assignment.vacation || !assignment.started || !assignment.project) return assignment.label;
+      return assignment.project.contractKind === 'Satélite' || assignment.project.type === 'Obra satélite' ? 'Satélite' : 'Obra';
+    }
+    return row.employmentType;
+  };
+  const roster = useListFilters('equipe.' + normalizeSearch(tab).replace(/\W+/g, '-'), data.employees, {
+    text: (row) => [row.name, row.role, row.employmentType, row.currentProjectName, row.id],
+    status: employeeStatus,
+    projects: (row) => [row.currentProjectId, ...(allocationsByEmployee.get(row.id) ?? []).map((item) => item.projectId)],
+    dates: (row, projectId) => tab === 'Alocação' ? (allocationsByEmployee.get(row.id) ?? [])
+      .filter((item) => !projectId || item.projectId === projectId).map((item) => item.weekStart)
+      : tab === 'Segurança e capacitação' ? [row.asoExpiry, row.nr18Expiry, row.nr35Expiry, row.epiExpiry || '']
+      : tab === 'Férias' ? [row.vacationStart || '', row.vacationEnd || '']
+      : row.startDate || recordDay(row.createdAt),
+    interval: (row) => tab === 'Férias' && row.vacationStart && row.vacationEnd
+      ? [row.vacationStart, row.vacationEnd] : undefined,
+    columns: [
+      { key: 'name', label: 'Colaborador', value: (row) => row.name },
+      { key: 'role', label: 'Especialidade', value: (row) => row.role },
+      { key: 'employment', label: 'Vínculo', value: (row) => row.employmentType },
+      { key: 'project', label: 'Obra atual', value: (row) => row.currentProjectName },
+      { key: 'salary', label: 'Salário / base', value: (row) => row.baseSalary },
+      { key: 'status', label: 'Situação', value: employeeStatus },
+      { key: 'safety', label: 'Segurança', value: safetyStatus },
+      { key: 'start', label: 'Admissão', value: (row) => row.startDate },
+      ...(tab === 'Férias' ? [
+        { key: 'vacationPeriod', label: 'Período aquisitivo', value: (row: Employee) => row.vacationPeriod },
+        { key: 'vacationStart', label: 'Férias programadas', value: (row: Employee) => row.vacationStart },
+      ] : []),
+      ...(tab === 'Segurança e capacitação' ? [
+        { key: 'aso', label: 'ASO', value: (row: Employee) => row.asoExpiry },
+        { key: 'nr18', label: 'NR-18', value: (row: Employee) => row.nr18Expiry },
+        { key: 'nr35', label: 'NR-35', value: (row: Employee) => row.nr35Expiry },
+        { key: 'epi', label: 'EPIs', value: (row: Employee) => row.epiExpiry || row.epiStatus },
+        { key: 'onboarding', label: 'Integração', value: (row: Employee) => row.onboardingStatus },
+      ] : []),
+    ],
+  });
+  const filteredEmployees = roster.rows;
+  const employeesById = new Map(data.employees.map((employee) => [employee.id, employee]));
+  const payrollStart = payrollMonth + '-01';
+  const payrollEnd = addDaysISO(addMonthsISO(payrollStart, 1), -1);
+  const payrollList = useListFilters('equipe.folha', monthlyPayroll.lines, {
+    text: (row) => [row.employeeName, row.projectName, row.category, employeesById.get(row.employeeId)?.role],
+    status: (row) => row.vacation ? 'Férias' : employeesById.get(row.employeeId)?.employmentType || 'Sem vínculo registrado',
+    projects: (row) => row.projectId,
+    dates: () => payrollStart,
+    interval: () => [payrollStart, payrollEnd],
+    columns: [
+      { key: 'person', label: 'Colaborador', value: (row) => row.employeeName },
+      { key: 'center', label: 'Centro de custo', value: (row) => row.projectName },
+      { key: 'base', label: 'Remuneração', value: (row) => row.base },
+      { key: 'charges', label: 'Encargos', value: (row) => row.charges },
+      { key: 'provisions', label: 'Provisões de férias e 13º', value: (row) => row.provisions },
+      { key: 'total', label: 'Custo previsto', value: (row) => row.charges === null ? null : row.amount },
+    ],
   });
 
   const expiringTrainingCount = useMemo(
@@ -189,19 +273,42 @@ export function TeamView({
     employee,
     cells: weeks.map((week) => resolveTeamWeek(employee, week, data)),
   })), [data, weeks]);
+  const matrixByEmployee = new Map(matrix.map((row) => [row.employee.id, row]));
+  const visibleMatrix = filteredEmployees.map((employee) => matrixByEmployee.get(employee.id)!);
   function allocationLabel(cell: ReturnType<typeof resolveTeamWeek>) {
     const stage = data.stages.find((item) => item.id === cell.allocation?.stageId);
     return stage && !cell.conflict && !cell.vacation && cell.started ? stage.name + ' · ' + cell.label : cell.label;
   }
 
-  function openAllocationCell(employee: Employee, week: string, cell: ReturnType<typeof resolveTeamWeek>) {
+  const openAllocationCell = useCallback((employee: Employee, week: string, cell: ReturnType<typeof resolveTeamWeek>) => {
     setAllocEmpId(employee.id);
     setAllocProjectId(cell.allocation?.projectId || employee.currentProjectId || '');
     setAllocWeekStart(week);
     setAllocStageId(cell.allocation?.stageId ?? '');
     setAllocStatus(cell.allocation?.status || 'Obra');
     setAllocModalOpen(true);
-  }
+  }, []);
+
+  const openSafetyForm = useCallback((employee: Employee) => {
+    setSafetyEmpId(employee.id);
+    setSafetyAso(employee.asoExpiry || '');
+    setSafetyEpiExpiry(employee.epiExpiry || '');
+    setSafetyOnboardingStart(employee.onboardingStart || employee.startDate || '');
+    setSafetyNr18(employee.nr18Expiry || '');
+    setSafetyNr35(employee.nr35Expiry || '');
+    setSafetyEpi(employee.epiStatus || 'Em dia');
+    setSafetyOnboarding(employee.onboardingStatus || 'Concluída');
+    setSafetyModalOpen(true);
+  }, []);
+
+  useEffect(() => {
+    if (!recordId || selectedEmployeeId || (tab !== 'Alocação' && tab !== 'Segurança e capacitação')) return;
+    const employee = data.employees.find((row) => row.id === recordId);
+    if (!employee) return;
+    if (tab === 'Alocação') openAllocationCell(employee, weeks[0], resolveTeamWeek(employee, weeks[0], data, todayStr));
+    else openSafetyForm(employee);
+    updateViewUrl({ registro: undefined });
+  }, [data, openAllocationCell, openSafetyForm, recordId, selectedEmployeeId, tab, todayStr, weeks]);
 
   const unallocatedEmployeesCount = data.employees.length ? matrix.filter((row) => row.cells[0]?.idle).length : null;
   const idleWeeks = matrix.reduce((sum, row) => sum + row.cells.filter((cell) => cell.idle).length, 0);
@@ -225,7 +332,7 @@ export function TeamView({
     setEmpNr35('');
     setEmpEpi('Pendente');
     setEmpOnboarding('Em andamento');
-    setEmpActor('Sócio');
+
     setEmpModalOpen(true);
   }
 
@@ -245,7 +352,7 @@ export function TeamView({
     setEmpNr35(emp.nr35Expiry || '');
     setEmpEpi(emp.epiStatus || 'Pendente');
     setEmpOnboarding(emp.onboardingStatus || 'Em andamento');
-    setEmpActor('Sócio');
+
     setEmpModalOpen(true);
   }
 
@@ -497,6 +604,7 @@ export function TeamView({
 
   if (selectedEmployee) {
     const isClt = selectedEmployee.employmentType === 'CLT';
+    const linkedVacation = data.allocations.find((row) => row.id === recordId && row.employeeId === selectedEmployee.id && row.status === 'Férias');
     const empCharges = calcularEncargosColaborador(selectedEmployee, data.settings, todayStr);
     const asoStatus = avaliarValidadeSst(selectedEmployee.asoExpiry, todayStr);
     const nr18Status = avaliarValidadeSst(selectedEmployee.nr18Expiry, todayStr);
@@ -539,11 +647,13 @@ export function TeamView({
               >
                 Editar
               </button>
+              <RecordLifecycleButton uid={uid} record={{ entity: 'employees', id: selectedEmployee.id, title: selectedEmployee.name }}
+                onSaved={() => setSelectedEmployeeId('')} />
               <button
                 type="button"
                 onClick={() => {
                   setOccText('');
-                  setOccActor('Sócio');
+
                   setOccurrenceModalOpen(true);
                 }}
                 className="px-4 py-2.5 rounded-lg bg-[#1F3A5F] text-white text-sm font-semibold hover:bg-[#182E4C] cursor-pointer"
@@ -668,7 +778,9 @@ export function TeamView({
             <div className="flex justify-between text-[13px] py-1">
               <span className="text-[#5B6472]">Férias programadas</span>
               <strong className="text-[#14181F]">
-                {isClt ? selectedEmployee.vacationScheduled || 'A programar' : 'Não se aplica'}
+                {isClt ? selectedEmployee.vacationStart && selectedEmployee.vacationEnd
+                  ? formatDateBR(selectedEmployee.vacationStart) + ' a ' + formatDateBR(selectedEmployee.vacationEnd)
+                  : selectedEmployee.vacationScheduled || 'A programar' : 'Não se aplica'}
               </strong>
             </div>
           </section>
@@ -713,6 +825,13 @@ export function TeamView({
             </ul>
           )}
         </section>
+        <Modal open={Boolean(linkedVacation)} onClose={() => setRecordId('')}
+          title={'Férias · ' + selectedEmployee.name}>
+          {linkedVacation && <div className="grid gap-2 text-sm">
+            <p>Período registrado na alocação semanal.</p>
+            <p>{formatDateBR(linkedVacation.effectiveFrom || linkedVacation.weekStart)} a {formatDateBR(addDaysISO(linkedVacation.weekStart, 6))}</p>
+          </div>}
+        </Modal>
         <Modal
           open={occurrenceModalOpen}
           onClose={() => setOccurrenceModalOpen(false)}
@@ -746,7 +865,7 @@ export function TeamView({
               />
             </div>
             {feedback?.tone === 'bad' && <AlertNote tone="bad" title={feedback.title}>{feedback.text}</AlertNote>}
-          <RegisteredBySelect value={occActor} onChange={setOccActor} id="occ-actor" />
+          <ActingAs />
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
@@ -978,7 +1097,7 @@ export function TeamView({
           </div>
 
           {feedback?.tone === 'bad' && <AlertNote tone="bad" title={feedback.title}>{feedback.text}</AlertNote>}
-          <RegisteredBySelect value={empActor} onChange={setEmpActor} id="emp-actor" />
+          <ActingAs />
 
           <div className="flex justify-end gap-2 pt-2">
             <button
@@ -1059,7 +1178,10 @@ export function TeamView({
         </AlertNote>
       )}
 
-      <Tabs items={TEAM_TABS} active={tab} onChange={setTab} />
+      {!guided && <Tabs items={TEAM_TABS} active={tab} onChange={setTab} />}
+      {tab === 'Folha e encargos'
+        ? <ListToolbar key="folha" label="lançamentos da folha" list={payrollList} projects={[{ id: 'Empresa', name: 'Empresa' }, ...data.projects]} />
+        : <ListToolbar key={tab} label="colaboradores" list={roster} projects={data.projects} />}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <KpiCard
@@ -1119,23 +1241,18 @@ export function TeamView({
                 <h2 className="text-base font-semibold text-[#14181F]">
                   Equipe cadastrada ({filteredEmployees.length})
                 </h2>
-                <SegmentedControl
-                  items={['Todos', ...EMPLOYMENT_TYPES]}
-                  active={filterType}
-                  onChange={setFilterType}
-                />
               </div>
 
               <div className="hidden md:block overflow-x-auto">
                 <table className="w-full border-collapse">
                   <thead>
                     <tr className="bg-[#F0EEE9] text-left text-xs font-semibold text-[#5B6472]">
-                      <th className="py-2.5 px-3 rounded-l-lg">Colaborador</th>
-                      <th className="py-2.5 px-3">Especialidade</th>
-                      <th className="py-2.5 px-3">Vínculo</th>
-                      <th className="py-2.5 px-3">Obra atual</th>
-                      <th className="py-2.5 px-3 text-right">Salário / base</th>
-                      <th className="py-2.5 px-3 rounded-r-lg">Segurança</th>
+                      <SortHeading column="name" label="Colaborador" sort={roster.sort} className="py-2.5 px-3 rounded-l-lg" />
+                      <SortHeading column="role" label="Especialidade" sort={roster.sort} className="py-2.5 px-3" />
+                      <SortHeading column="employment" label="Vínculo" sort={roster.sort} className="py-2.5 px-3" />
+                      <SortHeading column="project" label="Obra atual" sort={roster.sort} className="py-2.5 px-3" />
+                      <SortHeading column="salary" label="Salário / base" sort={roster.sort} className="py-2.5 px-3 text-right" />
+                      <SortHeading column="safety" label="Segurança" sort={roster.sort} className="py-2.5 px-3 rounded-r-lg" />
                     </tr>
                   </thead>
                   <tbody>
@@ -1148,12 +1265,11 @@ export function TeamView({
                       return (
                         <tr
                           key={emp.id}
-                          onClick={() => setSelectedEmployeeId(emp.id)}
+                          onClick={() => setSelectedEmployeeId(emp.id, { push: true })}
                           className="border-b border-[#E4E1DA] text-[13px] hover:bg-[#F6F5F2] cursor-pointer"
                         >
-                          <td className="py-3 px-3 font-semibold text-[#1F3A5F] underline-offset-2 hover:underline">
-                            {emp.name}
-                          </td>
+                          <td className="py-3 px-3"><button type="button" className="font-semibold text-[#1F3A5F] underline"
+                            onClick={(event) => { event.stopPropagation(); setSelectedEmployeeId(emp.id, { push: true }); }}>{emp.name}</button></td>
                           <td className="py-3 px-3 text-[#5B6472]">{emp.role}</td>
                           <td className="py-3 px-3">
                             <StatusBadge label={emp.employmentType} />
@@ -1179,7 +1295,7 @@ export function TeamView({
                   <button
                     key={emp.id}
                     type="button"
-                    onClick={() => setSelectedEmployeeId(emp.id)}
+                    onClick={() => setSelectedEmployeeId(emp.id, { push: true })}
                     className="text-left border border-[#E4E1DA] rounded-xl p-4 flex flex-col gap-2 cursor-pointer"
                   >
                     <div className="flex items-center justify-between gap-2">
@@ -1229,11 +1345,11 @@ export function TeamView({
                         {formatShortDateBR(w)}
                       </div>
                     ))}
-                    {matrix.map(({ employee: emp, cells }) => (
+                    {visibleMatrix.map(({ employee: emp, cells }) => (
                       <div key={emp.id} className="contents">
                         <button
                           type="button"
-                          onClick={() => setSelectedEmployeeId(emp.id)}
+                          onClick={() => setSelectedEmployeeId(emp.id, { push: true })}
                           className="text-left font-semibold text-[#14181F] truncate px-2 py-1.5 hover:underline cursor-pointer"
                         >
                           {emp.name}
@@ -1266,7 +1382,7 @@ export function TeamView({
                 </div>
 
                 <ul className="grid gap-2 md:hidden">
-                  {matrix.map(({ employee, cells }) => (
+                  {visibleMatrix.map(({ employee, cells }) => (
                     <li key={employee.id} className="rounded-lg border border-[#E4E1DA] p-3">
                       <details>
                         <summary className="cursor-pointer break-words font-semibold text-[#1F3A5F]">{employee.name}</summary>
@@ -1345,15 +1461,15 @@ export function TeamView({
                   <table className="w-full border-collapse">
                     <thead>
                       <tr className="bg-[#F0EEE9] text-left text-xs font-semibold text-[#5B6472]">
-                        <th className="py-2.5 px-3 rounded-l-lg">Colaborador</th>
-                        <th className="py-2.5 px-3">Vínculo</th>
-                        <th className="py-2.5 px-3">Período aquisitivo</th>
-                        <th className="py-2.5 px-3">Férias programadas</th>
-                        <th className="py-2.5 px-3 rounded-r-lg">Status</th>
+                        <SortHeading column="name" label="Colaborador" sort={roster.sort} className="py-2.5 px-3 rounded-l-lg" />
+                        <SortHeading column="employment" label="Vínculo" sort={roster.sort} className="py-2.5 px-3" />
+                        <SortHeading column="vacationPeriod" label="Período aquisitivo" sort={roster.sort} className="py-2.5 px-3" />
+                        <SortHeading column="vacationStart" label="Férias programadas" sort={roster.sort} className="py-2.5 px-3" />
+                        <SortHeading column="status" label="Status" sort={roster.sort} className="py-2.5 px-3 rounded-r-lg" />
                       </tr>
                     </thead>
                     <tbody>
-                      {data.employees.map((emp) => {
+                      {filteredEmployees.map((emp) => {
                         const isClt = emp.employmentType === 'CLT';
                         const statusLabel = !isClt
                           ? 'Sem férias (não CLT)'
@@ -1381,7 +1497,7 @@ export function TeamView({
                 </div>
 
                 <div className="md:hidden flex flex-col gap-3">
-                  {data.employees.map((emp) => (
+                  {filteredEmployees.map((emp) => (
                     <div key={emp.id} className="border border-[#E4E1DA] rounded-xl p-4 flex flex-col gap-1.5">
                       <div className="flex items-center justify-between">
                         <strong className="text-sm text-[#14181F]">{emp.name}</strong>
@@ -1445,17 +1561,8 @@ export function TeamView({
                     <button
                       type="button"
                       onClick={() => {
-                        const emp = data.employees[0];
-                        if (!emp) return;
-                        setSafetyEmpId(emp.id);
-                        setSafetyAso(emp.asoExpiry || '');
-                      setSafetyEpiExpiry(emp.epiExpiry || '');
-                      setSafetyOnboardingStart(emp.onboardingStart || emp.startDate || '');
-                        setSafetyNr18(emp.nr18Expiry || '');
-                        setSafetyNr35(emp.nr35Expiry || '');
-                        setSafetyEpi(emp.epiStatus || 'Em dia');
-                        setSafetyOnboarding(emp.onboardingStatus || 'Concluída');
-                        setSafetyModalOpen(true);
+                        const employee = data.employees[0];
+                        if (employee) openSafetyForm(employee);
                       }}
                       className="px-3 py-1.5 rounded-lg bg-[#1F3A5F] text-white text-xs font-semibold cursor-pointer"
                     >
@@ -1468,16 +1575,16 @@ export function TeamView({
                   <table className="w-full border-collapse">
                     <thead>
                       <tr className="bg-[#F0EEE9] text-left text-xs font-semibold text-[#5B6472]">
-                        <th className="py-2.5 px-3 rounded-l-lg">Colaborador</th>
-                        <th className="py-2.5 px-3">ASO</th>
-                        <th className="py-2.5 px-3">NR-18</th>
-                        <th className="py-2.5 px-3">NR-35</th>
-                        <th className="py-2.5 px-3">EPIs</th>
-                        <th className="py-2.5 px-3 rounded-r-lg">Integração</th>
+                        <SortHeading column="name" label="Colaborador" sort={roster.sort} className="py-2.5 px-3 rounded-l-lg" />
+                        <SortHeading column="aso" label="ASO" sort={roster.sort} className="py-2.5 px-3" />
+                        <SortHeading column="nr18" label="NR-18" sort={roster.sort} className="py-2.5 px-3" />
+                        <SortHeading column="nr35" label="NR-35" sort={roster.sort} className="py-2.5 px-3" />
+                        <SortHeading column="epi" label="EPIs" sort={roster.sort} className="py-2.5 px-3" />
+                        <SortHeading column="onboarding" label="Integração" sort={roster.sort} className="py-2.5 px-3 rounded-r-lg" />
                       </tr>
                     </thead>
                     <tbody>
-                      {data.employees.map((emp) => {
+                      {filteredEmployees.map((emp) => {
                         const aso = avaliarValidadeSst(emp.asoExpiry, todayStr);
                         const nr18 = avaliarValidadeSst(emp.nr18Expiry, todayStr);
                         const nr35 = avaliarValidadeSst(emp.nr35Expiry, todayStr);
@@ -1508,7 +1615,7 @@ export function TeamView({
                 </div>
 
                 <div className="md:hidden flex flex-col gap-3">
-                  {data.employees.map((emp) => (
+                  {filteredEmployees.map((emp) => (
                     <div key={emp.id} className="border border-[#E4E1DA] rounded-xl p-4 flex flex-col gap-2">
                       <strong className="text-sm text-[#14181F]">{emp.name}</strong>
                       <div className="flex flex-wrap gap-1.5">
@@ -1544,6 +1651,7 @@ export function TeamView({
               {!monthlyPayroll.configured && (
                 <AlertNote tone="warn" title="Encargos não configurados">
                   Os valores-base permanecem visíveis. Informe as alíquotas da empresa e a vigência para enviar a folha.
+                  {' '}<a className="underline font-semibold" href="/configuracoes?primeirosPassos=charges">Configurar encargos no assistente</a>
                 </AlertNote>
               )}
               {monthlyPayroll.conflicts.length > 0 && (
@@ -1551,7 +1659,7 @@ export function TeamView({
                   {monthlyPayroll.conflicts.join(', ')}. Corrija as semanas na aba Alocação.
                 </AlertNote>
               )}
-              <DataList rows={monthlyPayroll.lines} keyExtractor={(row, index) => row.employeeId + '-' + index} emptyTitle="Sem dados"
+              <DataList rows={payrollList.rows} sort={payrollList.sort} keyExtractor={(row, index) => row.employeeId + '-' + index} emptyTitle="Sem dados"
                 columns={[
                   { key: 'person', header: 'Colaborador', render: (row) => row.employeeName },
                   { key: 'center', header: 'Centro de custo', render: (row) => row.projectName + (row.vacation ? ' · Férias' : '') },
@@ -1659,7 +1767,7 @@ export function TeamView({
               </select>
             </label>
           )}
-          <RegisteredBySelect value={allocActor} onChange={setAllocActor} id="alloc-actor" />
+          <ActingAs />
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
@@ -1796,7 +1904,7 @@ export function TeamView({
             </label>
           </div>
           {feedback?.tone === 'bad' && <AlertNote tone="bad" title={feedback.title}>{feedback.text}</AlertNote>}
-          <RegisteredBySelect value={safetyActor} onChange={setSafetyActor} id="saf-actor" />
+          <ActingAs />
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
@@ -1872,7 +1980,7 @@ export function TeamView({
           </div>
           <p className="text-xs text-[#5B6472]">Os dias de férias saem da alocação em obra e vão para o centro Empresa na folha. A projeção mantém a remuneração e as provisões calculadas.</p>
           {feedback?.tone === 'bad' && <AlertNote tone="bad" title={feedback.title}>{feedback.text}</AlertNote>}
-          <RegisteredBySelect value={vacActor} onChange={setVacActor} id="vac-actor" />
+          <ActingAs />
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
@@ -1984,7 +2092,7 @@ export function TeamView({
             </div>
           </div>
           {feedback?.tone === 'bad' && <AlertNote tone="bad" title={feedback.title}>{feedback.text}</AlertNote>}
-          <RegisteredBySelect value={taxActor} onChange={setTaxActor} id="tax-actor" />
+          <ActingAs />
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
@@ -2019,7 +2127,7 @@ export function TeamView({
               onChange={(e) => setPayrollDueDate(e.target.value)} className="block w-full rounded-lg border border-[#E4E1DA] p-2" />
           </label>
           {feedback?.tone === 'bad' && <AlertNote tone="bad" title={feedback.title}>{feedback.text}</AlertNote>}
-          <RegisteredBySelect value={payrollActor} onChange={setPayrollActor} id="pay-actor" />
+          <ActingAs />
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"

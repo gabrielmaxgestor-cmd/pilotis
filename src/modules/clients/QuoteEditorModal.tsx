@@ -1,10 +1,14 @@
+import { describeQuoteChanges, missingQuoteConditions } from '../../domain/quoteWorkflow';
+import { useActor } from '../../hooks/useActor';
+import { QuotePricingSuggestion } from './QuotePricingSuggestion';
+import type { ProjectHistory } from '../../domain/historyReports';
 import { useEffect, useMemo, useState } from 'react';
 import {
   Button,
   Input,
   Modal,
   Note,
-  RegisteredBySelect,
+  ActingAs,
   Select,
   StatusBadge,
   Textarea,
@@ -21,7 +25,6 @@ import {
 } from '../../domain';
 import { createRecord, updateRecord } from '../../services/pilotisService';
 import type {
-  ActorRole,
   Client,
   CompanySettings,
   Employee,
@@ -52,6 +55,8 @@ export function QuoteEditorModal({
   uid,
   editingQuote,
   preselectedClientId,
+  pricingHistory = [],
+  pricingLoadState,
   clients,
   quotesCount,
   employees,
@@ -64,6 +69,8 @@ export function QuoteEditorModal({
   uid: string;
   editingQuote: Quote | null;
   preselectedClientId?: string;
+  pricingHistory?: ProjectHistory;
+  pricingLoadState?: 'loading' | 'ready' | 'failed';
   clients: Client[];
   quotesCount: number;
   employees: Employee[];
@@ -82,6 +89,7 @@ export function QuoteEditorModal({
   const [areaM2, setAreaM2] = useState('');
   const [estimatedMonths, setEstimatedMonths] = useState('');
   const [validityDays, setValidityDays] = useState('');
+  const [promisedStartDate, setPromisedStartDate] = useState('');
   const [description, setDescription] = useState('');
   const [laborCost, setLaborCost] = useState('');
   const [subcontractCost, setSubcontractCost] = useState('');
@@ -96,7 +104,7 @@ export function QuoteEditorModal({
   const [lossReason, setLossReason] = useState('');
   const [createNewVersion, setCreateNewVersion] = useState(false);
   const [versionNote, setVersionNote] = useState('');
-  const [actor, setActor] = useState<ActorRole>('Sócio');
+  const actor = useActor();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -105,6 +113,7 @@ export function QuoteEditorModal({
     setError(null);
     if (editingQuote) {
       setClientId(editingQuote.clientId);
+      setPromisedStartDate(editingQuote.promisedStartDate || '');
       setOrigin(editingQuote.origin || '');
       setTitle(editingQuote.title);
       setType(editingQuote.type);
@@ -126,11 +135,12 @@ export function QuoteEditorModal({
       setLossReason(editingQuote.lossReason || '');
       setCreateNewVersion(false);
       setVersionNote('');
-      setActor('Sócio');
+
       return;
     }
 
     setClientId('');
+    setPromisedStartDate('');
     setOrigin('');
     setTitle('');
     setType('Casa residencial');
@@ -152,7 +162,7 @@ export function QuoteEditorModal({
     setLossReason('');
     setCreateNewVersion(false);
     setVersionNote('');
-    setActor('Sócio');
+
   }, [open, editingQuote]);
 
   const preselectedClient = clients.find((client) => client.id === preselectedClientId);
@@ -201,7 +211,7 @@ export function QuoteEditorModal({
   const hasPrice =
     keepExistingPrice || (hasValidPricingMargin && comp.custoTotal > 0 && Number.isFinite(comp.valorTotal));
   const totalNum = hasPrice ? comp.valorTotal : 0;
-  const pricingFields = hasValidPricingMargin ? { pricingMarginPct: marginPct } : {};
+  const pricingFields = keepExistingPrice && editingQuote?.pricingMarginPct === undefined ? {} : { pricingMarginPct: hasValidPricingMargin ? marginPct : null };
 
   const marginCheck = useMemo(
     () => avaliarMargemContraMeta(comp.margemPct, settings?.targetMarginPct),
@@ -239,39 +249,47 @@ export function QuoteEditorModal({
     [editingQuote?.versionHistory]
   );
 
+  const selectedClient = clients.find((item) => item.id === clientId);
+  const candidate = {
+    clientId: selectedClient?.id || '', clientName: clampStr(selectedClient?.name || '', 140),
+    title: clampStr(title.trim(), 160), type, city: clampStr(city, 80), areaM2: Math.max(0, Number(areaM2) || 0),
+    estimatedMonths: Number(estimatedMonths) || 0, validityDays: Number(validityDays) || 0,
+    description: clampStr(description, 1500), origin: clampStr(origin || selectedClient?.origin || '', 80),
+    promisedStartDate, ...costs, ...pricingFields, totalValue: totalNum,
+    downPaymentPct: downPaymentPct.trim() ? Number(downPaymentPct) : null,
+    installmentsCount: installmentsCount.trim() ? installmentsNum : null,
+    probabilityPct: status === 'Perdido' ? 0 : status === 'Ganho' ? 100 : Math.min(100, Math.max(0, Number(probabilityPct) || 0)),
+    status, lossReason: status === 'Perdido' ? clampStr(lossReason, 300) : '',
+  };
+  const missingConditions = missingQuoteConditions(candidate);
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (isConfirmed) return;
-    if (!clientId) {
-      setError('Selecione ou cadastre um cliente antes de salvar o orçamento.');
+    if (!clientId && !title.trim()) {
+      setError('Informe o cliente ou o título da obra para salvar o rascunho.');
       return;
     }
-    if (!title.trim() || (!editingQuote && !city.trim())) {
-      setError('Informe o nome ou título da obra e a localidade.');
+    if (!isApprovedLocked && ['Enviado', 'Em negociação', 'Ganho'].includes(status) && missingConditions.length) {
+      setError('Complete os itens pendentes antes de enviar ou aprovar.');
       return;
     }
-    if (!isApprovedLocked && (!hasPrice || totalNum <= 0 || Object.values(costs).some((cost) => !Number.isFinite(cost) || cost < 0))) {
-      setError('Informe os custos e uma margem de precificação de 0 a 99,99% para calcular o valor fechado.');
+    if ((downPaymentPct.trim() && (!Number.isFinite(Number(downPaymentPct)) || Number(downPaymentPct) < 0 || Number(downPaymentPct) > 100)) ||
+        (installmentsCount.trim() && (!Number.isInteger(installmentsNum) || installmentsNum < 1 || installmentsNum > 36)) ||
+        (pricingMargin.trim() && !hasValidPricingMargin)) {
+      setError('Confira a margem (0 a 99,99%), a entrada (0 a 100%) e as parcelas (1 a 36).');
       return;
     }
-    if (!isApprovedLocked && !hasPaymentTerms) {
-      setError('Informe o percentual de entrada e um número de parcelas de 1 a 36.');
+    if (Object.values(costs).some((cost) => !Number.isFinite(cost) || cost < 0)) {
+      setError('Confira os custos informados.');
       return;
     }
     if (status === 'Perdido' && !lossReason.trim()) {
       setError('Informe o motivo da perda para fechar este orçamento como Perdido.');
       return;
     }
-    if (editingQuote && !isApprovedLocked && createNewVersion && !versionNote.trim()) {
-      setError('Descreva o que mudou nesta nova versão do orçamento.');
-      return;
-    }
-
-    const client = clients.find((c) => c.id === clientId);
-    if (!client) {
-      setError('Cliente não encontrado.');
-      return;
-    }
+    const client = clients.find((item) => item.id === clientId);
+    if (clientId && !client) { setError('Cliente não encontrado.'); return; }
 
     setSaving(true);
     setError(null);
@@ -296,23 +314,7 @@ export function QuoteEditorModal({
           actor,
           {
             code,
-            clientId: client.id,
-            clientName: clampStr(client.name, 140),
-            title: clampStr(title, 160),
-            type,
-            city: clampStr(city, 80),
-            areaM2: Math.max(0, Number(areaM2) || 0),
-            estimatedMonths: Number(estimatedMonths),
-            validityDays: Number(validityDays),
-            description: clampStr(description, 1500),
-            origin: clampStr(origin || client.origin, 80),
-            ...costs,
-            ...pricingFields,
-            totalValue: totalNum,
-            downPaymentPct: downPctNum,
-            installmentsCount: installmentsNum,
-            probabilityPct: status === 'Perdido' ? 0 : status === 'Ganho' ? 100 : Number(probabilityPct),
-            status,
+            ...candidate,
             discardReason: '',
             lossReason: status === 'Perdido' ? clampStr(lossReason, 300) : '',
             version: initialVersion,
@@ -353,7 +355,7 @@ export function QuoteEditorModal({
 
       const currentVersion = editingQuote.version || 'v1.0';
       const termsChanged = costsChanged || totalNum !== editingQuote.totalValue ||
-        downPctNum !== editingQuote.downPaymentPct || installmentsNum !== editingQuote.installmentsCount;
+        (downPaymentPct.trim() ? downPctNum : null) !== editingQuote.downPaymentPct || (installmentsCount.trim() ? installmentsNum : null) !== editingQuote.installmentsCount || promisedStartDate !== (editingQuote.promisedStartDate || '') || marginPct !== (editingQuote.pricingMarginPct ?? null);
       const shouldVersion = createNewVersion || termsChanged;
       const nextVersion = shouldVersion ? incrementQuoteVersion(currentVersion) : currentVersion;
       const existingHistory = editingQuote.versionHistory ? [...editingQuote.versionHistory] : [];
@@ -366,7 +368,7 @@ export function QuoteEditorModal({
             totalCost: comp.custoTotal,
             marginPct: comp.margemPct,
             registeredBy: actor,
-            note: createNewVersion ? versionNote : termsChanged ? 'Alteração de valores ou condições de pagamento' : 'Versão inicial',
+            note: describeQuoteChanges(editingQuote, candidate, versionNote),
           })
         );
       }
@@ -377,29 +379,7 @@ export function QuoteEditorModal({
         uid,
         actor,
         {
-          clientId: client.id,
-          clientName: clampStr(client.name, 140),
-          title: clampStr(title, 160),
-          type,
-          city: clampStr(city, 80),
-          areaM2: Math.max(0, Number(areaM2) || 0),
-          estimatedMonths: Number(estimatedMonths),
-          validityDays: Number(validityDays),
-          description: clampStr(description, 1500),
-          origin: clampStr(origin || client.origin, 80),
-          ...costs,
-          ...pricingFields,
-          totalValue: totalNum,
-          downPaymentPct: downPctNum,
-          installmentsCount: installmentsNum,
-          probabilityPct:
-            status === 'Perdido'
-              ? 0
-              : status === 'Ganho'
-                ? 100
-                : Math.min(100, Math.max(0, Number(probabilityPct) || 0)),
-          status,
-          lossReason: status === 'Perdido' ? clampStr(lossReason, 300) : '',
+          ...candidate,
           version: nextVersion,
           versionHistory: existingHistory.slice(-30),
           contractSignStatus:
@@ -432,7 +412,7 @@ export function QuoteEditorModal({
       subtitle="Composição de custos, margem contra a meta, versionamento e simulador de pagamento"
       maxWidth="max-w-4xl"
     >
-      <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+      <form noValidate onSubmit={handleSubmit} className="flex flex-col gap-4">
         {isApprovedLocked && (
           <Note variant="warning" title="Orçamento aprovado · valor congelado">
             O valor fechado ({formatBRL(editingQuote.totalValue)}) e a composição de custos deste orçamento aprovado ficam congelados. Qualquer alteração de valor só pode ser feita por aditivo contratual.
@@ -467,7 +447,7 @@ export function QuoteEditorModal({
                 value={clientId}
                 disabled={isApprovedLocked}
                 onChange={(e) => handleClientChange(e.target.value)}
-                required
+                required={status !== 'Rascunho'}
               >
                 <option value="">Selecione um cliente</option>
                 {clients.map((c) => (
@@ -496,7 +476,7 @@ export function QuoteEditorModal({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input
               label="Nome da obra / orçamento"
-              required
+              required={status !== 'Rascunho'}
               disabled={isApprovedLocked}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
@@ -505,7 +485,7 @@ export function QuoteEditorModal({
             <Input
               label="Localidade"
               disabled={isConfirmed}
-              required={!editingQuote}
+              required={false}
               value={city}
               onChange={(e) => setCity(e.target.value)}
               placeholder="Valença · RJ"
@@ -526,7 +506,7 @@ export function QuoteEditorModal({
             <Input
               label="Área (m²)"
               disabled={isConfirmed}
-              required={!editingQuote}
+              required={false}
               type="number"
               min={0}
               step="0.01"
@@ -537,7 +517,7 @@ export function QuoteEditorModal({
             <Input
               label="Prazo (meses)"
               disabled={isConfirmed}
-              required={!editingQuote}
+              required={false}
               type="number"
               min={1}
               max={48}
@@ -547,7 +527,7 @@ export function QuoteEditorModal({
             />
             <Input
               label="Validade (dias)"
-              required={!editingQuote}
+              required={false}
               type="number"
               min={1}
               max={180}
@@ -589,6 +569,9 @@ export function QuoteEditorModal({
             placeholder="Descreva padrão construtivo, número de pavimentos e observações técnicas."
           />
         </div>
+
+        <QuotePricingSuggestion history={pricingHistory} type={type} margin={totalNum > 0 ? comp.margemPct : null}
+          target={settings?.targetMarginPct} directCosts={comp.custosDiretos} loadState={pricingLoadState} />
 
         {/* Composição de custos + Margem */}
         <div className="bg-white border border-[#E4E1DA] rounded-[12px] p-4 flex flex-col gap-3">
@@ -664,7 +647,7 @@ export function QuoteEditorModal({
               min={0}
               max={99.99}
               step="0.01"
-              required={!keepExistingPrice}
+              required={false}
               disabled={isApprovedLocked}
               value={pricingMargin}
               onChange={(e) => setPricingMargin(e.target.value)}
@@ -729,6 +712,12 @@ export function QuoteEditorModal({
           )}
         </div>
 
+        <Input label="Data de início prometida (opcional)" type="date" value={promisedStartDate}
+          disabled={isApprovedLocked} onChange={(event) => setPromisedStartDate(event.target.value)} />
+        {['Enviado', 'Em negociação', 'Ganho'].includes(status) && missingConditions.length > 0 && <Note variant="warning" title="Falta preencher">
+          <ul className="list-disc pl-5">{missingConditions.map((item) => <li key={item}>{item}</li>)}</ul>
+        </Note>}
+
         {/* Simulador de pagamento */}
         <div className="bg-white border border-[#E4E1DA] rounded-[12px] p-4 flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -757,7 +746,7 @@ export function QuoteEditorModal({
               label="Entrada (%)"
               type="number"
               step="0.01"
-              required={!isApprovedLocked}
+              required={false}
               min={0}
               max={100}
               disabled={isApprovedLocked}
@@ -862,11 +851,11 @@ export function QuoteEditorModal({
 
             {createNewVersion && !isApprovedLocked && (
               <Input
-                label="Motivo ou resumo da nova versão"
-                required
+                label="Nota da nova versão (opcional)"
+                maxLength={500}
                 value={versionNote}
                 onChange={(e) => setVersionNote(e.target.value)}
-                placeholder="Descreva o que mudou nesta versão"
+                placeholder="Acrescente um contexto, se desejar"
               />
             )}
 
@@ -894,7 +883,7 @@ export function QuoteEditorModal({
           </div>
         )}
 
-        {!isConfirmed && <RegisteredBySelect value={actor} onChange={setActor} id="quote-editor-actor" />}
+        {!isConfirmed && <ActingAs />}
 
         {error && (
           <Note variant="danger" title="Verifique os dados">
@@ -915,7 +904,7 @@ export function QuoteEditorModal({
                   ? createNewVersion
                     ? `Salvar versão ${incrementQuoteVersion(editingQuote.version)}`
                     : 'Salvar alterações'
-                  : 'Salvar orçamento'}
+                  : status === 'Rascunho' ? 'Salvar rascunho' : 'Salvar orçamento'}
           </Button>}
         </div>
       </form>

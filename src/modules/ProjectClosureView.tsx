@@ -1,11 +1,15 @@
+import { useActor } from '../hooks/useActor';
+import { getActiveClosurePendencies } from '../domain/projectClosure';
+import { WhatsAppShortcut } from '../components/ui/WhatsAppShortcut';
+import { useViewParam } from '../hooks/useViewUrl';
 import { useEffect, useState } from 'react';
-import { Modal, RegisteredBySelect, StatusBadge } from '../components/ui/PilotisUI';
+import { Modal, ActingAs, StatusBadge } from '../components/ui/PilotisUI';
 import { formatBRL, formatDateBR, formatPercentBR, getClosureReview, getWarrantyWindow, planningTodayISO, summarizeWarrantyCalls } from '../domain';
 import type { DreObraResult } from '../domain/dre';
 import { readDailyLogPhoto } from '../services/dailyLogPhotos';
 import { getCachedDiaryPhoto } from '../services/fieldQueue';
 import { closeProject, saveProjectFollowUp, saveWarrantyCall } from '../services/pilotisService';
-import type { ActorRole, DailyLog, MarketingPhotoRef, PilotisDataState, Project, WarrantyCall, WarrantyStatus } from '../types/pilotis';
+import type { DailyLog, MarketingPhotoRef, PilotisDataState, Project, WarrantyCall, WarrantyStatus } from '../types/pilotis';
 
 const card = 'min-w-0 rounded-xl border border-[#E4E1DA] bg-white p-4 sm:p-5';
 const primary = 'rounded-lg bg-[#1F3A5F] px-3 py-2 text-sm font-semibold text-white focus-visible:ring-2 focus-visible:ring-[#1F3A5F] disabled:opacity-50';
@@ -116,14 +120,16 @@ export function ProjectClosureView({ uid, project, data, onAftercare }: {
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const [actor, setActor] = useState<ActorRole>('Sócio');
+  const actor = useActor();
   const [marketingPhotos, setMarketingPhotos] = useState<MarketingPhotoRef[]>([]);
   const [authorizationNote, setAuthorizationNote] = useState('');
+  const [pendingReason, setPendingReason] = useState('');
   const now = planningTodayISO();
   const review = getClosureReview(project, data, now);
   const closure = data.projectClosures?.find((row) => row.projectId === project.id);
   const warranty = getWarrantyWindow(project, now);
   const closed = project.status === 'Concluída';
+  const activePending = getActiveClosurePendencies(data, now).filter((row) => row.projectId === project.id);
 
   return (
     <div className="grid items-start gap-4 lg:grid-cols-2">
@@ -135,42 +141,57 @@ export function ProjectClosureView({ uid, project, data, onAftercare }: {
         {closed ? (
           <div className="grid gap-2 text-sm">
             <p>Garantia · <strong>{warranty ? formatDateBR(warranty.start) + ' a ' + formatDateBR(warranty.end) : 'Sem dados'}</strong></p>
+            {activePending.length > 0 && <section aria-label="Pendências do encerramento" className="grid gap-2 rounded-lg bg-[#FFF4DC] p-3">
+              <strong>Encerrada com pendências</strong>
+              <p>Motivo: {closure?.pendingReason}</p>
+              <ul className="list-disc pl-5">{activePending.map((item) => <li key={item.id}>{item.label} · {item.detail}</li>)}</ul>
+              <p className="text-xs">Regularize os itens nos módulos de origem. Os alertas são atualizados automaticamente.</p>
+            </section>}
             <button type="button" className={secondary + ' justify-self-start'} onClick={onAftercare}>Abrir pós-obra</button>
           </div>
         ) : (
           <>
             <ul className="grid gap-2">{review.items.map((item) => <li key={item.id} className="grid gap-1 rounded-lg bg-[#F6F5F2] p-2 text-sm">
               <div className="flex flex-wrap justify-between gap-2"><strong>{item.label}</strong>
-                <StatusBadge label={item.cleared ? 'Conferido' : 'Pendente'} tone={item.cleared ? 'ok' : 'warn'} />
+                <StatusBadge label={item.cleared ? 'Conferido' : item.id === 'stages' ? 'Impede encerramento' : 'Pendente'} tone={item.cleared ? 'ok' : 'warn'} />
               </div>
               <p className="break-words text-xs text-[#5B6472]">{item.detail}</p>
             </li>)}</ul>
             {project.status !== 'Em execução' && <p className="text-sm text-[#5B6472]">Inicie a execução para habilitar o encerramento.</p>}
-            <button type="button" className={primary + ' justify-self-start'} disabled={!review.canClose} onClick={() => { setOpen(true); setError(''); }}>Encerrar obra</button>
+            <button type="button" className={primary + ' justify-self-start'} disabled={!review.canCloseWithPending} onClick={() => { setOpen(true); setError(''); }}>
+              {review.pending.length ? 'Encerrar com pendências' : 'Encerrar obra'}</button>
           </>
         )}
       </section>
       {closed && !closure
         ? <p className={card + ' text-sm text-[#5B6472]'}>Sem DRE consolidado para este encerramento.</p>
         : <ClosingDre dre={closure?.dre ?? review.dre} date={closure?.date} />}
-      <Modal open={open} onClose={() => { if (!saving) setOpen(false); }} title="Encerrar obra" maxWidth="max-w-2xl">
+      <Modal open={open} onClose={() => setOpen(false)} title="Encerrar obra" maxWidth="max-w-2xl">
         <form className="grid gap-3" onSubmit={async (event) => {
           event.preventDefault();
+          if (saving) return;
           setSaving(true); setError('');
           try {
-            await closeProject(uid, actor, project.id, marketingPhotos, authorizationNote);
+            await closeProject(uid, actor, project.id, marketingPhotos, authorizationNote, pendingReason);
             setOpen(false); onAftercare();
           } catch (err) { setError(err instanceof Error ? err.message : 'Não foi possível encerrar a obra.'); }
           finally { setSaving(false); }
         }}>
           <p className="text-sm text-[#5B6472]">O encerramento consolida o DRE, inicia a garantia de um ano, libera a equipe e abre os pedidos de depoimento e indicação.</p>
+          {review.pending.length > 0 && <section className="grid gap-2 rounded-lg bg-[#FFF4DC] p-3">
+            <strong>Pendências que continuarão em acompanhamento</strong>
+            <ul className="list-disc pl-5 text-sm">{review.pending.map((item) => <li key={item.id}>{item.label} · {item.detail}</li>)}</ul>
+            <label className={label}>Motivo do encerramento com pendências
+              <textarea required maxLength={300} rows={2} className={input} value={pendingReason} onChange={(event) => setPendingReason(event.target.value)} />
+            </label>
+          </section>}
           <PhotoSelection logs={data.dailyLogs.filter((log) => log.projectId === project.id)} photos={marketingPhotos}
             onChange={setMarketingPhotos} note={authorizationNote} onNoteChange={setAuthorizationNote} />
-          <RegisteredBySelect id="close-project-actor" value={actor} onChange={setActor} />
+          <ActingAs />
           {error && <p role="alert" className="text-sm text-[#B42318]">{error}</p>}
           <div className="flex flex-wrap justify-end gap-2">
             <button type="button" className={secondary} disabled={saving} onClick={() => setOpen(false)}>Cancelar</button>
-            <button type="submit" className={primary} disabled={saving}>{saving ? 'Encerrando...' : 'Confirmar encerramento'}</button>
+            <button type="submit" className={primary} disabled={saving || !review.canCloseWithPending}>{saving ? 'Encerrando...' : review.pending.length ? 'Confirmar encerramento com pendências' : 'Confirmar encerramento'}</button>
           </div>
         </form>
       </Modal>
@@ -179,13 +200,15 @@ export function ProjectClosureView({ uid, project, data, onAftercare }: {
 }
 
 function WarrantyCalls({ uid, project, calls }: { uid: string; project: Project; calls: WarrantyCall[] }) {
+  const [recordId, setRecordId] = useViewParam('registro');
+  const linkedCall = calls.find((call) => call.id === recordId);
   const [editing, setEditing] = useState<WarrantyCall | 'new' | null>(null);
   const [description, setDescription] = useState('');
   const [openedDate, setOpenedDate] = useState('');
   const [deadlineDate, setDeadlineDate] = useState('');
   const [cost, setCost] = useState('');
   const [status, setStatus] = useState<WarrantyStatus>('Aberto');
-  const [actor, setActor] = useState<ActorRole>('Sócio');
+  const actor = useActor();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const today = planningTodayISO();
@@ -216,7 +239,20 @@ function WarrantyCalls({ uid, project, calls }: { uid: string; project: Project;
           </span>
         </button></li>)}
       </ul> : <p className="text-sm text-[#5B6472]">Sem chamados nesta obra.</p>}
-      <Modal open={Boolean(editing)} onClose={() => { if (!saving) setEditing(null); }}
+      <Modal open={Boolean(linkedCall)} title="Chamado de garantia" onClose={() => setRecordId('')}>
+        {linkedCall && <div className="grid gap-3 text-sm">
+          <p className="break-words font-semibold">{linkedCall.description}</p>
+          <StatusBadge label={linkedCall.status} />
+          <dl className="grid gap-2 sm:grid-cols-2">
+            <div><dt>Obra</dt><dd>{project.name}</dd></div>
+            <div><dt>Prazo</dt><dd>{formatDateBR(linkedCall.deadlineDate)}</dd></div>
+            <div><dt>Abertura</dt><dd>{formatDateBR(linkedCall.openedDate)}</dd></div>
+            <div><dt>Custo registrado</dt><dd>{formatBRL(linkedCall.cost)}</dd></div>
+          </dl>
+          <button type="button" className={secondary} onClick={() => { setRecordId(''); open(linkedCall); }}>Editar chamado</button>
+        </div>}
+      </Modal>
+      <Modal open={Boolean(editing)} onClose={() => setEditing(null)}
         title={editing === 'new' ? 'Registrar chamado' : 'Editar chamado'} maxWidth="max-w-lg">
         <form className="grid gap-3" onSubmit={async (event) => {
           event.preventDefault();
@@ -249,7 +285,7 @@ function WarrantyCalls({ uid, project, calls }: { uid: string; project: Project;
               </select>
             </label>
           </div>
-          <RegisteredBySelect id="post-warranty-actor" value={actor} onChange={setActor} />
+          <ActingAs />
           {error && <p role="alert" className="text-sm text-[#B42318]">{error}</p>}
           <button type="submit" className={primary + ' justify-self-end'} disabled={saving}>{saving ? 'Salvando...' : 'Salvar chamado'}</button>
         </form>
@@ -269,7 +305,7 @@ function FollowUp({ uid, project, data }: { uid: string; project: Project; data:
   const [referralRequestedAt, setReferralRequestedAt] = useState('');
   const [photos, setPhotos] = useState<MarketingPhotoRef[]>([]);
   const [note, setNote] = useState('');
-  const [actor, setActor] = useState<ActorRole>('Sócio');
+  const actor = useActor();
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState('');
@@ -303,6 +339,8 @@ function FollowUp({ uid, project, data }: { uid: string; project: Project; data:
                 catch { setCopied('Selecione e copie o texto da solicitação.'); }
               })();
             }}>Copiar texto</button>
+            <WhatsAppShortcut uid={uid} client={client} templates={data.settings?.whatsappTemplates} label="Pedir depoimento pelo WhatsApp"
+              target={{ model: 'testimonial', projectId: project.id, sourceId: project.id }} values={{ obra: project.name }} />
             {client?.email && <a className={secondary} href={'mailto:' + encodeURIComponent(client.email).replace('%40', '@') +
               '?subject=' + encodeURIComponent('Pós-obra · Pilotis') + '&body=' + encodeURIComponent(message)}>Abrir e-mail</a>}
           </div>
@@ -320,7 +358,7 @@ function FollowUp({ uid, project, data }: { uid: string; project: Project; data:
           })}
         </div> : <p className="text-sm text-[#5B6472]">Sem fotos autorizadas registradas.</p>}
       </section>
-      <Modal open={open} onClose={() => { if (!saving) setOpen(false); }} title="Acompanhamento pós-obra" maxWidth="max-w-2xl">
+      <Modal open={open} onClose={() => setOpen(false)} title="Acompanhamento pós-obra" maxWidth="max-w-2xl">
         <form className="grid gap-3" onSubmit={async (event) => {
           event.preventDefault();
           setSaving(true); setError('');
@@ -347,7 +385,7 @@ function FollowUp({ uid, project, data }: { uid: string; project: Project; data:
             <textarea className={input} rows={2} maxLength={2000} value={referrals} onChange={(event) => setReferrals(event.target.value)} />
           </label>
           <PhotoSelection logs={logs} photos={photos} onChange={setPhotos} note={note} onNoteChange={setNote} />
-          <RegisteredBySelect id="post-follow-up-actor" value={actor} onChange={setActor} />
+          <ActingAs />
           {error && <p role="alert" className="text-sm text-[#B42318]">{error}</p>}
           <button type="submit" className={primary + ' justify-self-end'} disabled={saving}>{saving ? 'Salvando...' : 'Salvar acompanhamento'}</button>
         </form>
@@ -359,16 +397,28 @@ function FollowUp({ uid, project, data }: { uid: string; project: Project; data:
 export function PostConstructionView({ uid, data, projectId, initialProjectId }: {
   uid: string; data: PilotisDataState; projectId?: string; initialProjectId?: string;
 }) {
+  const [recordId, setRecordId] = useViewParam('registro');
   const [activeOnly, setActiveOnly] = useState(!initialProjectId);
   const [selectedId, setSelectedId] = useState(initialProjectId ?? '');
   const today = planningTodayISO();
   const projects = data.projects.filter((row) => row.status === 'Concluída' && (!projectId || row.id === projectId));
   const visible = activeOnly && !projectId ? projects.filter((row) => getWarrantyWindow(row, today)?.active) : projects;
   const selected = visible.find((row) => row.id === selectedId) ?? visible[0];
+  const linkedWarranty = selected && selected.id === recordId ? getWarrantyWindow(selected, today) : null;
   const totals = summarizeWarrantyCalls(data.warrantyCalls.filter((call) => visible.some((row) => row.id === call.projectId)));
   const testimonials = (data.projectFollowUps ?? []).filter((row) => row.testimonial && visible.some((item) => item.id === row.projectId));
   return (
     <div className="grid gap-4">
+      <Modal open={Boolean(linkedWarranty)} onClose={() => setRecordId('')}
+        title={selected ? 'Garantia · ' + selected.name : 'Garantia'}>
+        {linkedWarranty && <div className="grid gap-3 text-sm">
+          <StatusBadge label={linkedWarranty.active ? 'Em garantia' : 'Fora do período de garantia'} />
+          <dl className="grid gap-2 sm:grid-cols-2">
+            <div><dt>Início da garantia</dt><dd>{formatDateBR(linkedWarranty.start)}</dd></div>
+            <div><dt>Fim da garantia</dt><dd>{formatDateBR(linkedWarranty.end)}</dd></div>
+          </dl>
+        </div>}
+      </Modal>
       {!projectId && <section className={card + ' grid gap-3'}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-base font-semibold">Pós-obra e garantia</h2>

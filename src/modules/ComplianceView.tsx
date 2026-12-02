@@ -1,6 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useActor } from '../hooks/useActor';
+import { getActiveClosurePendencies } from '../domain/projectClosure';
+import { ClosedChecklistReview } from './ClosedChecklistReview';
+import { updateViewUrl } from '../hooks/useViewUrl';
+import { InvoiceReceiptActions, InvoiceReceiptDialog } from '../components/ui/InvoiceReceiptDialog';
+import { ComplianceAttachmentsDialog } from '../components/ui/ComplianceAttachmentsDialog';
+import { COMPLIANCE_FILE_ACCEPT } from '../domain/complianceAttachments';
+import { useState } from 'react';
+import { ListToolbar, useListFilters, type ColumnSort } from '../components/ui/ListFilters';
+import { recordDay } from '../domain/listQuery';
+import { useViewParam, useViewTab } from '../hooks/useViewUrl';
 import { DataList, type DataListColumn } from '../components/ui/DataList';
-import { AlertNote, KpiCard, Modal, PageHeader, ProgressBar, RegisteredBySelect, StatusBadge, Tabs } from '../components/ui/PilotisUI';
+import { AlertNote, KpiCard, Modal, PageHeader, ProgressBar, ActingAs, StatusBadge, Tabs } from '../components/ui/PilotisUI';
 import {
   addDaysISO, addMonthsISO, calcularResumoConformidade, CERTIFICATE_TYPES, formatBRL, formatDateBR,
   formatMonthLabelBR, getInvoiceReceipts, normalizeCompetence, normalizeTenderCategory, OBLIGATION_TYPES,
@@ -8,8 +18,8 @@ import {
   resolverStatusConformidade, resolveWorkDocumentCategory, sumPendingInvoices, TENDER_CATEGORIES,
   toDomainComplianceItems, WORK_DOCUMENT_TYPES, type InvoiceReceipt,
 } from '../domain';
-import { markReceiptInvoiceIssued, readComplianceFile, saveComplianceItem } from '../services/pilotisService';
-import type { ActorRole, ComplianceItem, ComplianceKind, ComplianceStatus, PilotisDataState } from '../types/pilotis';
+import { saveComplianceItem } from '../services/pilotisService';
+import type { ComplianceItem, ComplianceKind, ComplianceStatus, PilotisDataState } from '../types/pilotis';
 
 const tabs = ['Obrigações', 'Certidões', 'Documentos por obra', 'Notas fiscais', 'Licitações'];
 const panel = 'grid min-w-0 gap-3 rounded-xl border border-[#E4E1DA] bg-white p-4 sm:p-5';
@@ -48,7 +58,7 @@ function ComplianceStatusBadge({ status, kind }: { status: ComplianceStatus; kin
     tone={status === 'Em atraso' ? 'bad' : status === 'Vence em breve' || status === 'Pendente' || status === 'Parcial' ? 'warn' : 'ok'} />;
 }
 
-function Records({ rows, kind, today, onEdit, onFile }: OptionActions & { rows: ComplianceItem[]; kind: ComplianceKind; today: string }) {
+function Records({ rows, kind, today, onEdit, onFile, sort }: OptionActions & { rows: ComplianceItem[]; kind: ComplianceKind; today: string; sort: ColumnSort }) {
   const columns: DataListColumn<ComplianceItem>[] = [
     { key: 'name', header: kind === 'Obrigação' ? 'Guia ou declaração' : 'Registro', render: (row) => <div>
       <strong className="break-words">{row.title}</strong><p className="text-xs text-[#5B6472]">{categoryOf(row)}</p>
@@ -61,14 +71,15 @@ function Records({ rows, kind, today, onEdit, onFile }: OptionActions & { rows: 
     }] : []),
     { key: 'date', header: kind === 'Obrigação' ? 'Vencimento' : 'Validade', render: (row) => formatDateBR(row.dueDate) },
     { key: 'status', header: 'Situação', render: (row) => <ComplianceStatusBadge status={statusOf(row, today)} kind={row.kind} /> },
-    { key: 'file', header: kind === 'Obrigação' ? 'Comprovante' : 'Arquivo', render: (row) => row.attachmentId
-      ? <button type="button" className="text-left font-semibold text-[#1F3A5F] underline focus-visible:ring-2 focus-visible:ring-[#1F3A5F]"
-          onClick={() => onFile(row)}>Baixar {row.fileName || 'arquivo'}</button>
-      : <span className="break-words text-[#5B6472]">{row.fileName ? 'Ref. ' + row.fileName : 'Sem arquivo'}</span> },
+    { key: 'file', header: kind === 'Obrigação' ? 'Comprovante' : 'Arquivo', render: (row) => <div className="grid gap-1">
+      {row.fileName && <span className="break-all text-[#5B6472]">{row.attachmentId ? '' : 'Ref. '}{row.fileName}</span>}
+      <button type="button" className="justify-self-start text-left font-semibold text-[#1F3A5F] underline focus-visible:ring-2 focus-visible:ring-[#1F3A5F]"
+        onClick={() => onFile(row)} aria-label={'Anexos de ' + row.title}>Anexos</button>
+    </div> },
     { key: 'edit', header: 'Ação', render: (row) => <button type="button" className={button} onClick={() => onEdit(row)} aria-label={'Editar ' + row.title}>Editar</button> },
   ];
   return <DataList rows={rows} columns={columns} keyExtractor={(row) => row.id}
-    caption={kind} emptyTitle="Sem registros neste recorte" emptyDescription="Os registros cadastrados aparecem aqui."
+    caption={kind} sort={sort} emptyTitle="Sem registros neste recorte" emptyDescription="Os registros cadastrados aparecem aqui."
     renderMobileCard={(row) => <article className={panel}>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div><strong className="break-words text-sm">{row.title}</strong><p className="text-xs text-[#5B6472]">{categoryOf(row)}</p></div>
@@ -81,8 +92,8 @@ function Records({ rows, kind, today, onEdit, onFile }: OptionActions & { rows: 
       </dl>
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <button type="button" className={button} onClick={() => onEdit(row)} aria-label={'Editar ' + row.title}>Editar</button>
-        {row.attachmentId ? <button type="button" className={button + ' break-all'} onClick={() => onFile(row)}>Baixar {row.fileName || 'arquivo'}</button>
-          : row.fileName && <span className={note}>Ref. {row.fileName}</span>}
+        <button type="button" className={button} onClick={() => onFile(row)} aria-label={'Anexos de ' + row.title}>Anexos</button>
+        {row.fileName && <span className={note + ' break-all'}>{row.attachmentId ? '' : 'Ref. '}{row.fileName}</span>}
       </div>
     </article>} />;
 }
@@ -133,24 +144,29 @@ export function ComplianceView({ uid, data, companyEmail, initialTab }: {
   uid: string; data: PilotisDataState; companyEmail?: string | null; initialTab?: string;
 }) {
   const today = planningTodayISO();
-  const [tab, setTab] = useState(initialTab && tabs.includes(initialTab) ? initialTab : 'Obrigações');
-  const [calendarMonth, setCalendarMonth] = useState(today.slice(0, 7));
-  const [onlyLate, setOnlyLate] = useState(false);
-  const [workProject, setWorkProject] = useState('');
-  const [invoiceProject, setInvoiceProject] = useState('');
-  const [invoiceMonth, setInvoiceMonth] = useState('');
+  const [tab, setTab] = useViewTab('compliance', tabs, initialTab);
+  const [calendarMonthParam, setCalendarMonth] = useViewParam('conformidade.mes', today.slice(0, 7));
+  const calendarMonth = normalizeCompetence(calendarMonthParam) || today.slice(0, 7);
+  const [lateParam, setLateParam] = useViewParam('conformidade.atrasadas');
+  const onlyLate = lateParam === 'sim';
+  const setOnlyLate = (value: boolean) => setLateParam(value ? 'sim' : '');
+  const [workProject, setWorkProject] = useViewParam('conformidade.documentos.obra');
+  const [invoiceMonth, setInvoiceMonth] = useViewParam('conformidade.notas.mes');
+  const [recordId, setRecordId] = useViewParam('registro');
+  const linkedItem = data.complianceItems.find((row) => row.id === recordId);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [editing, setEditing] = useState<ComplianceItem | null>(null);
   const [pickedFile, setPickedFile] = useState<File | undefined>();
+  const [attachmentItemId, setAttachmentItemId] = useState('');
+  const attachmentItem = data.complianceItems.find((row) => row.id === attachmentItemId);
   const [invoice, setInvoice] = useState<InvoiceReceipt | null>(null);
-  const [actor, setActor] = useState<ActorRole>('Responsável administrativo');
+  const actor = useActor();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null);
 
-  useEffect(() => { if (initialTab && tabs.includes(initialTab)) setTab(initialTab); }, [initialTab]);
-
   const summary = calcularResumoConformidade(data.complianceItems, data.transactions, today, data.installments);
+  const closurePending = getActiveClosurePendencies(data, today);
   const obligations = data.complianceItems.filter((row) => row.kind === 'Obrigação').sort((a, b) => (a.dueDate || '').localeCompare(b.dueDate || ''));
   const certificates = data.complianceItems.filter((row) => row.kind === 'Certidão').sort((a, b) => (a.dueDate || '').localeCompare(b.dueDate || ''));
   const currentMonth = obligations.filter((row) => (row.dueDate ?? '').slice(0, 7) === calendarMonth);
@@ -162,9 +178,46 @@ export function ComplianceView({ uid, data, companyEmail, initialTab }: {
   const tenderCategories = [...new Set([...TENDER_CATEGORIES, ...readiness.map((row) => row.categoria)])];
   const receipts = getInvoiceReceipts(data.transactions, data.installments);
   const invoiceOptions = [...new Map(receipts.map((row) => [row.projectId, row.projectName || (row.projectId === 'Empresa' ? 'Empresa' : 'Obra vinculada')])).entries()];
-  const pending = pendingInvoiceReceipts(receipts, invoiceProject, invoiceMonth);
-  const receiptsInView = receipts.some((row) => (!invoiceProject || row.projectId === invoiceProject) && (!invoiceMonth || row.date.startsWith(invoiceMonth)));
   const activeKind = kindByTab[tab];
+  const scope = tab === 'Obrigações' ? 'obrigacoes' : tab === 'Certidões' ? 'certidoes'
+    : tab === 'Documentos por obra' ? 'documentos' : 'licitacoes';
+  const source = tab === 'Obrigações' ? obligations : tab === 'Certidões' ? certificates
+    : tab === 'Documentos por obra' ? workDocs : tenderDocs;
+  const places = new Map(data.projects.map((row) => [row.id, row.name]));
+  const recordList = useListFilters('conformidade.' + scope, source, {
+    text: (row) => [row.title, row.id, row.fileName, row.category, row.competence, places.get(row.projectId)],
+    status: (row) => row.kind === 'Certidão' && statusOf(row, today) === 'Em atraso' ? 'Vencida' : statusOf(row, today),
+    projects: (row) => row.projectId || 'Empresa',
+    dates: (row) => row.dueDate || row.issuedDate || recordDay(row.createdAt),
+    columns: [
+      { key: 'name', label: 'Registro', value: (row) => row.title },
+      ...(activeKind === 'Obrigação' ? [{ key: 'competence', label: 'Competência', value: (row: ComplianceItem) => normalizeCompetence(row.competence || '') }]
+        : activeKind === 'Certidão' ? [{ key: 'issue', label: 'Emissão', value: (row: ComplianceItem) => row.issuedDate }] : []),
+      { key: 'date', label: activeKind === 'Obrigação' ? 'Vencimento' : 'Validade', value: (row) => row.dueDate },
+      { key: 'status', label: 'Situação', value: (row) => statusOf(row, today) },
+      { key: 'file', label: 'Arquivo', value: (row) => row.fileName },
+    ],
+  });
+  const invoicePlace = (row: InvoiceReceipt) => row.projectName || invoiceOptions.find(([id]) => id === row.projectId)?.[1] || 'Empresa';
+  const invoiceList = useListFilters('conformidade.notas', receipts.filter((row) => row.invoiceStatus !== 'Não se aplica' && (!invoiceMonth || row.date.slice(0, 7) === invoiceMonth)), {
+    text: (row) => [row.key, row.description, invoicePlace(row)],
+    status: (row) => row.invoiceStatus,
+    projects: (row) => row.projectId,
+    dates: (row) => row.date,
+    columns: [
+      { key: 'name', label: 'Recebimento', value: (row) => row.description },
+      { key: 'project', label: 'Obra ou empresa', value: invoicePlace },
+      { key: 'date', label: 'Data do recebimento', value: (row) => row.date },
+      { key: 'amount', label: 'Valor recebido', value: (row) => row.amount },
+      { key: 'status', label: 'Nota fiscal', value: (row) => row.invoiceStatus },
+    ],
+  });
+  const filteredObligations = Boolean(recordList.filters.q || recordList.filters.de || recordList.filters.ate ||
+    recordList.filters.status || recordList.filters.obra);
+  const visibleRecords = (rows: ComplianceItem[]) => {
+    const ids = new Set(rows.map((row) => row.id));
+    return recordList.rows.filter((row) => ids.has(row.id));
+  };
 
   function openNew(kind: ComplianceKind, category = '') {
     setEditing(null); setPickedFile(undefined); setError('');
@@ -183,29 +236,16 @@ export function ComplianceView({ uid, data, companyEmail, initialTab }: {
     });
   }
 
-  async function download(row: ComplianceItem) {
-    try {
-      const file = await readComplianceFile(row);
-      const bytes = file.content.toUint8Array().slice().buffer as ArrayBuffer;
-      const url = URL.createObjectURL(new Blob([bytes], { type: file.mimeType }));
-      const link = document.createElement('a');
-      link.href = url; link.download = file.name;
-      document.body.appendChild(link); link.click(); link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 30000);
-    } catch (err) { setFeedback({ tone: 'bad', text: err instanceof Error ? err.message : 'Não foi possível abrir o arquivo.' }); }
-  }
-
   const records = (rows: ComplianceItem[], kind: ComplianceKind) =>
-    <Records rows={rows} kind={kind} today={today} onEdit={openEdit} onFile={(row) => void download(row)} />;
-  const invoicePlace = (row: InvoiceReceipt) => row.projectName || invoiceOptions.find(([id]) => id === row.projectId)?.[1] || 'Empresa';
-  const openInvoice = (row: InvoiceReceipt) => { setInvoice(row); setError(''); };
+    <Records rows={visibleRecords(rows)} kind={kind} today={today} sort={recordList.sort} onEdit={openEdit} onFile={(row) => setAttachmentItemId(row.id)} />;
+  const invoiceActions = (row: InvoiceReceipt) => <InvoiceReceiptActions uid={uid} receipt={row} issuer={data.settings?.invoiceIssuerUrl}
+    onEdit={() => setInvoice(row)} />;
   const invoiceColumns: DataListColumn<InvoiceReceipt>[] = [
     { key: 'name', header: 'Recebimento', render: (row) => <strong className="break-words">{row.description}</strong> },
     { key: 'project', header: 'Obra ou empresa', render: invoicePlace },
     { key: 'date', header: 'Data do recebimento', render: (row) => formatDateBR(row.date) },
     { key: 'amount', header: 'Valor recebido', numeric: true, align: 'right', render: (row) => formatBRL(row.amount) },
-    { key: 'status', header: 'Nota fiscal', render: (row) => <StatusBadge label={row.invoiceStatus} tone="warn" /> },
-    { key: 'action', header: 'Ação', render: (row) => <button type="button" className={button} onClick={() => openInvoice(row)}>Marcar como emitida</button> },
+    { key: 'status', header: 'Nota fiscal', render: invoiceActions },
   ];
 
   return (
@@ -217,7 +257,23 @@ export function ComplianceView({ uid, data, companyEmail, initialTab }: {
         Este módulo registra e alerta. As decisões sobre regularização são tratadas com o contador, o advogado e o CREA.
       </AlertNote>
       {feedback && <AlertNote tone={feedback.tone} title={feedback.tone === 'ok' ? 'Conformidade' : 'Atenção'}>{feedback.text}</AlertNote>}
+      {closurePending.length > 0 && <section aria-label="Pendências de obras encerradas" className={panel}>
+        <h2 className="font-semibold">Pendências de obras encerradas</h2>
+        <ul className="grid gap-2">{closurePending.map((item) => <li key={item.projectId + item.id} className="rounded-lg bg-[#FFF4DC] p-3 text-sm">
+          <strong>{item.projectName} · {item.label}</strong><p>{item.detail}</p><p>Motivo do encerramento: {item.reason}</p>
+          {item.id === 'quality' ? <ClosedChecklistReview uid={uid} data={data} projectId={item.projectId} />
+            : item.id === 'installments' ? <button type="button" className={button + ' mt-2'} onClick={() => updateViewUrl({ route: 'financial', 'financial.aba': 'A receber', registro: undefined }, { push: true })}>Abrir parcelas no Financeiro</button>
+            : <button type="button" className={button + ' mt-2'} onClick={() => { setWorkProject(item.projectId); setTab(item.id === 'invoices' ? 'Notas fiscais' : 'Documentos por obra'); }}>{item.id === 'invoices' ? 'Abrir notas fiscais' : 'Abrir documentos da obra'}</button>}
+        </li>)}</ul>
+      </section>}
       <Tabs items={tabs} active={tab} onChange={setTab} />
+      {tab === 'Notas fiscais'
+        ? <ListToolbar key={tab} label="recebimentos e notas" list={invoiceList}
+            projects={invoiceOptions.map(([id, name]) => ({ id, name }))}
+            month={{ label: 'Mês de recebimento', value: invoiceMonth, change: setInvoiceMonth }} />
+        : <ListToolbar key={tab} label={tab.toLocaleLowerCase('pt-BR')} list={recordList}
+            projects={tab === 'Documentos por obra' ? data.projects : tab === 'Obrigações' ? [{ id: 'Empresa', name: 'Empresa' }, ...data.projects] : undefined}
+            projectSelection={tab === 'Documentos por obra' && currentProject ? { value: currentProject.id, change: setWorkProject } : undefined} />}
       <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
         <KpiCard label="Obrigações a vencer ou em atraso" value={summary.obrigacoesAVencerOuAtrasadas?.toString() ?? 'Sem dados'} isEmpty={summary.obrigacoesAVencerOuAtrasadas === null} subtext="Prazo nos próximos 7 dias ou vencido" />
         <KpiCard label="Certidões válidas" value={summary.certidoesValidas?.toString() ?? 'Sem dados'} isEmpty={summary.certidoesValidas === null} subtext="Considera a data de validade" />
@@ -242,14 +298,14 @@ export function ComplianceView({ uid, data, companyEmail, initialTab }: {
               <button type="button" className={button} aria-label="Próximo mês"
                 onClick={() => { setCalendarMonth(addMonthsISO(calendarMonth + '-01', 1).slice(0, 7)); setOnlyLate(false); }}>→</button>
               <button type="button" className={button + ' aria-pressed:bg-[#FDECEA]'} aria-pressed={onlyLate}
-                onClick={() => setOnlyLate((value) => !value)}>{late.length ? 'Em atraso (' + late.length + ')' : 'Em atraso'}</button>
+                onClick={() => setOnlyLate(!onlyLate)}>{late.length ? 'Em atraso (' + late.length + ')' : 'Em atraso'}</button>
             </div>
           </div>
-          {!onlyLate && <ObligationsCalendar month={calendarMonth} items={currentMonth} today={today} onEdit={openEdit} />}
+          {!onlyLate && <ObligationsCalendar month={calendarMonth} items={visibleRecords(currentMonth)} today={today} onEdit={openEdit} />}
         </section>
-        <h2 className="text-base font-semibold">{onlyLate ? 'Obrigações em atraso' : formatMonthLabelBR(calendarMonth)}</h2>
-        {records(onlyLate ? late : currentMonth, 'Obrigação')}
-        {obligations.some((row) => !row.dueDate) && <><h3 className="text-sm font-semibold">Registros sem vencimento</h3>
+        <h2 className="text-base font-semibold">{onlyLate ? 'Obrigações em atraso' : filteredObligations ? 'Obrigações no recorte' : formatMonthLabelBR(calendarMonth)}</h2>
+        {records(onlyLate ? late : filteredObligations ? obligations : currentMonth, 'Obrigação')}
+        {!filteredObligations && !onlyLate && obligations.some((row) => !row.dueDate) && <><h3 className="text-sm font-semibold">Registros sem vencimento</h3>
           {records(obligations.filter((row) => !row.dueDate), 'Obrigação')}</>}
       </>}
 
@@ -260,11 +316,6 @@ export function ComplianceView({ uid, data, companyEmail, initialTab }: {
 
       {tab === 'Documentos por obra' && <section className={panel}>
         {!currentProject ? <p className={note}>Sem obras cadastradas para conferir documentos.</p> : <>
-          <label className={label + ' max-w-md'}>Obra
-            <select className={field} value={currentProject.id} onChange={(event) => setWorkProject(event.target.value)}>
-              {data.projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
-            </select>
-          </label>
           {[...WORK_DOCUMENT_TYPES, ...(workDocs.some((row) => categoryOf(row) === 'Outros') ? ['Outros'] : [])].map((type) => {
             const rows = workDocs.filter((row) => categoryOf(row) === type);
             const checked = rows.some((row) => isReady(statusOf(row, today)) && Boolean(row.fileName || row.attachmentId));
@@ -282,29 +333,16 @@ export function ComplianceView({ uid, data, companyEmail, initialTab }: {
 
       {tab === 'Notas fiscais' && <>
         <section className={panel}>
-          <h2 className="text-base font-semibold">Recebimentos sem nota emitida</h2>
-          <div className="grid gap-2 sm:grid-cols-2">
-            <label className={label}>Obra ou empresa
-              <select className={field} value={invoiceProject} onChange={(event) => setInvoiceProject(event.target.value)}>
-                <option value="">Todos os centros</option>{invoiceOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-              </select>
-            </label>
-            <div className="flex items-end gap-2">
-              <label className={label + ' flex-1'}>Mês de recebimento
-                <input type="month" className={field} value={invoiceMonth} onChange={(event) => setInvoiceMonth(event.target.value)} />
-              </label>
-              {invoiceMonth && <button type="button" className={button} onClick={() => setInvoiceMonth('')}>Todos os meses</button>}
-            </div>
-          </div>
-          <p className="text-sm">Total pendente no recorte · <strong>{formatBRL(receiptsInView ? sumPendingInvoices(pending) : null)}</strong></p>
+          <h2 className="text-base font-semibold">Recebimentos e notas fiscais</h2>
+          <p className="text-sm">Total pendente no recorte · <strong>{formatBRL(invoiceList.rows.length ? sumPendingInvoices(pendingInvoiceReceipts(invoiceList.rows)) ?? 0 : null)}</strong></p>
         </section>
-        <DataList rows={pending} columns={invoiceColumns} keyExtractor={(row) => row.key}
+        <DataList rows={invoiceList.rows} columns={invoiceColumns} sort={invoiceList.sort} keyExtractor={(row) => row.key}
           emptyTitle="Sem recebimentos pendentes de nota no recorte" emptyDescription="Os registros vêm dos recebimentos realizados no Financeiro."
           renderMobileCard={(row) => <article className={panel}>
-            <div className="flex flex-wrap items-start justify-between gap-2"><strong className="break-words text-sm">{row.description}</strong><StatusBadge label={row.invoiceStatus} tone="warn" /></div>
+            <div className="flex flex-wrap items-start justify-between gap-2"><strong className="break-words text-sm">{row.description}</strong></div>
             <p className={note}>{invoicePlace(row)} · {formatDateBR(row.date)}</p>
             <strong className="text-sm">{formatBRL(row.amount)}</strong>
-            <button type="button" className={button + ' justify-self-start'} onClick={() => openInvoice(row)}>Marcar como emitida</button>
+            {invoiceActions(row)}
           </article>} />
       </>}
 
@@ -329,9 +367,25 @@ export function ComplianceView({ uid, data, companyEmail, initialTab }: {
         })}
       </section>}
 
-      <Modal open={Boolean(draft)} onClose={() => { if (!saving) setDraft(null); }} title={editing ? 'Editar registro' : 'Novo registro'} maxWidth="max-w-2xl">
+      <Modal open={Boolean(linkedItem)} onClose={() => setRecordId('')} title={linkedItem?.title ?? 'Documento'}>
+        {linkedItem && <div className="grid gap-3">
+          <p className={note}>{linkedItem.kind} · {categoryOf(linkedItem)}</p>
+          <ComplianceStatusBadge status={statusOf(linkedItem, today)} kind={linkedItem.kind} />
+          {linkedItem.projectId && <p>Obra · {places.get(linkedItem.projectId) || linkedItem.projectId}</p>}
+          {linkedItem.dueDate && <p>Prazo · {formatDateBR(linkedItem.dueDate)}</p>}
+          {linkedItem.notes && <p className="break-words text-sm">{linkedItem.notes}</p>}
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={button} onClick={() => setAttachmentItemId(linkedItem.id)}>Anexos</button>
+            <button type="button" className={button} onClick={() => { setRecordId(''); openEdit(linkedItem); }}>Editar registro</button>
+          </div>
+        </div>}
+      </Modal>
+      {attachmentItem && <ComplianceAttachmentsDialog key={attachmentItem.id} item={attachmentItem} onClose={() => setAttachmentItemId('')}
+        onEdit={() => { setAttachmentItemId(''); setRecordId(''); openEdit(attachmentItem); }} />}
+      <Modal open={Boolean(draft)} onClose={() => setDraft(null)} title={editing ? 'Editar registro' : 'Novo registro'} maxWidth="max-w-2xl">
         {draft && <form className="grid gap-3" onSubmit={async (event) => {
           event.preventDefault();
+          if (saving) return;
           setSaving(true); setError('');
           try {
             await saveComplianceItem(uid, actor, draft, editing?.id, pickedFile);
@@ -378,8 +432,8 @@ export function ComplianceView({ uid, data, companyEmail, initialTab }: {
               </select>
             </label>
           </div>
-          <label className={label}>{draft.kind === 'Obrigação' ? 'Comprovante' : 'Arquivo'} (PDF, PNG ou JPEG até 700 KB)
-            <input type="file" className={field} accept="application/pdf,image/png,image/jpeg" onChange={(event) => setPickedFile(event.target.files?.[0])} />
+          <label className={label}>{draft.kind === 'Obrigação' ? 'Comprovante' : 'Arquivo'} (PDF, PNG, JPEG ou DOCX até 10 MB)
+            <input type="file" className={field} accept={COMPLIANCE_FILE_ACCEPT} onChange={(event) => setPickedFile(event.target.files?.[0])} />
           </label>
           {!pickedFile && editing?.attachmentId ? <p className={note}>Anexo atual · {editing.fileName}</p> : !pickedFile && (
             <label className={label}>Referência do arquivo ou protocolo
@@ -393,28 +447,16 @@ export function ComplianceView({ uid, data, companyEmail, initialTab }: {
             <input type="checkbox" checked={draft.mandatory} onChange={(event) => setDraft({ ...draft, mandatory: event.target.checked })} />
             Item obrigatório
           </label>}
-          <RegisteredBySelect id="compliance-record-actor" value={actor} onChange={setActor} />
+          <ActingAs />
           {error && <p role="alert" className="text-sm text-[#B42318]">{error}</p>}
           <button type="submit" className={primary + ' justify-self-end'} disabled={saving}>{saving ? 'Salvando...' : 'Salvar registro'}</button>
         </form>}
       </Modal>
 
-      <Modal open={Boolean(invoice)} onClose={() => { if (!saving) setInvoice(null); }} title="Confirmar emissão de nota">
-        {invoice && <form className="grid gap-3" onSubmit={async (event) => {
-          event.preventDefault();
-          setSaving(true); setError('');
-          try {
-            await markReceiptInvoiceIssued(uid, actor, invoice.target);
-            setInvoice(null); setFeedback({ tone: 'ok', text: 'Nota marcada como emitida no Financeiro e na Conformidade.' });
-          } catch (err) { setError(err instanceof Error ? err.message : 'Não foi possível confirmar a emissão.'); }
-          finally { setSaving(false); }
-        }}>
-          <p className="break-words text-sm">{invoice.description} · {formatDateBR(invoice.date)} · {formatBRL(invoice.amount)}</p>
-          <RegisteredBySelect id="compliance-invoice-actor" value={actor} onChange={setActor} />
-          {error && <p role="alert" className="text-sm text-[#B42318]">{error}</p>}
-          <button type="submit" className={primary + ' justify-self-end'} disabled={saving}>{saving ? 'Atualizando...' : 'Confirmar emissão'}</button>
-        </form>}
-      </Modal>
+      {invoice && <InvoiceReceiptDialog receipt={invoice} issuer={data.settings?.invoiceIssuerUrl}
+        onClose={() => setInvoice(null)} onSaved={() => {
+          setInvoice(null); setFeedback({ tone: 'ok', text: 'Nota fiscal registrada.' });
+        }} />}
     </div>
   );
 }

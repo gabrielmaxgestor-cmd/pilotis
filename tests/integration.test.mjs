@@ -26,7 +26,7 @@ registerHooks({
   load(url, context, next) {
     if (url === firebaseMock) return { format: 'module', source: 'export const db = {}; export const OperationType = {}; export const handleFirestoreError = (error) => { throw error };', shortCircuit: true };
     if (url === sdkMock) return { format: 'module', shortCircuit: true,
-      source: 'export const { Bytes, collection, doc, documentId, getDoc, getDocsFromServer, limit, onSnapshot, orderBy, query, runTransaction, serverTimestamp, startAfter, where, writeBatch } = globalThis.__pilotisTestFirestore;' };
+      source: 'export const { Bytes, collection, deleteField, doc, documentId, getDoc, getDocsFromServer, limit, onSnapshot, orderBy, query, runTransaction, serverTimestamp, startAfter, where, writeBatch } = globalThis.__pilotisTestFirestore;' };
     if (url.startsWith(root.href) && url.endsWith('.ts')) return { format: 'module', source: typescriptSource(url), shortCircuit: true };
     return next(url, context);
   },
@@ -34,13 +34,14 @@ registerHooks({
 
 const db = new Map();
 const listeners = new Set();
+let mockSettingsFromCache = false;
 let rejectCommit = false;
 const makeRef = (...parts) => {
   const path = parts.join('/');
   return { path, id: path.split('/').at(-1) };
 };
 function snapshot(ref) {
-  return { id: ref.id, ref, exists: () => db.has(ref.path), data: () => db.get(ref.path) };
+  return { id: ref.id, ref, metadata: { fromCache: mockSettingsFromCache }, exists: () => db.has(ref.path), data: () => db.get(ref.path) };
 }
 const byCollection = (path) => [...db.keys()].filter((key) => key.startsWith(path + '/') && !key.slice(path.length + 1).includes('/'));
 function readQuery(source) {
@@ -87,6 +88,7 @@ globalThis.__pilotisTestFirestore = {
   },
   collection: (_db, ...parts) => makeRef(...parts),
   doc: (_db, ...parts) => makeRef(...parts),
+  deleteField: () => Symbol('deleteField'),
   documentId: () => '__name__',
   getDoc: async (ref) => snapshot(ref),
   getDocsFromServer: async (source) => readQuery(source),
@@ -103,9 +105,10 @@ globalThis.__pilotisTestFirestore = {
     await writer.commit();
     return result;
   },
-  onSnapshot: (source, publish) => {
+  onSnapshot: (source, optionsOrPublish, maybePublish) => {
+    const publish = typeof optionsOrPublish === 'function' ? optionsOrPublish : maybePublish;
     const notify = () => {
-      if (listeners.has(notify)) publish(readQuery(source));
+      if (listeners.has(notify)) publish(source.path.split('/').length % 2 === 0 ? snapshot(source) : readQuery(source));
     };
     listeners.add(notify);
     queueMicrotask(notify);
@@ -118,6 +121,20 @@ const domain = await import('../src/domain/index.ts');
 const paging = await import('../src/lib/firestorePages.ts');
 const uid = 'company';
 const actor = 'Sócio';
+test('primeiros passos aguarda o progresso do servidor antes de retomar uma etapa do cache', async () => {
+  let ready = 0, settings;
+  mockSettingsFromCache = true;
+  const stop = service.subscribePilotisCollections(uid, (partial) => { if ('settings' in partial) settings = partial.settings; }, () => assert.fail('Erro na assinatura'), () => ready++);
+  try {
+    await new Promise(setImmediate);
+    assert.equal(ready, 0);
+    db.set('companySettings/' + uid, { ownerUid: uid, companyName: 'Empresa', gettingStarted: { current: 'goals', completed: ['company', 'access'], skipped: ['charges'], finished: false } });
+    mockSettingsFromCache = false;
+    for (const notify of listeners) notify();
+    assert.equal(ready, 1);
+    assert.equal(settings.gettingStarted.current, 'goals');
+  } finally { stop(); mockSettingsFromCache = false; db.delete('companySettings/' + uid); }
+});
 const today = domain.planningTodayISO();
 const audit = { ownerUid: uid, createdBy: actor, updatedBy: actor };
 const row = (collection, id) => ({ ...db.get(collection + '/' + id), id });
@@ -172,6 +189,28 @@ test('confirmação é atômica e cria obra, parcelas, PDF, checklist e entrada 
   assert.equal(rows('baselines').length, 1);
 });
 
+test('nova obra a partir de modelo cria etapas e vincula o POP publicado da fase', async () => {
+  db.clear();
+  const phase = 'Instalações';
+  db.set('pops/draft', { ...audit, status: 'Em revisão', publicationNumber: 0, linkedStagePhase: phase });
+  db.set('pops/published', { ...audit, status: 'Vigente', publicationNumber: 1, linkedStagePhase: phase });
+
+  const projectId = await service.createProjectFromTemplate(uid, actor, {
+    name: 'Obra de integração', clientName: 'Cliente', type: 'Reforma',
+    contractValue: 10000, costBudget: 4000, startDate: today, pops: rows('pops'),
+  });
+
+  const project = row('projects', projectId);
+  const stages = rows('stages').filter((stage) => stage.projectId === projectId);
+  assert.equal(project.planningStatus, 'Cronograma criado');
+  assert.ok(stages.length > 1);
+  assert.deepEqual(project.scheduleStageIds, stages.map((stage) => stage.id));
+  const installations = stages.find((stage) => stage.phase.endsWith(phase));
+  assert.ok(installations);
+  assert.equal(installations.popId, 'published');
+  assert.ok(!stages.some((stage) => stage.popId === 'draft'));
+});
+
 test('atualização genérica registra valores anteriores e novos junto com a alteração', async () => {
   db.clear();
   db.set('clients/client', { ...audit, name: 'Nome anterior', notes: 'a'.repeat(500), origin: 'Indicação' });
@@ -211,6 +250,45 @@ test('recebimento alimenta parcela, caixa, DRE, Dashboard e pendências de notas
   assert.equal(receipts(state()).length, 0);
   assert.equal(row('parcelas', installment.id).invoiceStatus, 'Emitida');
   assert.equal(row('transactions', current.transactionId).invoiceStatus, 'Emitida');
+});
+
+test('nota, parcela e recebimento se recompõem e correções feitas nos dois lados permanecem sincronizadas', async () => {
+  db.clear();
+  const { projectId } = await service.confirmQuoteAndGenerateProject(prepareQuote(100));
+  let parcel = rows('parcelas')[0];
+  const invoiceDetails = { number: '0023', issuedDate: today, url: '' };
+  db.set('transactions/forecast-linked', { ...audit, projectId, projectName: 'Obra', amount: parcel.amount,
+    date: today, dueDate: parcel.dueDate, entryKind: 'income', status: 'A vencer', isForecast: true,
+    installmentId: parcel.id, description: 'Recebimento previsto', paymentMethod: 'Pix', invoiceStatus: 'Emitida', invoiceDetails });
+  db.set('parcelas/' + parcel.id, { ...db.get('parcelas/' + parcel.id), transactionId: 'forecast-linked' });
+  parcel = row('parcelas', parcel.id);
+  await service.markInstallmentReceived(uid, actor, parcel, today, 'Pix');
+  parcel = row('parcelas', parcel.id);
+  assert.deepEqual(parcel.invoiceDetails, invoiceDetails);
+  assert.equal(parcel.invoiceStatus, 'Emitida');
+  const movementId = parcel.transactionId;
+  db.set('transactions/' + movementId, { ...db.get('transactions/' + movementId), installmentId: '' });
+  await service.correctReceipt(uid, 'Responsável administrativo', { transactionId: movementId }, { date: domain.addDaysISO(today, -1), amount: 875.25, dueDate: today });
+  assert.equal(row('transactions', movementId).installmentId, parcel.id);
+  assert.equal(row('transactions', movementId).amount, 875.25);
+  assert.equal(row('parcelas', parcel.id).amount, 875.25);
+  assert.equal(row('parcelas', parcel.id).receivedDate, domain.addDaysISO(today, -1));
+  assert.equal(row('parcelas', parcel.id).createdBy, actor);
+  assert.equal(row('parcelas', parcel.id).updatedBy, 'Responsável administrativo');
+  await service.updateRecord('parcelas', parcel.id, uid, actor, { amount: 920 }, 'Valor corrigido');
+  assert.equal(row('transactions', movementId).amount, 920);
+  db.set('parcelas/' + parcel.id, { ...db.get('parcelas/' + parcel.id), transactionId: '' });
+  await service.markReceiptInvoiceIssued(uid, actor, { installmentId: parcel.id });
+  assert.equal(row('parcelas', parcel.id).transactionId, movementId);
+  assert.equal(rows('transactions').filter((item) => item.status === 'Recebido').length, 1);
+  db.delete('transactions/' + movementId);
+  await service.markReceiptInvoiceIssued(uid, actor, { installmentId: parcel.id });
+  const repaired = row('parcelas', parcel.id);
+  assert.equal(row('transactions', repaired.transactionId).amount, 920);
+  assert.deepEqual(row('transactions', repaired.transactionId).invoiceDetails, invoiceDetails);
+  assert.equal(domain.getInvoiceReceipts(state().transactions, state().installments)[0].invoiceStatus, 'Emitida');
+  assert.equal(rows('transactions').filter((item) => item.status === 'Recebido').length, 1);
+  assert.ok(rows('auditLogs').some((item) => item.summary === 'Recebimento sincronizado' && item.beforeValue.includes('875')));
 });
 
 test('a alocação semanal alimenta o centro de custo e o envio da folha gera uma única despesa prevista por linha', async () => {
@@ -266,8 +344,35 @@ test('concluir etapa exige checklist publicado e registra 100% na Curva S', asyn
   assert.equal(rows('scheduleProgress').length, 0);
   await service.saveProjectStage({ ...args, payload: replaceStage(stage, { status: 'Concluída', checklistCompleted: ['Nível conferido'] }) });
   assert.equal(row('stages', 'stage').progressPct, 100);
+  assert.match(row('stages', 'stage').completedDate, /^\d{4}-\d{2}-\d{2}$/);
   assert.deepEqual(row('stages', 'stage').popReview.acceptanceCriteria, ['Nível conferido']);
   assert.equal(rows('scheduleProgress')[0].progressPct, 100);
+});
+
+test('etapa rápida gera EAP, herda fase, confere sem POP e registra motivo pronto de chuva', async () => {
+  db.clear();
+  db.set('projects/site', { ...audit, name: 'Obra', startDate: today, status: 'Em execução', forecastEndDate: '', scheduleRevision: 1, scheduleStageIds: ['previous'] });
+  db.set('stages/previous', { ...audit, projectId: 'site', name: 'Pintura inicial', phase: 'Acabamento', wbsCode: '7.2', durationWeeks: 1,
+    startWeek: 0, baselineStartWeek: 0, baselineDurationWeeks: 1, budgetedCost: 0, dependsOn: [], checklistCompleted: [],
+    progressPct: 10, status: 'Em andamento', popId: '', delayCategory: '', delayJustification: '' });
+  const previous = row('stages', 'previous');
+  await service.saveProjectStage({ uid, actor, project: row('projects', 'site'), knownStages: [previous],
+    payload: replaceStage(previous, { wbsCode: '', phase: '', name: 'Pintura final', durationWeeks: 1, startWeek: 1, deliverable: '', status: 'A fazer' }) });
+  let created = rows('stages').find((item) => item.id !== 'previous');
+  assert.equal(created.wbsCode, '7.3'); assert.equal(created.phase, 'Acabamento'); assert.equal(created.deliverable, '');
+  assert.equal(created.standardChecklist.length, 3);
+  const args = () => ({ uid, actor, project: row('projects', 'site'), knownStages: rows('stages'), stageId: created.id });
+  await service.saveProjectStage({ ...args(), payload: replaceStage(created, { status: 'Em andamento', durationWeeks: 2, delayCategory: 'Chuva', delayJustification: '' }) });
+  created = row('stages', created.id);
+  assert.equal(created.delayJustification, 'Atraso por chuva.'); assert.equal(created.baselineDurationWeeks, 1);
+  await service.saveProjectStage({ ...args(), moveTo: 'Em conferência' });
+  await assert.rejects(service.saveProjectStage({ ...args(), moveTo: 'Concluída' }), /checklist/i);
+  created = row('stages', created.id);
+  const custom = ['Acabamento conferido', 'Ambiente limpo'];
+  await service.saveProjectStage({ ...args(), payload: replaceStage(created, { status: 'Concluída', standardChecklist: custom, checklistCompleted: custom }) });
+  assert.equal(row('stages', created.id).status, 'Concluída');
+  assert.equal(row('stages', created.id).popReview, null);
+  assert.deepEqual(row('stages', created.id).standardChecklist, custom);
 });
 
 test('obra integralmente paga na entrada encerra e gera garantia, DRE e pós-obra', async () => {
@@ -280,7 +385,7 @@ test('obra integralmente paga na entrada encerra e gera garantia, DRE e pós-obr
   db.set('projects/' + projectId, { ...db.get('projects/' + projectId), status: 'Em execução', scheduleStageIds: ['done'] });
   db.set('stages/done', { ...audit, projectId, name: 'Etapa', status: 'Concluída', progressPct: 100, budgetedCost: 4000 });
   await assert.rejects(service.closeProject(uid, actor, projectId), /ART\/RRT.*CNO/);
-  for (const doc of rows('complianceItems').filter((doc) => doc.title !== 'Contrato assinado')) {
+  for (const doc of rows('complianceItems')) {
     const { id, ownerUid, createdBy, updatedBy, createdAt, updatedAt, ...payload } = doc;
     await service.saveComplianceItem(uid, actor, { ...payload, fileName: 'protocolo', status: 'Anexado' }, id);
   }
@@ -293,6 +398,33 @@ test('obra integralmente paga na entrada encerra e gera garantia, DRE e pós-obr
   assert.equal(row('projectClosures', projectId).date, today);
   assert.equal(row('projectFollowUps', projectId).projectId, projectId);
   assert.equal(row('clients', 'client').status, 'Em garantia');
+});
+
+test('encerra com motivo e lista de pendências, inicia garantia e remove o alerta após regularização', async () => {
+  db.clear();
+  const { projectId } = await service.confirmQuoteAndGenerateProject(prepareQuote(100));
+  db.set('projects/' + projectId, { ...db.get('projects/' + projectId), status: 'Em execução', scheduleStageIds: ['done'] });
+  db.set('stages/done', { ...audit, projectId, name: 'Etapa', status: 'Em andamento', progressPct: 50, budgetedCost: 0 });
+  await assert.rejects(service.closeProject(uid, actor, projectId, [], '', 'Documentação em emissão'), /etapas/i);
+  db.set('stages/done', { ...db.get('stages/done'), status: 'Concluída', progressPct: 100 });
+  await assert.rejects(service.closeProject(uid, actor, projectId), /motivo/i);
+  assert.equal(row('projects', projectId).status, 'Em execução');
+  const reason = 'Documentação em emissão pelo responsável técnico';
+  await service.closeProject(uid, actor, projectId, [], '', reason);
+  const closed = row('projects', projectId);
+  const closure = row('projectClosures', projectId);
+  assert.equal(closed.status, 'Concluída'); assert.equal(closed.warrantyStartDate, today);
+  assert.equal(closure.pendingReason, reason); assert.ok(closure.pendingIds.includes('art'));
+  const state = () => ({ settings: null, clients: rows('clients'), quotes: rows('quotes'), projects: rows('projects'),
+    stages: rows('stages'), pops: [], installments: rows('parcelas'), transactions: rows('transactions'),
+    complianceItems: rows('complianceItems'), projectClosures: rows('projectClosures'),
+    debts: [], employees: [], allocations: [], tenders: [], warrantyCalls: [], dailyLogs: [], auditLogs: [] });
+  assert.ok(domain.calcularAlertasSistema(state(), today).some((item) => item.id.endsWith('-art')));
+  const art = rows('complianceItems').find((item) => item.title === 'ART/RRT');
+  db.set('complianceItems/' + art.id, { ...db.get('complianceItems/' + art.id), fileName: 'ART.pdf', status: 'Anexado' });
+  assert.equal(domain.getActiveClosurePendencies(state(), today).some((item) => item.id === 'art'), false);
+  assert.equal(domain.calcularPainelDashboard(state(), today).alerts.some((item) => item.id.endsWith('-art')), false);
+  assert.deepEqual(row('projectClosures', projectId).pendingIds, closure.pendingIds);
 });
 
 test('paginação mantém o histórico e refaz o cursor quando a primeira página muda', async () => {

@@ -1,4 +1,5 @@
 import type { Pop, PopAttachment, PopContent, ProjectStage } from '../types/pilotis';
+import { standardStageChecklist } from './stageQuick';
 
 export const POP_MEDIA_CHUNK_BYTES = 640 * 1024;
 export const POP_MEDIA_TOTAL_BYTES = 5 * 1024 * 1024;
@@ -9,7 +10,8 @@ export function isPublishedPop(pop: Pop) {
   return pop.publicationNumber !== 0;
 }
 
-export function linkedPopChecklist(stage: Pick<ProjectStage, 'popId' | 'popReview' | 'status'>, pop?: Pop) {
+export function linkedPopChecklist(stage: Pick<ProjectStage, 'popId' | 'popReview' | 'status'> & Partial<Pick<ProjectStage, 'name' | 'phase' | 'standardChecklist'>>, pop?: Pop) {
+  if (!stage.popId) return { popId: '', version: 'Padrão', acceptanceCriteria: standardStageChecklist(stage) };
   if (stage.status === 'Concluída' && stage.popReview?.popId === stage.popId) return stage.popReview;
   if (pop?.id === stage.popId && isPublishedPop(pop)) return {
     popId: pop.id, version: pop.version, acceptanceCriteria: pop.acceptanceCriteria ?? [],

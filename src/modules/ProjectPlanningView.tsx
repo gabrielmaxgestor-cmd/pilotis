@@ -1,4 +1,16 @@
+import { useActor } from '../hooks/useActor';
+import { quickStageDefaults, standardStageChecklist, validateStandardChecklist } from '../domain/stageQuick';
+import { stageDelayReason, validateStageWorkflow } from '../domain/projectOperations';
+import { ProjectReportView } from './ProjectReportView';
+import { WhatsAppShortcut } from '../components/ui/WhatsAppShortcut';
+import { ProjectMaterialsView } from './ProjectMaterialsView';
+import { weeksToCalendarDays, withMaterialHold } from '../domain/customerMaterials';
+import { RecordLifecycleButton } from '../components/ui/ArchivedRecords';
 import { useEffect, useMemo, useState } from 'react';
+import { ListToolbar, useListFilters } from '../components/ui/ListFilters';
+import { useViewParam, useViewTab } from '../hooks/useViewUrl';
+import { addDaysISO, isValidISODate } from '../domain/formatters';
+import type { ListSchema } from '../domain/listQuery';
 import { PostConstructionView, ProjectClosureView } from './ProjectClosureView';
 import { FieldStages, ProjectDiary } from './ProjectFieldView';
 import { ProjectScheduleView, ScheduleProgressChart } from './ProjectScheduleView';
@@ -9,8 +21,9 @@ import {
   KpiCard,
   Modal,
   PageHeader,
+  Button,
   ProgressBar,
-  RegisteredBySelect,
+  ActingAs,
   SegmentedControl,
   StatusBadge,
   Tabs,
@@ -19,10 +32,10 @@ import {
   applyScheduleTemplateToProject,
   createProjectFromTemplate,
   createRecord,
+  linkProjectClient,
   saveProjectStage,
 } from '../services/pilotisService';
 import type {
-  ActorRole,
   PilotisDataState,
   ProjectContractKind,
   ProjectStage,
@@ -61,12 +74,14 @@ const PLAN_TABS = [
   'EAP',
   'Cronograma',
   'Kanban',
+  'Materiais do cliente',
   'Recursos',
   'Riscos',
   'Diário de obra',
   'Etapas em campo',
   'Encerramento',
   'Pós-obra',
+  'Relatórios',
 ];
 
 const TEMPLATE_OPTIONS: { type: ProjectType; description: string }[] = [
@@ -118,13 +133,20 @@ export function ProjectPlanningView({
   selectedProjectId: string;
   onSelectProject: (id: string) => void;
 }) {
-  const [tab, setTab] = useState('Visão geral');
+  const [tab, setTab] = useViewTab('planning', PLAN_TABS);
+  const [recordId, setRecordId] = useViewParam('registro');
+  const [selectedPhase, setSelectedPhase] = useViewParam('etapas.fase');
   const [projectFilter, setProjectFilter] = useState('Todas');
 
   // New Project from Template Modal
   const [newProjModal, setNewProjModal] = useState(false);
   const [npName, setNpName] = useState('');
   const [npClientName, setNpClientName] = useState('');
+  const [linkOpen, setLinkOpen] = useState(false);
+  const [linkClient, setLinkClient] = useState('');
+  const linkActor = useActor();
+  const [linkSaving, setLinkSaving] = useState(false);
+  const [linkError, setLinkError] = useState('');
   const [npType, setNpType] = useState<ProjectType>('Casa residencial');
   const [npContractKind, setNpContractKind] = useState<ProjectContractKind>('Principal');
   const [npValue, setNpValue] = useState('');
@@ -132,14 +154,14 @@ export function ProjectPlanningView({
   const [npError, setNpError] = useState<string | null>(null);
   const [npStart, setNpStart] = useState(todayISO());
   const [npMonths, setNpMonths] = useState('');
-  const [npActor, setNpActor] = useState<ActorRole>('Sócio');
+  const npActor = useActor();
   const [npSaving, setNpSaving] = useState(false);
 
   // Schedule Template Onboarding for Contratada projects awaiting cronograma
   const [tplType, setTplType] = useState<ProjectType>('Casa residencial');
   const [tplStart, setTplStart] = useState(todayISO());
   const [tplMonths, setTplMonths] = useState('');
-  const [tplActor, setTplActor] = useState<ActorRole>('Sócio');
+  const tplActor = useActor();
   const [tplSaving, setTplSaving] = useState(false);
   const [tplError, setTplError] = useState<string | null>(null);
 
@@ -163,7 +185,8 @@ export function ProjectPlanningView({
   const [stDelayCat, setStDelayCat] = useState('');
   const [stDelayJust, setStDelayJust] = useState('');
   const [stChecklistDone, setStChecklistDone] = useState<string[]>([]);
-  const [stActor, setStActor] = useState<ActorRole>('Sócio');
+  const [stChecklistText, setStChecklistText] = useState<string | null>(null);
+  const stActor = useActor();
   const [stError, setStError] = useState<string | null>(null);
   const [stSaving, setStSaving] = useState(false);
 
@@ -196,15 +219,41 @@ export function ProjectPlanningView({
 
   const scheduleDate = planningTodayISO();
   const schedule = useMemo(
-    () => activeProject ? getProjectSchedule(activeProject, projectStages, scheduleDate) : null,
-    [activeProject, projectStages, scheduleDate],
+    () => activeProject ? getProjectSchedule(activeProject, projectStages, scheduleDate, data.customerMaterials) : null,
+    [activeProject, projectStages, scheduleDate, data.customerMaterials],
   );
+  const visibleProjectStages = useMemo(() => schedule
+    ? projectStages.map((stage) => withMaterialHold(stage, schedule.materials.blockedStages))
+    : projectStages, [projectStages, schedule]);
   const originalBaseline = data.baselines?.find((baseline) => baseline.projectId === activeProject?.id && baseline.version === 1);
   const criticalIds = new Set(schedule?.criticalPath.etapasCriticas ?? []);
+  const stageDeadline = (stage: ProjectStage) => isValidISODate(activeProject?.startDate)
+    ? addDaysISO(activeProject.startDate, weeksToCalendarDays(schedule?.details.get(stage.id)?.terminoMaisCedo ?? stage.startWeek + stage.durationWeeks)) : '';
+  const stageSchema: ListSchema<ProjectStage> = {
+    text: (row) => [row.wbsCode, row.name, row.phase, row.deliverable, row.responsible,
+      data.pops.find((pop) => pop.id === row.popId)?.title],
+    status: (row) => row.status, projects: (row) => row.projectId, dates: stageDeadline,
+    interval: (row) => isValidISODate(activeProject?.startDate) ? [
+      addDaysISO(activeProject.startDate, weeksToCalendarDays(schedule?.details.get(row.id)?.inicioMaisCedo ?? row.startWeek)),
+      stageDeadline(row),
+    ] : undefined,
+    columns: [
+      { key: 'code', label: 'Código EAP', value: (row) => row.wbsCode },
+      { key: 'title', label: 'Etapa', value: (row) => row.name },
+      { key: 'phase', label: 'Fase', value: (row) => row.phase },
+      { key: 'assignee', label: 'Responsável', value: (row) => row.responsible },
+      { key: 'end', label: 'Término', value: stageDeadline },
+      { key: 'duration', label: 'Duração', value: (row) => row.durationWeeks },
+      { key: 'budget', label: 'Custo orçado', value: (row) => row.budgetedCost },
+      { key: 'status', label: 'Situação', value: (row) => row.status },
+    ],
+  };
+  const linkedStage = tab === 'Cronograma' ? visibleProjectStages.find((stage) => stage.id === recordId) : undefined;
+  const stages = useListFilters('etapas', visibleProjectStages, stageSchema);
   const projectProgress = activeProject ? calcularProgressoObra(activeProject.id, projectStages) : null;
   const curvaSData = useMemo(() => calcularCurvaSObra(
-    projectStages, schedule?.referenceWeek, originalBaseline, tab === 'Visão geral',
-  ), [projectStages, schedule?.referenceWeek, originalBaseline, tab]);
+    projectStages, schedule?.referenceWeek, originalBaseline, tab === 'Visão geral', schedule?.criticalPath,
+  ), [projectStages, schedule?.referenceWeek, originalBaseline, tab, schedule?.criticalPath]);
   const progressObservations = activeProject && tab === 'Visão geral' && curvaSData.possuiDados
     ? getRecordedScheduleProgress(activeProject, data.scheduleProgress ?? [], scheduleDate, curvaSData.progressoRealizadoPct)
     : [];
@@ -225,15 +274,16 @@ export function ProjectPlanningView({
   );
 
   function openCreateStage() {
+    const defaults = quickStageDefaults(projectStages);
     setEditingStage(null);
     setStWbs('');
-    setStPhase('');
+    setStPhase(defaults.phase);
     setStDeliverable('');
     setStageRevision(activeProject?.scheduleRevision);
     setStName('');
     setStResp('');
-    setStStartWeek('0');
-    setStDurWeeks('4');
+    setStStartWeek(String(defaults.startWeek));
+    setStDurWeeks('1');
     setStProgress('0');
     setStBudget('0');
     setStPopId('');
@@ -243,11 +293,13 @@ export function ProjectPlanningView({
     setStDelayCat('');
     setStDelayJust('');
     setStChecklistDone([]);
+    setStChecklistText(null);
     setStError(null);
     setStageModalOpen(true);
   }
 
-  function openEditStage(st: ProjectStage) {
+  function openEditStage(selected: ProjectStage) {
+    const st = projectStages.find((stage) => stage.id === selected.id) ?? selected;
     setEditingStage(st);
     setStWbs(st.wbsCode);
     setStPhase(st.phase);
@@ -266,6 +318,7 @@ export function ProjectPlanningView({
     setStDelayCat(normalizeDelayCategory(st.delayCategory || ''));
     setStDelayJust(st.delayJustification || '');
     setStChecklistDone(st.checklistCompleted || []);
+    setStChecklistText(st.standardChecklist?.join('\n') ?? null);
     setStError(null);
     setStageModalOpen(true);
   }
@@ -277,7 +330,7 @@ export function ProjectPlanningView({
 
   async function handleSaveStage(e: React.FormEvent) {
     e.preventDefault();
-    if (!activeProject || cycleError) return;
+    if (!activeProject || cycleError || stSaving) return;
 
     const startNum = Number(stStartWeek) || 0;
     const durNum = Number(stDurWeeks) || 0;
@@ -305,10 +358,15 @@ export function ProjectPlanningView({
         status: stStatus,
         materialExpectedDate: stMatDate,
         delayCategory: clampStr(stDelayCat, 60),
-        delayJustification: clampStr(stDelayJust, 500),
+        delayJustification: clampStr(stageDelayReason(stDelayCat, stDelayJust), 500),
         checklistCompleted: stChecklistDone,
+        ...(!stPopId ? { standardChecklist: stChecklistText === null ? standardStageChecklist({ name: stName, phase: stPhase }) : stChecklistText.split('\n').map((item) => item.trim()).filter(Boolean) } : {}),
       };
 
+      if (!stPopId) validateStandardChecklist(payload.standardChecklist!);
+      const candidate = { ...editingStage, ...payload, id: editingStage?.id || 'draft', ownerUid: uid, createdBy: stActor, updatedBy: stActor } as ProjectStage;
+      validateStageWorkflow(candidate, editingStage || undefined, projectStages, activeProject,
+        linkedPopChecklist(candidate, data.pops.find((pop) => pop.id === stPopId)));
       await saveProjectStage({
         uid, actor: stActor, project: { ...activeProject, scheduleRevision: stageRevision },
         knownStages: projectStages, stageId: editingStage?.id, payload,
@@ -337,6 +395,8 @@ export function ProjectPlanningView({
                 Voltar às obras
               </button>
             )}
+            {activeProject && activeProject.status !== 'Concluída' && <RecordLifecycleButton uid={uid}
+              record={{ entity: 'projects', id: activeProject.id, title: activeProject.name }} onSaved={() => onSelectProject('')} />}
             <button
               type="button"
               onClick={() => setNewProjModal(true)}
@@ -368,7 +428,7 @@ export function ProjectPlanningView({
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-3">
                 {filteredProjects.map((project) => {
                   const stages = data.stages.filter((stage) => stage.projectId === project.id);
-                  const next = getProjectSchedule(project, stages).nextStage;
+                  const next = getProjectSchedule(project, stages, scheduleDate, data.customerMaterials).nextStage;
                   const progress = calcularProgressoObra(project.id, stages);
                   const dre = calcularDreObra(project, data.transactions, stages);
                   return (
@@ -401,6 +461,9 @@ export function ProjectPlanningView({
               {activeProject.clientName && (
                 <span className="text-xs text-[#5B6472]">· Cliente: {activeProject.clientName}</span>
               )}
+              {!activeProject.clientId && <Button size="sm" variant="secondary" onClick={() => {
+                setLinkClient(''); setLinkError(''); setLinkOpen(true);
+              }}>Vincular cadastro do cliente</Button>}
               <span className="text-xs text-[#5B6472] tabular-nums">
                 · Contrato {formatBRL(activeProject.contractValue)}
               </span>
@@ -458,7 +521,7 @@ export function ProjectPlanningView({
                     className="rounded-lg border border-[#E4E1DA] bg-white px-3 py-2 text-sm tabular-nums"
                   />
                 </div>
-                <RegisteredBySelect value={tplActor} onChange={setTplActor} id="tpl-actor" />
+                <ActingAs />
               </div>
 
               {tplError && (
@@ -510,6 +573,10 @@ export function ProjectPlanningView({
             </button>
           </div>
           <Tabs items={PLAN_TABS} active={tab} onChange={setTab} />
+          {['EAP', 'Cronograma', 'Kanban'].includes(tab) && <ListToolbar label="etapas" list={stages}
+            projects={data.projects} projectSelection={{ value: activeProject.id, change: (id) => { setSelectedPhase(''); onSelectProject(id); } }}
+            phase={tab === 'Kanban' ? { value: selectedPhase, change: setSelectedPhase,
+              options: [...new Set(projectStages.map((stage) => stage.phase))] } : undefined} />}
 
           {tab === 'Visão geral' && (
             <>
@@ -686,9 +753,16 @@ export function ProjectPlanningView({
                     {schedule?.milestones.length ? (
                       <ul className="grid gap-2">
                         {schedule.milestones.slice(0, 5).map(({ stage, date }) => (
-                          <li key={stage.id} className="flex justify-between gap-3 text-sm">
-                            <span>{stage.wbsCode} · {stage.name}</span>
-                            <span className="shrink-0 text-[#5B6472]">{date ? formatDateBR(date) : 'Sem dados'}</span>
+                          <li key={stage.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                            <div className="grid gap-0.5">
+                              <span>{stage.wbsCode} · {stage.name}</span>
+                              <span className="text-[#5B6472]">{date ? formatDateBR(date) : 'Sem dados'}</span>
+                            </div>
+                            {date && activeProject.status !== 'Concluída' &&
+                              <WhatsAppShortcut uid={uid} client={data.clients.find((row) => row.id === activeProject.clientId)}
+                                templates={data.settings?.whatsappTemplates} label="Avisar pelo WhatsApp"
+                                target={{ model: 'milestone', projectId: activeProject.id, sourceId: stage.id }}
+                                values={{ obra: activeProject.name, marco: stage.name, vencimento: formatDateBR(date) }} />}
                           </li>
                         ))}
                       </ul>
@@ -708,7 +782,7 @@ export function ProjectPlanningView({
                 </div>
                 {!awaitingScheduleTemplate && <button type="button" onClick={openCreateStage} className="rounded-lg border border-[#E4E1DA] px-3 py-2 text-sm font-semibold">Adicionar pacote</button>}
               </header>
-              {groupStages(projectStages).map(([phase, deliveries]) => (
+              {groupStages(stages.rows).map(([phase, deliveries]) => (
                 <section key={phase} className="overflow-hidden rounded-xl border border-[#E4E1DA] bg-white">
                   <div className="flex flex-wrap justify-between gap-2 bg-[#E6EEFB] px-4 py-3">
                     <h3 className="text-sm font-bold text-[#14181F]">{phase}</h3>
@@ -740,7 +814,7 @@ export function ProjectPlanningView({
                   ))}
                 </section>
               ))}
-              {!projectStages.length && <p className="text-sm text-[#5B6472]">Sem dados na EAP.</p>}
+              {!stages.rows.length && <p className="text-sm text-[#5B6472]">{projectStages.length ? 'Nenhuma etapa neste filtro.' : 'Sem dados na EAP.'}</p>}
             </section>
           )}
 
@@ -750,6 +824,7 @@ export function ProjectPlanningView({
               uid={uid}
               project={activeProject}
               stages={projectStages}
+              visibleStages={stages.rows}
               schedule={schedule}
               baselines={data.baselines ?? []}
               cycle={scheduleCycle}
@@ -758,26 +833,31 @@ export function ProjectPlanningView({
           )}
 
           {tab === 'Kanban' && schedule && (
-            <ProjectKanban key={activeProject.id} uid={uid} project={activeProject} stages={projectStages} data={data} schedule={schedule} onEdit={openEditStage} />
+            <ProjectKanban key={activeProject.id} uid={uid} project={activeProject} stages={visibleProjectStages} visibleStages={stages.rows.filter((stage) => !selectedPhase || stage.phase === selectedPhase)} data={data} schedule={schedule} onEdit={openEditStage} />
+          )}
+          {tab === 'Materiais do cliente' && schedule && (
+            <ProjectMaterialsView key={activeProject.id} uid={uid} project={activeProject} stages={projectStages} schedule={schedule} data={data} />
           )}
           {tab === 'Recursos' && (
             <ProjectResources key={activeProject.id} uid={uid} project={activeProject} stages={projectStages} data={data} />
           )}
           {tab === 'Riscos' && schedule && (
-            <ProjectRisks key={activeProject.id} uid={uid} project={activeProject} stages={projectStages} data={data} schedule={schedule} onEdit={openEditStage} onSchedule={() => setTab('Cronograma')} />
+            <ProjectRisks key={activeProject.id} uid={uid} project={activeProject} stages={visibleProjectStages} data={data} schedule={schedule} onEdit={openEditStage} onSchedule={() => setTab('Cronograma')} />
           )}
 
           {tab === 'Diário de obra' && (
             <ProjectDiary key={activeProject.id} uid={uid} project={activeProject} logs={data.dailyLogs} />
           )}
           {tab === 'Etapas em campo' && (
-            <FieldStages key={activeProject.id} uid={uid} project={activeProject} stages={projectStages} pops={data.pops} />
+            <FieldStages key={activeProject.id} uid={uid} project={activeProject} stages={projectStages} pops={data.pops}
+              stageSchema={stageSchema} projects={data.projects} onSelectProject={onSelectProject} materialBlocks={schedule?.materials.blockedStages} />
           )}
 
           {tab === 'Encerramento' && (
             <ProjectClosureView key={activeProject.id} uid={uid} project={activeProject} data={data} onAftercare={() => setTab('Pós-obra')} />
           )}
           {tab === 'Pós-obra' && <PostConstructionView key={activeProject.id} uid={uid} data={data} projectId={activeProject.id} />}
+          {tab === 'Relatórios' && <ProjectReportView key={activeProject.id} project={activeProject} data={data} />}
         </>
       )}
 
@@ -905,7 +985,7 @@ export function ProjectPlanningView({
               />
             </div>
           </div>
-          <RegisteredBySelect value={npActor} onChange={setNpActor} id="np-actor" />
+          <ActingAs />
           {npError && <p role="alert" className="text-sm text-[#B42318]">{npError}</p>}
           <div className="flex justify-end gap-2.5">
             <button
@@ -926,6 +1006,57 @@ export function ProjectPlanningView({
         </form>
       </Modal>
 
+      <Modal open={linkOpen && Boolean(activeProject)} onClose={() => setLinkOpen(false)} title="Vincular cadastro do cliente">
+        <form className="grid gap-3 text-sm" onSubmit={async (event) => {
+          event.preventDefault();
+          if (!activeProject || !linkClient || linkSaving) return;
+          setLinkSaving(true); setLinkError('');
+          try {
+            await linkProjectClient(uid, linkActor, activeProject.id, linkClient);
+            setLinkOpen(false);
+          } catch (error) {
+            setLinkError(error instanceof Error ? error.message : 'Não foi possível vincular o cliente.');
+          } finally { setLinkSaving(false); }
+        }}>
+          <label className="grid gap-1 font-semibold">Cliente cadastrado
+            <select required className="min-w-0 rounded-lg border border-[#E4E1DA] p-2 text-sm" value={linkClient}
+              onChange={(event) => setLinkClient(event.target.value)}>
+              <option value="">Selecione o cliente</option>
+              {data.clients.map((client) => <option key={client.id} value={client.id}>
+                {[client.name, client.city, client.phone].filter(Boolean).join(' · ')}
+              </option>)}
+            </select>
+          </label>
+          <ActingAs />
+          {linkError && <p role="alert" className="text-[#B42318]">{linkError}</p>}
+          <Button type="submit" disabled={!linkClient || linkSaving} className="justify-self-start">Vincular cliente</Button>
+        </form>
+      </Modal>
+
+      <Modal open={Boolean(linkedStage)} onClose={() => setRecordId('')}
+        title={linkedStage ? 'Etapa · ' + linkedStage.name : 'Etapa'}>
+        {linkedStage && <div className="grid gap-3 text-sm">
+          <StatusBadge label={linkedStage.status} />
+          {schedule?.materials.blockedStages.has(linkedStage.id) && <p>Categoria do atraso · Material do cliente</p>}
+          <dl className="grid gap-2 sm:grid-cols-2">
+            <div><dt>Obra</dt><dd>{activeProject?.name}</dd></div>
+            <div><dt>Código EAP</dt><dd>{linkedStage.wbsCode}</dd></div>
+            <div><dt>Fase</dt><dd>{linkedStage.phase}</dd></div>
+            <div><dt>{linkedStage.isMilestone ? 'Data do marco' : 'Término previsto'}</dt><dd>{formatDateBR(stageDeadline(linkedStage))}</dd></div>
+            {linkedStage.materialExpectedDate && <div><dt>Material prometido para</dt><dd>{formatDateBR(linkedStage.materialExpectedDate)}</dd></div>}
+          </dl>
+          {linkedStage.isMilestone && activeProject && activeProject.status !== 'Concluída' && stageDeadline(linkedStage) &&
+            <div className="justify-self-start">
+              <WhatsAppShortcut uid={uid} client={data.clients.find((row) => row.id === activeProject.clientId)}
+                templates={data.settings?.whatsappTemplates} label="Avisar pelo WhatsApp"
+                target={{ model: 'milestone', projectId: activeProject.id, sourceId: linkedStage.id }}
+                values={{ obra: activeProject.name, marco: linkedStage.name, vencimento: formatDateBR(stageDeadline(linkedStage)) }} />
+            </div>}
+          {activeProject?.status !== 'Concluída' && <button type="button" className="justify-self-start font-semibold text-[#1F3A5F] underline"
+            onClick={() => { setRecordId(''); openEditStage(linkedStage); }}>Editar etapa</button>}
+        </div>}
+      </Modal>
+
       {/* Modal: Nova / Editar Etapa com detecção de ciclo */}
       <Modal
         open={stageModalOpen}
@@ -934,272 +1065,105 @@ export function ProjectPlanningView({
         maxWidth="max-w-2xl"
       >
         <form onSubmit={handleSaveStage} className="flex flex-col gap-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div className="flex flex-col gap-1">
-              <label htmlFor="stage-code" className="text-xs font-semibold">Código EAP</label>
-              <input
-                type="text"
-                required
-                id="stage-code"
-                value={stWbs}
-                onChange={(e) => setStWbs(e.target.value)}
-                className="rounded-lg border border-[#E4E1DA] px-3 py-2 text-sm"
-              />
-            </div>
-            <div className="sm:col-span-2 flex flex-col gap-1">
-              <label htmlFor="stage-phase" className="text-xs font-semibold">Fase da EAP</label>
-              <input
-                type="text"
-                required
-                id="stage-phase"
-                value={stPhase}
-                onChange={(e) => setStPhase(e.target.value)}
-                className="rounded-lg border border-[#E4E1DA] px-3 py-2 text-sm"
-              />
-            </div>
-          </div>
-
-          <label className="flex flex-col gap-1 text-xs font-semibold">
-            Entrega da EAP
-            <input type="text" required={!editingStage} maxLength={120} value={stDeliverable} onChange={(e) => setStDeliverable(e.target.value)}
-              className="rounded-lg border border-[#E4E1DA] px-3 py-2 text-sm font-normal" />
+          <p className="text-xs text-[#5B6472]">Código EAP: {stWbs || quickStageDefaults(projectStages).wbsCode} · Gerado automaticamente ao criar.</p>
+          <label className="grid gap-1 text-sm font-semibold">Pacote de trabalho
+            <input id="stage-name" required maxLength={140} value={stName} onChange={(event) => setStName(event.target.value)} className="rounded-lg border p-2 font-normal" />
           </label>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="flex flex-col gap-1">
-              <label htmlFor="stage-name" className="text-xs font-semibold">Pacote de trabalho</label>
-              <input
-                type="text"
-                required
-                id="stage-name"
-                value={stName}
-                onChange={(e) => setStName(e.target.value)}
-                className="rounded-lg border border-[#E4E1DA] px-3 py-2 text-sm"
-              />
-            </div>
-            <div className="flex flex-col gap-1">
-              <label htmlFor="stage-owner" className="text-xs font-semibold">Responsável</label>
-              <input
-                type="text"
-                id="stage-owner"
-                value={stResp}
-                onChange={(e) => setStResp(e.target.value)}
-                className="rounded-lg border border-[#E4E1DA] px-3 py-2 text-sm"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div className="flex flex-col gap-1">
-              <label htmlFor="stage-start" className="text-xs font-semibold">Início mais cedo (semana)</label>
-              <input
-                type="number"
-                min={0}
-                id="stage-start"
-                value={stStartWeek}
-                onChange={(e) => setStStartWeek(e.target.value)}
-                className="rounded-lg border border-[#E4E1DA] px-3 py-2 text-sm tabular-nums"
-              />
-            </div>
-            <div className="flex flex-col gap-1">
-              <label htmlFor="stage-duration" className="text-xs font-semibold">Duração (semanas)</label>
-              <input
-                type="number"
-                min={0}
-                id="stage-duration"
-                value={stDurWeeks}
-                onChange={(e) => setStDurWeeks(e.target.value)}
-                className="rounded-lg border border-[#E4E1DA] px-3 py-2 text-sm tabular-nums"
-              />
-            </div>
-            <div className="flex flex-col gap-1">
-              <label htmlFor="stage-progress" className="text-xs font-semibold">Progresso (%)</label>
-              <input
-                type="number"
-                min={0}
-                max={100}
-                id="stage-progress"
-                value={stProgress}
-                onChange={(e) => setStProgress(e.target.value)}
-                className="rounded-lg border border-[#E4E1DA] px-3 py-2 text-sm tabular-nums"
-              />
-            </div>
-            <div className="flex flex-col gap-1">
-              <label htmlFor="stage-budget" className="text-xs font-semibold">Custo orçado (R$)</label>
-              <input
-                type="number"
-                min={0}
-                step="0.01"
-                id="stage-budget"
-                value={stBudget}
-                onChange={(e) => setStBudget(e.target.value)}
-                className="rounded-lg border border-[#E4E1DA] px-3 py-2 text-sm tabular-nums"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="flex flex-col gap-1">
-              <label htmlFor="stage-status" className="text-xs font-semibold">Situação</label>
-              <select
-                id="stage-status"
-                value={stStatus}
-                onChange={(e) => setStStatus(e.target.value as StageStatus)}
-                className="rounded-lg border border-[#E4E1DA] px-3 py-2 text-sm bg-white"
-              >
-                <option value="A fazer">A fazer</option>
-                <option value="Em andamento">Em andamento</option>
-                <option value="Aguardando material">Aguardando</option>
-                <option value="Em conferência">Em conferência</option>
-                <option value="Concluída">Concluída</option>
-              </select>
-            </div>
-            <div className="flex flex-col gap-1">
-              <label htmlFor="stage-pop" className="text-xs font-semibold">POP vinculado</label>
-              <select
-                id="stage-pop"
-                value={stPopId}
-                onChange={(e) => { setStPopId(e.target.value); setStChecklistDone([]); }}
-                className="rounded-lg border border-[#E4E1DA] px-3 py-2 text-sm bg-white"
-              >
-                <option value="">Sem POP vinculado</option>
-                {data.pops.filter((p) => isPublishedPop(p) || p.id === stPopId).map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.title} ({p.version})
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          {/* Dependencies with cycle validation */}
-          {projectStages.filter((s) => s.id !== editingStage?.id).length > 0 && (
-            <div className="flex flex-col gap-1.5">
-              <label className="text-xs font-semibold">Depende de (término-início)</label>
-              <div
-                className={`flex flex-wrap gap-2 p-2.5 rounded-lg border ${
-                  cycleError ? 'border-[#B42318] bg-[#FDECEA]/40' : 'border-[#E4E1DA]'
-                }`}
-              >
-                {projectStages
-                  .filter((s) => s.id !== editingStage?.id)
-                  .map((other) => {
-                    const checked = stDeps.includes(other.id);
-                    return (
-                      <label
-                        key={other.id}
-                        className="inline-flex items-center gap-1.5 text-xs bg-white border border-[#E4E1DA] rounded-md px-2 py-1 cursor-pointer"
-                      >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={(e) => {
-                            if (e.target.checked) setStDeps((prev) => [...prev, other.id]);
-                            else setStDeps((prev) => prev.filter((id) => id !== other.id));
-                          }}
-                        />
-                        <span>
-                          {other.wbsCode} · {other.name}
-                        </span>
-                      </label>
-                    );
-                  })}
-              </div>
-              {cycleError && <span role="alert" className="text-xs font-medium text-[#B42318]">{cycleError}</span>}
-            </div>
-          )}
-
-          {/* POP acceptance checklist */}
-          {(() => {
-            const pop = data.pops.find((p) => p.id === stPopId);
-            const review = linkedPopChecklist({ popId: stPopId, status: stStatus, popReview: editingStage?.popReview }, pop);
-            if (!review?.acceptanceCriteria.length) return null;
-            return (
-              <div className="border border-[#E4E1DA] rounded-xl p-3 flex flex-col gap-2">
-                <strong className="text-xs text-[#14181F]">
-                  Checklist de qualidade do POP · {pop?.title || 'Procedimento vinculado'} · {review.version}
-                </strong>
-                {review.acceptanceCriteria.map((crit) => {
-                  const done = stChecklistDone.includes(crit);
-                  return (
-                    <label key={crit} className="inline-flex items-center gap-2 text-xs cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={done}
-                        onChange={(e) => {
-                          if (e.target.checked) setStChecklistDone((p) => [...p, crit]);
-                          else setStChecklistDone((p) => p.filter((x) => x !== crit));
-                        }}
-                      />
-                      <span>{crit}</span>
-                    </label>
-                  );
-                })}
-              </div>
-            );
-          })()}
-
-          {/* Delay justification */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="flex flex-col gap-1">
-              <label htmlFor="stage-delay-category" className="text-xs font-semibold">Categoria do atraso</label>
-              <select
-                id="stage-delay-category" value={stDelayCat}
-                onChange={(e) => setStDelayCat(e.target.value)}
-                className="rounded-lg border border-[#E4E1DA] px-3 py-2 text-sm bg-white"
-              >
-                <option value="">Sem atraso</option>
-                {DELAY_CATEGORIES.map((category) => <option key={category}>{category}</option>)}
-              </select>
-            </div>
-            <div className="flex flex-col gap-1">
-              <label htmlFor="stage-delay-reason" className="text-xs font-semibold">Justificativa do atraso</label>
-              <input
-                type="text"
-                id="stage-delay-reason" maxLength={500} value={stDelayJust}
-                onChange={(e) => setStDelayJust(e.target.value)}
-                placeholder="Descreva o motivo do desvio"
-                className="rounded-lg border border-[#E4E1DA] px-3 py-2 text-sm"
-              />
-            </div>
-          </div>
-
-          {(stStatus === 'Aguardando material' || stDelayCat === 'Material do cliente' || stMatDate) && (
-            <label className="grid gap-1 text-xs font-semibold">Chegada prevista do material do cliente
-              <input type="date" value={stMatDate} onChange={(event) => setStMatDate(event.target.value)}
-                className="rounded-lg border border-[#E4E1DA] px-3 py-2 text-sm font-normal" />
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="grid gap-1 text-sm font-semibold">Duração (semanas)
+              <input id="stage-duration" type="number" required min={0} step={1} value={stDurWeeks} onChange={(event) => setStDurWeeks(event.target.value)} className="rounded-lg border p-2 font-normal" />
             </label>
-          )}
-          {editingStage && (() => {
-            const week = plannedWeeks(scheduleDate)[0];
-            const people = data.employees.filter((employee) => {
-              const cell = resolveTeamWeek(employee, week, data);
-              return cell.allocation?.stageId === editingStage.id && !cell.vacation && !cell.conflict && cell.started;
-            });
-            return <p className="text-xs text-[#5B6472]"><strong>Colaboradores na semana · </strong>
-              {people.length ? people.map((employee) => employee.name).join(', ') : 'Sem atribuições'}
-            </p>;
+            <label className="grid gap-1 text-sm font-semibold">Fase da EAP
+              <input id="stage-phase" required maxLength={100} value={stPhase} onChange={(event) => setStPhase(event.target.value)} className="rounded-lg border p-2 font-normal" />
+            </label>
+          </div>
+          {editingStage && <label className="grid gap-1 text-sm font-semibold">Situação
+            <select id="stage-status" value={stStatus} onChange={(event) => setStStatus(event.target.value as StageStatus)} className="rounded-lg border bg-white p-2 font-normal">
+              {(['A fazer', 'Em andamento', 'Aguardando material', 'Em conferência', 'Concluída'] as StageStatus[]).map((item) => <option key={item}>{item}</option>)}
+            </select>
+          </label>}
+          <details className="grid gap-3 rounded-lg border border-[#E4E1DA] p-3">
+            <summary className="cursor-pointer text-sm font-semibold">Mais opções</summary>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              {editingStage && <label className="grid gap-1 text-sm">Código EAP
+                <input id="stage-code" required maxLength={24} value={stWbs} onChange={(event) => setStWbs(event.target.value)} className="rounded-lg border p-2" />
+              </label>}
+              <label className="grid gap-1 text-sm">Entrega da EAP (opcional)
+                <input maxLength={120} value={stDeliverable} onChange={(event) => setStDeliverable(event.target.value)} className="rounded-lg border p-2" />
+              </label>
+              <label className="grid gap-1 text-sm">Responsável
+                <input id="stage-owner" maxLength={120} value={stResp} onChange={(event) => setStResp(event.target.value)} className="rounded-lg border p-2" />
+              </label>
+              <label className="grid gap-1 text-sm">Início mais cedo (semana)
+                <input id="stage-start" type="number" min={0} step={1} value={stStartWeek} onChange={(event) => setStStartWeek(event.target.value)} className="rounded-lg border p-2" />
+              </label>
+              <label className="grid gap-1 text-sm">Custo orçado (R$)
+                <input id="stage-budget" type="number" min={0} step="0.01" value={stBudget} onChange={(event) => setStBudget(event.target.value)} className="rounded-lg border p-2" />
+              </label>
+              <label className="grid gap-1 text-sm">Progresso (%)
+                <input id="stage-progress" type="number" min={0} max={100} value={stProgress} onChange={(event) => setStProgress(event.target.value)} className="rounded-lg border p-2" />
+              </label>
+              <label className="grid gap-1 text-sm">POP vinculado
+                <select id="stage-pop" value={stPopId} onChange={(event) => { setStPopId(event.target.value); setStChecklistDone([]); }} className="rounded-lg border bg-white p-2">
+                  <option value="">Sem POP vinculado</option>
+                  {data.pops.filter((pop) => isPublishedPop(pop) || pop.id === stPopId).map((pop) => <option key={pop.id} value={pop.id}>{pop.title} ({pop.version})</option>)}
+                </select>
+              </label>
+              {!editingStage && <label className="grid gap-1 text-sm">Situação
+                <select value={stStatus} onChange={(event) => setStStatus(event.target.value as StageStatus)} className="rounded-lg border bg-white p-2">
+                  {(['A fazer', 'Em andamento', 'Aguardando material', 'Em conferência', 'Concluída'] as StageStatus[]).map((item) => <option key={item}>{item}</option>)}
+                </select>
+              </label>}
+            </div>
+            {!!projectStages.filter((row) => row.id !== editingStage?.id).length && <fieldset className="mt-3 grid gap-2 text-sm">
+              <legend>Depende de (término-início)</legend>
+              {projectStages.filter((row) => row.id !== editingStage?.id).map((row) => <label key={row.id} className="flex gap-2">
+                <input type="checkbox" checked={stDeps.includes(row.id)} onChange={(event) => setStDeps((before) => event.target.checked ? [...before, row.id] : before.filter((id) => id !== row.id))} />{row.wbsCode} · {row.name}
+              </label>)}
+            </fieldset>}
+          </details>
+          {(editingStage || stStatus === 'Em conferência' || stStatus === 'Concluída') && (() => {
+            const standardChecklist = stChecklistText === null ? standardStageChecklist({ name: stName, phase: stPhase }) : stChecklistText.split('\n').map((item) => item.trim()).filter(Boolean);
+            const review = linkedPopChecklist({ popId: stPopId, status: stStatus, popReview: editingStage?.popReview, name: stName, phase: stPhase, standardChecklist }, data.pops.find((pop) => pop.id === stPopId));
+            return <fieldset className="grid gap-2 rounded-lg border border-[#E4E1DA] p-3">
+              <legend className="px-1 text-sm font-semibold">{stPopId ? 'Checklist de qualidade do POP' : 'Checklist padrão da etapa'}</legend>
+              {!stPopId && <><p className="text-xs text-[#5B6472]">Confira com o checklist padrão. Você pode criar e vincular um POP depois.</p>
+                <details><summary className="cursor-pointer text-sm underline">Editar checklist padrão</summary>
+                  <label className="mt-2 grid gap-1 text-sm">Critérios do checklist (um por linha)
+                    <textarea rows={4} maxLength={4020} value={stChecklistText ?? standardChecklist.join('\n')} onChange={(event) => setStChecklistText(event.target.value)} className="rounded-lg border p-2" />
+                  </label>
+                </details></>}
+              {review?.acceptanceCriteria.map((criterion) => <label key={criterion} className="flex min-h-9 items-center gap-2 text-sm">
+                <input type="checkbox" checked={stChecklistDone.includes(criterion)} onChange={(event) => setStChecklistDone((before) => event.target.checked ? [...before, criterion] : before.filter((item) => item !== criterion))} />{criterion}
+              </label>)}
+              {!review && <div className="grid gap-2">
+                <p className="text-sm text-[#704509]">O POP vinculado está indisponível ou ainda não foi publicado. Você pode conferir com o checklist padrão.</p>
+                <Button type="button" variant="secondary" onClick={() => { setStPopId(''); setStChecklistDone([]); }}>Usar checklist padrão</Button>
+              </div>}
+            </fieldset>;
           })()}
-          <RegisteredBySelect value={stActor} onChange={setStActor} id="stage-actor" />
-          {stError && (
-            <AlertNote tone="bad" title="Atenção">
-              {stError}
-            </AlertNote>
-          )}
+          {editingStage && <fieldset className="grid gap-2 rounded-lg border border-[#E4E1DA] p-3">
+            <legend className="px-1 text-sm font-semibold">Atraso</legend>
+            <div className="flex flex-wrap gap-2">
+              {['', ...DELAY_CATEGORIES].map((category) => <button key={category} type="button" aria-pressed={stDelayCat === category} onClick={() => {
+                setStDelayCat(category);
+                if (!category || stDelayJust === stageDelayReason(stDelayCat)) setStDelayJust('');
+              }} className="rounded-lg border px-3 py-2 text-sm aria-pressed:bg-[#E6EEFB]">{category || 'Sem atraso'}</button>)}
+            </div>
+            <label className="grid gap-1 text-sm">{stDelayCat === 'Outros' ? 'Justificativa do atraso' : 'Complemento da justificativa (opcional)'}
+              <input id="stage-delay-reason" required={stDelayCat === 'Outros'} maxLength={500} value={stDelayJust} onChange={(event) => setStDelayJust(event.target.value)} className="rounded-lg border p-2" />
+            </label>
+            {stDelayCat && <p className="text-xs text-[#5B6472]">Justificativa registrada: {stageDelayReason(stDelayCat, stDelayJust) || 'Informe o motivo acima.'}</p>}
+          </fieldset>}
+          {(stStatus === 'Aguardando material' || stDelayCat === 'Material do cliente' || stMatDate) && <label className="grid gap-1 text-sm">Chegada prevista do material do cliente
+            <input type="date" value={stMatDate} onChange={(event) => setStMatDate(event.target.value)} className="rounded-lg border p-2" />
+          </label>}
+          {cycleError && <p role="alert" className="text-sm text-[#B42318]">{cycleError}</p>}
+          <ActingAs />
+          {stError && <AlertNote tone="bad" title="Atenção">{stError}</AlertNote>}
           <div className="flex justify-end gap-2.5">
-            <button
-              type="button"
-              onClick={() => setStageModalOpen(false)}
-              className="px-4 py-2 rounded-lg border border-[#E4E1DA] bg-white text-sm font-semibold cursor-pointer"
-            >
-              Cancelar
-            </button>
-            <button
-              type="submit"
-              disabled={stSaving || Boolean(cycleError)}
-              className="px-4 py-2 rounded-lg bg-[#1F3A5F] text-white text-sm font-semibold disabled:opacity-45 cursor-pointer"
-            >
-              {stSaving ? 'Salvando...' : 'Salvar etapa'}
-            </button>
+            <Button type="button" variant="secondary" onClick={() => setStageModalOpen(false)}>Cancelar</Button>
+            <Button type="submit" disabled={stSaving || Boolean(cycleError)}>{stSaving ? 'Salvando...' : 'Salvar etapa'}</Button>
           </div>
         </form>
       </Modal>

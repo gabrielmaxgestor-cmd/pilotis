@@ -1,3 +1,16 @@
+import { EMPTY_TENDER_CHECKLIST, pncpNoticeParts, pncpTenderId, type PncpNotice } from '../domain/pncp';
+import { quickStageDefaults, standardStageChecklist, validateStandardChecklist } from '../domain/stageQuick';
+import { stageDelayReason } from '../domain/projectOperations';
+import { receiptState } from '../domain/receiptState';
+import { validGettingStarted } from '../domain/gettingStarted';
+import { receiptSynchronization, type ReceiptCorrection } from '../domain/receiptSynchronization';
+import { validCashMinimum, validCashWarningMonths } from '../domain/cashWarnings';
+import { validNoticePreferences } from '../domain/externalNotices';
+import { resolveReceiptInvoiceTarget, safeInvoiceUrl } from '../domain/receiptInvoices';
+import { prepareComplianceDraft, type ComplianceDraft } from '../domain/complianceAttachments';
+import { customerMaterialTemplate, describeMaterialDates, MATERIAL_STATUSES, withMaterialHold } from '../domain/customerMaterials';
+import { validateWhatsAppTemplate, WHATSAPP_MODEL_KEYS } from '../domain/whatsapp';
+import { prepareEditUndo, publishEditUndo } from './editUndo';
 import {
   Bytes,
   collection,
@@ -16,13 +29,17 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { listenToPages, readAllPages } from '../lib/firestorePages';
+import { canReverseMovement, isReversalStatus } from '../domain/recordLifecycle';
 import type {
   ActorRole,
   Allocation,
   Employee,
   CompanySettings,
+  Client,
   ComplianceItem,
-  ComplianceFile,
+  CustomerMaterial,
+  CustomerMaterialInput,
+  ContractSignStatus,
   DailyLog,
   Debt,
   EmployeeOccurrence,
@@ -40,6 +57,7 @@ import type {
   Quote,
   ScheduleBaseline,
   StageStatus,
+  Tender,
   WarrantyCall,
 } from '../types/pilotis';
 import {
@@ -76,7 +94,6 @@ import {
   gerarParcelas,
   isValidISODate,
   isActualReceipt,
-  normalizeCompetence,
   type InvoiceReceiptTarget,
   validarLancamentoFinanceiro,
   resolverStatusParcela,
@@ -84,6 +101,7 @@ import {
   validarDadosConfirmacaoOrcamento,
 } from '../domain';
 import { createContractPdf } from '../domain/contractPdf';
+import { missingQuoteConditions, quoteMargin } from '../domain/quoteWorkflow';
 
 const formatDateBR = (val: string | null | undefined) => domainFormatDateBR(val, '—');
 
@@ -128,6 +146,8 @@ const FINANCIAL_AUDIT_FIELDS: Record<string, FinancialAuditFieldMeta> = {
   vacationRate: { label: 'Férias', format: 'pct' },
   thirteenthRate: { label: '13º salário', format: 'pct' },
   targetMarginPct: { label: 'Meta de margem', format: 'pct' },
+  cashMinimum: { label: 'Caixa mínimo', format: 'brl' },
+  cashWarningMonths: { label: 'Meses de antecedência', format: 'text' },
   addendaTotalValue: { label: 'Total em aditivos', format: 'brl' },
   contractSignStatus: { label: 'Assinatura do contrato', format: 'text' },
   version: { label: 'Versão do orçamento', format: 'text' },
@@ -138,6 +158,7 @@ const FINANCIAL_AUDIT_FIELDS: Record<string, FinancialAuditFieldMeta> = {
 const AUDIT_TEXT_LIMIT = 16_000;
 
 const RECORD_AUDIT_LABELS: Record<string, string> = {
+  invoiceIssuerUrl: 'URL do emissor da prefeitura', invoiceAlertDays: 'Dias para alerta de nota fiscal',
   name: 'Nome', title: 'Título', description: 'Descrição', notes: 'Observações', origin: 'Origem',
   referredBy: 'Quem indicou', city: 'Localidade', phone: 'Telefone', email: 'E-mail',
   referralsCount: 'Indicações', testimonialStatus: 'Depoimento', status: 'Situação',
@@ -146,6 +167,7 @@ const RECORD_AUDIT_LABELS: Record<string, string> = {
   contractSigned: 'Contrato assinado', contractSignedAt: 'Data da assinatura', contractAddenda: 'Aditivos',
   versionHistory: 'Histórico de versões', agency: 'Órgão', subject: 'Objeto', openingDate: 'Abertura',
   readiness: 'Prontidão', qualificationChecklist: 'Habilitação', creditor: 'Credor',
+  closingDate: 'Prazo final', openingTime: 'Hora de abertura', closingTime: 'Hora limite',
   debtType: 'Tipo da dívida', projectId: 'Identificador da obra', projectName: 'Obra', stageId: 'Identificador da etapa',
   category: 'Categoria', impact: 'Impacto', role: 'Especialidade', paymentMethod: 'Forma de pagamento',
   paymentFrequency: 'Frequência de pagamento', admissionDate: 'Admissão', startDate: 'Data de início',
@@ -183,7 +205,7 @@ function buildRecordDiff(
   const afterParts: string[] = [];
 
   for (const [key, nextVal] of Object.entries(nextData)) {
-    if (nextVal === undefined) continue;
+    if (nextVal === undefined || (collectionName === 'companySettings' && key === 'whatsappTemplates')) continue;
     let meta = FINANCIAL_AUDIT_FIELDS[key];
     if (!meta && key === 'status' && COLLECTIONS_WITH_STATUS_FINANCIAL_AUDIT.has(collectionName)) {
       meta = { label: 'Status', format: 'text' };
@@ -220,6 +242,7 @@ export function subscribePilotisCollections(
   uid: string,
   onUpdate: (partial: Partial<PilotisDataState>) => void,
   onError: (key: keyof PilotisDataState) => void,
+  onSettingsReady?: () => void,
 ): () => void {
   const unsubs: Unsubscribe[] = [];
 
@@ -227,12 +250,14 @@ export function subscribePilotisCollections(
   unsubs.push(
     onSnapshot(
       settingsRef,
+      { includeMetadataChanges: true },
       (snap) => {
         onUpdate({
           settings: snap.exists()
             ? ({ id: snap.id, ...snap.data() } as CompanySettings)
             : null,
         });
+        if (!snap.metadata.fromCache) onSettingsReady?.();
       },
       () => onError('settings')
     )
@@ -247,6 +272,7 @@ export function subscribePilotisCollections(
     { colName: 'projects', stateKey: 'projects' },
     { colName: 'parcelas', stateKey: 'installments' },
     { colName: 'stages', stateKey: 'stages' },
+    { colName: 'customerMaterials', stateKey: 'customerMaterials' },
     { colName: 'projectRisks', stateKey: 'projectRisks' },
     { colName: 'baselines', stateKey: 'baselines' },
     { colName: 'scheduleProgress', stateKey: 'scheduleProgress' },
@@ -284,6 +310,39 @@ export function subscribePilotisCollections(
   };
 }
 
+export async function followPncpNotice(uid: string, actor: ActorRole, notice: PncpNotice): Promise<{ id: string; created: boolean }> {
+  if (!pncpNoticeParts(notice.number)) throw new Error('Número de controle do PNCP inválido.');
+  const id = pncpTenderId(notice.number);
+  const ref = doc(db, 'tenders', id);
+  const auditRef = doc(db, 'auditLogs', generateId('aud'));
+  return runTransaction(db, async (transaction) => {
+    const existing = await transaction.get(ref);
+    if (existing.exists()) {
+      if (existing.data().ownerUid !== uid || existing.data().pncpNumber !== notice.number) {
+        throw new Error('Não foi possível localizar o edital acompanhado.');
+      }
+      return { id, created: false };
+    }
+    const timestamp = serverTimestamp();
+    const tender: Omit<Tender, 'id'> = {
+      ownerUid: uid, createdBy: actor, updatedBy: actor, createdAt: timestamp, updatedAt: timestamp,
+      pncpNumber: notice.number, agency: notice.agency, objectTitle: notice.objectTitle, estimatedValue: notice.estimatedValue,
+      openingDate: notice.openingDate, openingTime: notice.openingTime, closingDate: notice.closingDate, closingTime: notice.closingTime,
+      qualificationChecklist: { ...EMPTY_TENDER_CHECKLIST }, status: 'Acompanhando', notes: '',
+    };
+    transaction.set(ref, tender);
+    transaction.set(auditRef, {
+      ownerUid: uid, registeredBy: actor, action: 'Criação', entityType: 'tenders', entityId: id,
+      summary: 'Edital do PNCP acompanhado · ' + notice.number, createdAt: timestamp,
+    });
+    return { id, created: true };
+  });
+}
+
+function quoteClosed(status: unknown) {
+  return status === 'Ganho' || status === 'Perdido';
+}
+
 export async function createRecord<T extends Record<string, unknown>>(
   collectionName: string,
   uid: string,
@@ -299,6 +358,7 @@ export async function createRecord<T extends Record<string, unknown>>(
     const batch = writeBatch(db);
     batch.set(ref, {
       ...payload,
+      ...(collectionName === 'quotes' && quoteClosed(payload.status) ? { closedOn: planningTodayISO() } : {}),
       ownerUid: uid,
       createdBy: actor,
       updatedBy: actor,
@@ -332,16 +392,30 @@ export async function updateRecord<T extends Record<string, unknown>>(
   beforeValue = '',
   afterValue = ''
 ): Promise<void> {
+  const receiptFields = ['date', 'receivedDate', 'amount', 'dueDate', 'paymentMethod', 'invoiceStatus'];
+  if (['transactions', 'parcelas'].includes(collectionName) && Object.keys(payload).some((key) => receiptFields.includes(key))) {
+    const current = (await getDoc(doc(db, collectionName, id))).data();
+    const received = collectionName === 'parcelas' ? current?.status === 'Recebida'
+      : current?.entryKind === 'income' && current.status === 'Recebido' && !current.isForecast;
+    if (received && current?.ownerUid === uid) {
+      if (Object.keys(payload).some((key) => !receiptFields.includes(key))) throw new Error('Use a correção de recebimento para alterar os dados financeiros vinculados.');
+      const { receivedDate, ...fields } = payload;
+      return correctReceipt(uid, actor, collectionName === 'parcelas' ? { installmentId: id } : { transactionId: id },
+        { ...fields, ...(receivedDate !== undefined ? { date: receivedDate } : {}) } as ReceiptCorrection);
+    }
+  }
   const ref = doc(db, collectionName, id);
   const auditRef = doc(db, 'auditLogs', generateId('aud'));
   try {
-    await runTransaction(db, async (tx) => {
+    const undo = await runTransaction(db, async (tx) => {
       const snapshot = await tx.get(ref);
       const current = snapshot.data();
       if (!snapshot.exists() || current?.ownerUid !== uid) throw new Error('Registro indisponível.');
 
-      const diff = buildRecordDiff(collectionName, current, payload, true);
-      tx.update(ref, { ...payload, updatedBy: actor, updatedAt: serverTimestamp() });
+      const changes = collectionName === 'quotes' && payload.status !== undefined && payload.status !== current.status
+        ? { ...payload, closedOn: quoteClosed(payload.status) ? planningTodayISO() : '' } : payload;
+      const diff = buildRecordDiff(collectionName, current, changes, true);
+      tx.update(ref, { ...changes, updatedBy: actor, updatedAt: serverTimestamp() });
       tx.set(auditRef, {
         ownerUid: uid,
         registeredBy: actor,
@@ -352,10 +426,44 @@ export async function updateRecord<T extends Record<string, unknown>>(
         afterValue: clampStr(diff?.after ?? (afterValue || auditSummary), AUDIT_TEXT_LIMIT),
         createdAt: serverTimestamp(),
       });
+      return prepareEditUndo(uid, actor, [{ ref, before: current, after: changes }]);
     });
+    publishEditUndo(undo);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `${collectionName}/${id}`);
   }
+}
+
+export async function saveContractSignature(
+  uid: string, actor: ActorRole, quoteId: string, status: ContractSignStatus, date: string,
+) {
+  const ref = doc(db, 'quotes', quoteId);
+  const auditRef = doc(db, 'auditLogs', generateId('aud'));
+  const undo = await runTransaction(db, async (tx) => {
+    const quote = (await tx.get(ref)).data() as Quote | undefined;
+    if (!quote || quote.ownerUid !== uid || quote.archive) throw new Error('Orçamento indisponível.');
+    const projectRef = quote.projectId ? doc(db, 'projects', quote.projectId) : null;
+    const project = projectRef ? (await tx.get(projectRef)).data() as Project | undefined : undefined;
+    if (projectRef && (!project || project.ownerUid !== uid || project.archive)) {
+      throw new Error('Restaure a obra vinculada antes de editar a assinatura.');
+    }
+    const signed = status === 'Assinado pelo cliente' || status === 'Assinado pelas partes';
+    const signature = { contractSignStatus: status, contractSignedAt: signed ? date : '' };
+    if (signed && !isValidISODate(date)) throw new Error('Informe a data da assinatura.');
+    const auditFields = { updatedAt: serverTimestamp(), updatedBy: actor };
+    tx.update(ref, { ...signature, ...auditFields });
+    if (projectRef) tx.update(projectRef, { contractSigned: signed, ...auditFields });
+    tx.set(auditRef, {
+      ownerUid: uid, registeredBy: actor, action: 'Atualização', entityType: 'quotes', entityId: quoteId,
+      summary: clampStr('Assinatura do contrato · ' + quote.code, 240),
+      beforeValue: quote.contractSignStatus ?? 'Não gerado', afterValue: status, createdAt: serverTimestamp(),
+    });
+    return prepareEditUndo(uid, actor, [
+      { ref, before: quote, after: signature },
+      ...(projectRef && project ? [{ ref: projectRef, before: project, after: { contractSigned: signed } }] : []),
+    ]);
+  });
+  publishEditUndo(undo);
 }
 
 export async function deleteRecord(
@@ -394,6 +502,23 @@ export async function upsertCompanySettings(
 ): Promise<void> {
   const ref = doc(db, 'companySettings', uid);
   const auditRef = doc(db, 'auditLogs', generateId('aud'));
+  if (data.gettingStarted !== undefined && !validGettingStarted(data.gettingStarted)) throw new Error('Progresso de primeiros passos inválido.');
+  if ((data.cashMinimum !== undefined && !validCashMinimum(data.cashMinimum)) ||
+    (data.cashWarningMonths !== undefined && !validCashWarningMonths(data.cashWarningMonths))) {
+    throw new Error('Confira o valor do caixa mínimo e os meses de antecedência.');
+  }
+  if (data.noticePreferences !== undefined && !validNoticePreferences(data.noticePreferences)) {
+    throw new Error('Confira as preferências de avisos externos.');
+  }
+  if ((data.invoiceIssuerUrl && !safeInvoiceUrl(data.invoiceIssuerUrl)) ||
+    (data.invoiceAlertDays !== undefined && (!Number.isInteger(data.invoiceAlertDays) || data.invoiceAlertDays < 0 || data.invoiceAlertDays > 365))) {
+    throw new Error('Informe uma URL HTTPS válida e um prazo de 0 a 365 dias.');
+  }
+  if (data.whatsappTemplates !== undefined) {
+    const templates = data.whatsappTemplates;
+    data = { ...data, whatsappTemplates: Object.fromEntries(WHATSAPP_MODEL_KEYS.map((model) =>
+      [model, validateWhatsAppTemplate(model, templates[model] ?? '')])) as typeof templates };
+  }
   try {
     const batch = writeBatch(db);
     let beforeValue = '';
@@ -406,7 +531,7 @@ export async function upsertCompanySettings(
         companyName: clampStr(data.companyName || 'Pilotis Soluções Construtivas', 120),
         cnpj: clampStr(data.cnpj || '', 24),
         fiscalAddress: clampStr(data.fiscalAddress || '', 240),
-        city: clampStr(data.city || 'Valença · RJ', 80),
+        city: clampStr(data.city ?? '', 80),
         email: clampStr(data.email || '', 120),
         phone: clampStr(data.phone || '', 40),
         accentColor: clampStr(data.accentColor || '#9A6212', 20),
@@ -414,6 +539,13 @@ export async function upsertCompanySettings(
         pdfShowLogo: data.pdfShowLogo ?? true,
         popPdfHeader: clampStr(data.popPdfHeader || '', 120),
         popPdfFooter: clampStr(data.popPdfFooter || '', 120),
+        ...(data.whatsappTemplates ? { whatsappTemplates: data.whatsappTemplates } : {}),
+        ...(data.noticePreferences ? { noticePreferences: data.noticePreferences } : {}),
+        ...(data.invoiceIssuerUrl !== undefined ? { invoiceIssuerUrl: data.invoiceIssuerUrl } : {}),
+        ...(data.invoiceAlertDays !== undefined ? { invoiceAlertDays: data.invoiceAlertDays } : {}),
+        ...(data.cashMinimum !== undefined ? { cashMinimum: data.cashMinimum } : {}),
+        ...(data.gettingStarted !== undefined ? { gettingStarted: data.gettingStarted } : {}),
+        ...(data.cashWarningMonths !== undefined ? { cashWarningMonths: data.cashWarningMonths } : {}),
         inssRate: data.inssRate ?? 0,
         fgtsRate: data.fgtsRate ?? 0,
         vacationRate: data.vacationRate ?? 0,
@@ -428,6 +560,12 @@ export async function upsertCompanySettings(
       };
       batch.set(ref, initialSettings);
       afterValue = `Empresa: ${initialSettings.companyName}`;
+      const diff = buildRecordDiff('companySettings', {}, data as Record<string, unknown>);
+      if (data.cashMinimum !== undefined || data.cashWarningMonths !== undefined) {
+        summary = 'Parâmetros financeiros e encargos atualizados';
+        beforeValue = diff?.before ?? '';
+        afterValue = diff?.after ?? afterValue;
+      }
     } else {
       const diff = buildRecordDiff(
         'companySettings',
@@ -440,6 +578,12 @@ export async function upsertCompanySettings(
         summary = 'Parâmetros financeiros e encargos atualizados';
       } else {
         const changedLabels: string[] = [];
+        if (data.noticePreferences !== undefined) summary = 'Preferências de avisos externos atualizadas';
+        if (data.invoiceIssuerUrl !== undefined || data.invoiceAlertDays !== undefined) summary = 'Configurações de notas fiscais atualizadas';
+        if (data.whatsappTemplates) {
+          summary = 'Modelos do WhatsApp atualizados';
+          changedLabels.push('Modelos do WhatsApp');
+        }
         if (data.companyName !== undefined && data.companyName !== existing.companyName) {
           changedLabels.push(`Nome: ${data.companyName}`);
         }
@@ -455,11 +599,8 @@ export async function upsertCompanySettings(
             ? changedLabels.join(' · ')
             : data.companyName || existing.companyName || summary;
       }
-      batch.update(ref, {
-        ...data,
-        updatedBy: actor,
-        updatedAt: serverTimestamp(),
-      });
+      await updateRecord('companySettings', uid, uid, actor, data, summary, beforeValue, afterValue);
+      return;
     }
 
     batch.set(auditRef, {
@@ -502,6 +643,17 @@ export async function logSecurityAudit(
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, 'auditLogs/security');
   }
+}
+
+export async function recordAccountingPackageExport(uid: string, actor: ActorRole, start: string, end: string) {
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'auditLogs', generateId('aud')), {
+    ownerUid: uid, registeredBy: actor, action: 'Criação', entityType: 'accountingPackage',
+    summary: 'Pacote para o contador gerado',
+    afterValue: formatDateBR(start) + ' a ' + formatDateBR(end),
+    createdAt: serverTimestamp(),
+  });
+  await batch.commit();
 }
 
 interface StageTemplateItem {
@@ -555,6 +707,7 @@ export interface ConfirmQuoteParams {
   quoteId: string;
   clientId?: string;
   totalValue: number;
+  expectedTotalValue?: number;
   downPaymentPct: number;
   installmentsCount: number;
   startDate: string;
@@ -603,17 +756,25 @@ export async function confirmQuoteAndGenerateProject(
       }
 
       const resolvedClientId = (params.clientId ?? quoteData.clientId ?? '').trim();
-      const resolvedTotalValue = quoteData.totalValue;
-      if (params.totalValue !== resolvedTotalValue) {
+      const resolvedTotalValue = params.totalValue;
+      if ((params.expectedTotalValue ?? params.totalValue) !== quoteData.totalValue) {
         throw new ConfirmValidationError('O valor do orçamento mudou. Reabra a confirmação e revise os dados.');
       }
       if (quoteData.status === 'Ganho' && (
+        resolvedTotalValue !== quoteData.totalValue ||
         resolvedClientId !== quoteData.clientId ||
         (quoteData.downPaymentPct != null && params.downPaymentPct !== quoteData.downPaymentPct) ||
         (quoteData.installmentsCount != null && params.installmentsCount !== quoteData.installmentsCount)
       )) {
         throw new ConfirmValidationError('O cliente e as condições de pagamento aprovadas estão congelados.');
       }
+
+      const priceChanged = resolvedTotalValue !== quoteData.totalValue;
+      const adjustedMargin = quoteMargin({ ...quoteData, totalValue: resolvedTotalValue });
+      const missing = missingQuoteConditions({ ...quoteData, clientId: resolvedClientId,
+        totalValue: resolvedTotalValue, downPaymentPct: params.downPaymentPct, installmentsCount: params.installmentsCount,
+        ...(priceChanged ? { pricingMarginPct: adjustedMargin } : {}) });
+      if (missing.length) throw new ConfirmValidationError('Falta preencher · ' + missing.join(', '));
 
       const validation = validarDadosConfirmacaoOrcamento({
         clienteId: resolvedClientId,
@@ -723,7 +884,8 @@ export async function confirmQuoteAndGenerateProject(
         updatedBy: actor,
         updatedAt: serverTimestamp(),
       };
-      tx.update(quoteRef, quoteUpdate);
+      tx.update(quoteRef, { ...quoteUpdate,
+        ...(priceChanged ? { totalValue: resolvedTotalValue, pricingMarginPct: adjustedMargin } : {}) });
 
       // 3. Atualizar cliente para Ativo
       tx.update(clientRef, {
@@ -986,6 +1148,129 @@ async function readProjectStages(tx: Transaction, project: Project, knownStages:
   return stages;
 }
 
+async function readProjectCustomerMaterials(tx: Transaction, project: Project) {
+  const ids = project.customerMaterialIds ?? [];
+  const rows = await Promise.all(ids.map(async (id) => {
+    const snapshot = await tx.get(doc(db, 'customerMaterials', id));
+    const row = snapshot.data() as CustomerMaterial | undefined;
+    if (!row || row.ownerUid !== project.ownerUid || row.projectId !== project.id) {
+      throw new Error('A lista de materiais mudou. Reabra a obra para revisar os itens.');
+    }
+    return { ...row, id };
+  }));
+  return rows;
+}
+
+type CustomerMaterialMutation = {
+  uid: string; actor: ActorRole; project: Pick<Project, 'id' | 'scheduleRevision'>;
+  knownStages: Pick<ProjectStage, 'id'>[]; restoringEdit?: boolean;
+} & ({ itemId?: string; item: CustomerMaterialInput } | { templateLeadDays: number });
+
+function requireMaterialLeadDays(days: number) {
+  if (!Number.isInteger(days) || days < 0 || days > 3650) {
+    throw new Error('Informe uma antecedência em dias inteiros entre 0 e 3650.');
+  }
+}
+
+function normalizeMaterial(item: CustomerMaterialInput, today: string): CustomerMaterialInput {
+  requireMaterialLeadDays(item.leadDays);
+  const description = clampStr(item.description.trim(), 160);
+  const promisedDate = item.promisedDate.trim();
+  const deliveredDate = item.status === 'Entregue' ? item.deliveredDate.trim() : '';
+  if (!description) throw new Error('Informe a descrição do material.');
+  if (item.quantity !== null && (!Number.isFinite(item.quantity) || item.quantity <= 0)) {
+    throw new Error('Informe uma quantidade maior que zero ou deixe o campo em branco.');
+  }
+  if (!MATERIAL_STATUSES.includes(item.status)) throw new Error('Selecione a situação da compra.');
+  if (promisedDate && !isValidISODate(promisedDate)) throw new Error('Informe uma data prometida válida.');
+  if (item.status === 'Entregue' && (!isValidISODate(deliveredDate) || deliveredDate > today)) {
+    throw new Error('Informe a data efetiva da entrega, até hoje.');
+  }
+  return {
+    stageId: item.stageId, description, quantity: item.quantity, unit: clampStr(item.unit.trim(), 24),
+    leadDays: item.leadDays, promisedDate, deliveredDate, status: item.status,
+    clientContact: clampStr(item.clientContact.trim(), 140), notes: clampStr(item.notes.trim(), 600),
+    ...(item.templateKey ? { templateKey: item.templateKey } : {}),
+  };
+}
+
+export async function saveCustomerMaterials(params: CustomerMaterialMutation): Promise<number> {
+  const { uid, actor, project, knownStages } = params;
+  const today = planningTodayISO();
+  const projectRef = doc(db, 'projects', project.id);
+  const result = await runTransaction(db, async (tx) => {
+    const snapshot = await tx.get(projectRef);
+    const current = { ...snapshot.data(), id: project.id } as Project;
+    if (!snapshot.exists() || current.ownerUid !== uid || current.archive || current.status === 'Concluída') {
+      throw new Error('Selecione uma obra ativa para editar os materiais.');
+    }
+    if ((current.scheduleRevision ?? 0) !== (project.scheduleRevision ?? 0)) {
+      throw new Error('O cronograma ou a lista de materiais mudou. Reabra o formulário para revisar.');
+    }
+    const [stages, previousItems] = await Promise.all([
+      readProjectStages(tx, current, knownStages), readProjectCustomerMaterials(tx, current),
+    ]);
+    const before = getProjectSchedule(current, stages, today, previousItems);
+    if (!before.forecastEndDate) throw new Error('Defina as etapas e a data de início da obra antes de cadastrar materiais.');
+    const previous = 'item' in params && params.itemId ? previousItems.find((row) => row.id === params.itemId) : undefined;
+    if ('item' in params && params.itemId && !previous) throw new Error('Material indisponível.');
+
+    let inputs: CustomerMaterialInput[];
+    if ('item' in params) {
+      inputs = [{ ...params.item, templateKey: previous?.templateKey }];
+    } else {
+      requireMaterialLeadDays(params.templateLeadDays);
+      inputs = customerMaterialTemplate(current.type, stages, previousItems, params.templateLeadDays);
+    }
+    if (!inputs.length) return { count: 0 };
+    const rows = inputs.map((input) => {
+      const fields = normalizeMaterial(input, today);
+      const stage = stages.find((row) => row.id === fields.stageId);
+      if (!stage || (stage.status === 'Concluída' && previous?.stageId !== stage.id)) {
+        throw new Error('Selecione uma etapa ativa desta obra.');
+      }
+      return {
+        ...fields, id: previous?.id ?? generateId('mat'), projectId: current.id,
+        ownerUid: uid, createdBy: previous?.createdBy ?? actor, updatedBy: actor, auditId: generateId('aud'),
+      };
+    });
+    const nextItems = previousItems.filter((row) => row.id !== previous?.id).concat(rows);
+    const next = getProjectSchedule(current, stages, today, nextItems);
+    const necessaryBefore = new Map(before.materials.rows.map((row) => [row.item.id, row.necessaryDate]));
+    const necessaryAfter = new Map(next.materials.rows.map((row) => [row.item.id, row.necessaryDate]));
+
+    for (const row of rows) {
+      const { id, ownerUid, createdBy, updatedBy, ...fields } = row;
+      const ref = doc(db, 'customerMaterials', id);
+      if (previous) tx.update(ref, { ...fields, updatedBy: actor, updatedAt: serverTimestamp() });
+      else tx.set(ref, { ...fields, ...auditFields(uid, actor) });
+      tx.set(doc(db, 'auditLogs', row.auditId), {
+        ownerUid: uid, registeredBy: actor, action: previous ? 'Atualização' : 'Criação', entityType: 'customerMaterials',
+        entityId: id, summary: clampStr((params.restoringEdit ? 'Edição desfeita' : previous ? 'Material atualizado' : 'Material registrado') +
+          ' · ' + row.description, 240),
+        beforeValue: previous ? describeMaterialDates(previous, necessaryBefore.get(id) ?? null) : '',
+        afterValue: describeMaterialDates(row, necessaryAfter.get(id) ?? null),
+        createdAt: serverTimestamp(),
+      });
+    }
+    const revision = (current.scheduleRevision ?? 0) + 1;
+    tx.update(projectRef, {
+      customerMaterialIds: nextItems.map((row) => row.id),
+      forecastEndDate: next.forecastEndDate ?? current.forecastEndDate,
+      scheduleRevision: revision, updatedBy: actor, updatedAt: serverTimestamp(),
+    });
+    const undo = previous && !params.restoringEdit ? async () => {
+      await saveCustomerMaterials({
+        uid, actor, project: { id: current.id, scheduleRevision: revision }, knownStages: stages,
+        itemId: previous.id, item: previous, restoringEdit: true,
+      });
+    } : undefined;
+    return { count: rows.length, undo };
+  });
+  publishEditUndo(result.undo);
+  return result.count;
+}
+
 export async function replanProjectSchedule(params: {
   uid: string;
   actor: ActorRole;
@@ -1010,7 +1295,8 @@ export async function replanProjectSchedule(params: {
     const previousVersion = current.scheduleBaselineVersion ?? 1;
     const previousSnapshot = current.scheduleBaselineVersion ? await tx.get(scheduleBaselineRef(current.id, previousVersion)) : null;
     const previousBaseline = previousSnapshot?.data() as Omit<ScheduleBaseline, 'id'> | undefined;
-    const schedule = getProjectSchedule(current, stages);
+    const materials = await readProjectCustomerMaterials(tx, current);
+    const schedule = getProjectSchedule(current, stages, planningTodayISO(), materials);
     const cycle = describeScheduleCycle(stages, schedule.criticalPath);
     if (cycle) throw new Error(cycle);
     const endDate = schedule.forecastEndDate;
@@ -1051,7 +1337,7 @@ export async function replanProjectSchedule(params: {
 export async function saveWorkInProgressLimit(uid: string, actor: ActorRole, projectId: string, limit: number) {
   validateWorkInProgressLimit(limit);
   const ref = doc(db, 'projects', projectId);
-  await runTransaction(db, async (tx) => {
+  const undo = await runTransaction(db, async (tx) => {
     const snapshot = await tx.get(ref);
     const project = snapshot.data() as Project | undefined;
     if (!project || project.ownerUid !== uid) throw new Error('Obra indisponível.');
@@ -1061,11 +1347,13 @@ export async function saveWorkInProgressLimit(uid: string, actor: ActorRole, pro
       summary: clampStr(`Limite de etapas em andamento · ${project.name}`, 240),
       beforeValue: String(project.workInProgressLimit ?? DEFAULT_WORK_IN_PROGRESS_LIMIT), afterValue: String(limit), createdAt: serverTimestamp(),
     });
+    return prepareEditUndo(uid, actor, [{ ref, before: project, after: { workInProgressLimit: limit } }]);
   });
+  publishEditUndo(undo);
 }
 
 export async function saveProjectStage(params: {
-  uid: string; actor: ActorRole; project: Pick<Project, 'id' | 'scheduleRevision'>; knownStages: Pick<ProjectStage, 'id'>[];
+  uid: string; actor: ActorRole; project: Pick<Project, 'id' | 'scheduleRevision'>; knownStages: Pick<ProjectStage, 'id'>[]; restoringEdit?: boolean;
 } & ({ stageId?: string; payload: StagePayload } | { stageId: string; moveTo: StageStatus }
   | { stageId: string; fieldUpdate: FieldStageUpdate; operationId: string })): Promise<void> {
   const { uid, actor, project, knownStages } = params;
@@ -1073,7 +1361,7 @@ export async function saveProjectStage(params: {
   const projectRef = doc(db, 'projects', project.id);
   const stageRef = doc(db, 'stages', stageId);
   const receiptRef = 'operationId' in params ? doc(db, 'fieldSync', params.operationId) : null;
-  await runTransaction(db, async (tx) => {
+  const undo = await runTransaction(db, async (tx) => {
     if (receiptRef && (await tx.get(receiptRef)).exists()) return;
     const projectSnapshot = await tx.get(projectRef);
     const current = { ...projectSnapshot.data(), id: project.id } as Project;
@@ -1085,6 +1373,9 @@ export async function saveProjectStage(params: {
       throw new Error('O cronograma foi atualizado. Feche e reabra a etapa para revisar a versão atual.');
     }
     const stages = await readProjectStages(tx, current, knownStages);
+    const materials = await readProjectCustomerMaterials(tx, current);
+    const today = planningTodayISO();
+    const beforeSchedule = getProjectSchedule(current, stages, today, materials);
     const previous = stages.find((stage) => stage.id === stageId);
     if (params.stageId && !previous) throw new Error('Etapa indisponível.');
     let payload: StagePayload;
@@ -1103,7 +1394,7 @@ export async function saveProjectStage(params: {
       if (!previous) throw new Error('Etapa indisponível.');
       const { id, ownerUid, createdAt, createdBy, updatedAt, updatedBy, ...fields } = previous;
       payload = { ...fields, status: params.moveTo, dependsOn: fields.dependsOn ?? [], checklistCompleted: fields.checklistCompleted ?? [] };
-      if (previous.status === params.moveTo) return;
+      if (previous.status === params.moveTo && !beforeSchedule.materials.blockedStages.has(stageId)) return;
     } else {
       payload = params.payload;
     }
@@ -1112,14 +1403,20 @@ export async function saveProjectStage(params: {
       : previous?.status === 'Concluída' && payload.progressPct === previous.progressPct ? 0 : payload.progressPct;
     payload = {
       ...payload, progressPct: forecastProgress,
+      ...(!previous ? { wbsCode: payload.wbsCode || quickStageDefaults(stages).wbsCode, phase: payload.phase || quickStageDefaults(stages).phase } : {}),
+      ...(!payload.popId ? { standardChecklist: standardStageChecklist(payload) } : {}),
+      completedDate: status === 'Concluída'
+        ? previous?.status === 'Concluída' ? previous.completedDate ?? ''
+          : params.restoringEdit ? (isValidISODate(payload.completedDate) ? payload.completedDate : '') : today
+        : '',
       delayCategory: normalizeDelayCategory(payload.delayCategory ?? ''),
-      delayJustification: (payload.delayJustification ?? '').trim(),
+      delayJustification: stageDelayReason(payload.delayCategory ?? '', payload.delayJustification),
     };
     if (payload.projectId !== project.id) throw new Error('A etapa pertence a outra obra.');
     if (!payload.wbsCode || !payload.phase || !payload.name) {
       throw new Error('Preencha o código, a fase e o nome do pacote de trabalho.');
     }
-    if (!params.stageId && !payload.deliverable) throw new Error('Informe a entrega do pacote de trabalho.');
+    if (!payload.popId) validateStandardChecklist(payload.standardChecklist!);
     if (![payload.startWeek, payload.durationWeeks].every((value) => Number.isInteger(value) && value >= 0)) {
       throw new Error('Informe semanas de início e de duração inteiras e não negativas.');
     }
@@ -1137,7 +1434,16 @@ export async function saveProjectStage(params: {
       createdBy: previous?.createdBy ?? actor, updatedBy: actor,
     };
     const nextStages = [...others, candidate];
-    const schedule = getProjectSchedule(current, nextStages);
+    const schedule = getProjectSchedule(current, nextStages, today, materials);
+    const guardSchedule = candidate.status === 'Concluída' && previous?.status !== 'Concluída'
+      ? getProjectSchedule(current, [...others, { ...candidate, status: 'A fazer' }], today, materials)
+      : schedule;
+    const advancing = ('moveTo' in params || candidate.status !== previous?.status) &&
+      ['Em andamento', 'Em conferência', 'Concluída'].includes(candidate.status);
+    if (guardSchedule.materials.blockedStages.has(stageId) &&
+      (advancing || (previous && candidate.progressPct > previous.progressPct))) {
+      throw new Error('A etapa está aguardando material do cliente. Atualize a entrega dos itens em atraso antes de avançar.');
+    }
     const cycle = describeScheduleCycle(nextStages, schedule.criticalPath);
     if (cycle) throw new Error(cycle);
     const changedPop = Boolean(candidate.popId && candidate.popId !== previous?.popId);
@@ -1149,13 +1455,15 @@ export async function saveProjectStage(params: {
     if (readLivePop && (!livePop || livePop.ownerUid !== uid || !isPublishedPop(livePop))) {
       throw new Error('Vincule um POP publicado para conferir a etapa.');
     }
-    const popReview = candidate.status === 'Concluída'
+    const popReview = candidate.status === 'Concluída' && candidate.popId
       ? retainedReview ?? linkedPopChecklist({ ...candidate, popReview: null }, livePop) ?? null
       : null;
-    validateStageWorkflow(candidate, previous, others, current, popReview ?? undefined);
-    if (popReview) payload.checklistCompleted = popReview.acceptanceCriteria.filter((item) => payload.checklistCompleted.includes(item));
+    const effectiveOthers = others.map((stage) => withMaterialHold(stage, schedule.materials.blockedStages));
+    validateStageWorkflow(candidate, previous, effectiveOthers, current, popReview ?? undefined);
+    const criteria = popReview?.acceptanceCriteria ?? (!candidate.popId ? payload.standardChecklist : undefined);
+    if (criteria) payload.checklistCompleted = criteria.filter((item) => payload.checklistCompleted.includes(item));
 
-    const oldEnd = previous ? getProjectSchedule(current, stages).details.get(stageId)?.terminoMaisCedo : undefined;
+    const oldEnd = previous ? beforeSchedule.details.get(stageId)?.terminoMaisCedo : undefined;
     const newEnd = schedule.details.get(stageId)?.terminoMaisCedo;
     const baselineEnd = previous ? (previous.baselineStartWeek ?? previous.startWeek) + (previous.baselineDurationWeeks ?? previous.durationWeeks) : undefined;
     const delayChanged = !previous || payload.delayCategory !== normalizeDelayCategory(previous.delayCategory ?? '') ||
@@ -1183,8 +1491,8 @@ export async function saveProjectStage(params: {
     }
     if (receiptRef) tx.set(receiptRef, { ...auditFields(uid, actor), projectId: project.id, stageId });
     const scheduleRevision = (current.scheduleRevision ?? 0) + 1;
-    if (!previous || candidate.progressPct !== previous.progressPct) {
-      const progress = calcularCurvaSObra(nextStages, schedule.referenceWeek, undefined, false);
+    if (!previous || candidate.progressPct !== previous.progressPct || candidate.status !== previous.status) {
+      const progress = calcularCurvaSObra(nextStages, schedule.referenceWeek, undefined, false, schedule.criticalPath);
       if (progress.possuiDados) {
         tx.set(doc(db, 'scheduleProgress', `${project.id}_r${scheduleRevision}`), {
           ...auditFields(uid, actor), projectId: project.id, scheduleRevision,
@@ -1201,11 +1509,18 @@ export async function saveProjectStage(params: {
     });
     tx.set(doc(db, 'auditLogs', generateId('aud')), {
       ownerUid: uid, registeredBy: actor, action: previous ? 'Atualização' : 'Criação',
-      entityType: 'stages', summary: clampStr(`Etapa ${previous ? 'atualizada' : 'criada'}: ${payload.name}`, 240),
+      entityType: 'stages', summary: clampStr(`Etapa ${params.restoringEdit ? 'restaurada após desfazer' : previous ? 'atualizada' : 'criada'}: ${payload.name}`, 240),
       beforeValue: previous?.status ?? '', afterValue: clampStr([payload.status, payload.delayCategory, payload.delayJustification].filter(Boolean).join(' · '), 240),
       createdAt: serverTimestamp(),
     });
+    if (!previous || !('payload' in params) || params.restoringEdit) return;
+    const { id, ownerUid, createdBy, updatedBy, createdAt, updatedAt, ...previousFields } = previous;
+    return () => saveProjectStage({
+      uid, actor, project: { id: project.id, scheduleRevision }, knownStages: nextStages,
+      stageId, payload: previousFields, restoringEdit: true,
+    });
   });
+  publishEditUndo(undo);
 }
 
 type TransactionPayload = Omit<FinancialTransaction, keyof import('../types/pilotis').AuditMeta | 'id'>;
@@ -1302,14 +1617,20 @@ async function readInstallmentForReceipt(tx: Transaction, uid: string, installme
     throw new InstallmentValidationError('A parcela já foi recebida ou não pertence à empresa.');
   }
 
-  const previousRef = installment.transactionId ? doc(db, 'transactions', installment.transactionId) : null;
-  const previous = previousRef ? (await tx.get(previousRef)).data() as FinancialTransaction | undefined : undefined;
+  let previousRef = installment.transactionId ? doc(db, 'transactions', installment.transactionId) : null;
+  let previous = previousRef ? (await tx.get(previousRef)).data() as FinancialTransaction | undefined : undefined;
+  if (!previous) {
+    const matches = await receiptLookup<FinancialTransaction>(tx, uid, 'transactions', 'installmentId', installmentId);
+    const usable = matches.filter((row) => row.entryKind === 'income' && !isReversalStatus(row.status));
+    if (usable.length > 1) throw new InstallmentValidationError('Há recebimentos duplicados para a parcela. Nenhum valor foi alterado.');
+    if (usable.length) { previous = usable[0]; previousRef = doc(db, 'transactions', usable[0].id); }
+  }
   if (previous && (
-    previous.ownerUid !== uid || previous.entryKind !== 'income' ||
+    previous.ownerUid !== uid || previous.entryKind !== 'income' || isReversalStatus(previous.status) ||
     previous.projectId !== installment.projectId ||
     (previous.installmentId && previous.installmentId !== installmentId)
   )) {
-    throw new InstallmentValidationError('O lançamento associado à parcela precisa ser revisado.');
+    throw new InstallmentValidationError('O recebimento aponta para outro registro. Nenhum valor foi alterado.');
   }
   return { ref, installment, previousRef, previous };
 }
@@ -1325,6 +1646,7 @@ function stageInstallmentReceipt(
 ) {
   const { ref, installment, previousRef, previous } = context;
   const txRef = previous && previousRef ? previousRef : doc(db, 'transactions', newTransactionId);
+  const invoice = receiptState(previous, installment);
   const movement = {
     date: receipt.date,
     dueDate: installment.dueDate,
@@ -1332,7 +1654,8 @@ function stageInstallmentReceipt(
     installmentId,
     isForecast: false,
     status: 'Recebido',
-    invoiceStatus: installment.invoiceStatus || 'A emitir',
+    invoiceStatus: invoice.invoiceStatus,
+    ...(invoice.invoiceDetails ? { invoiceDetails: invoice.invoiceDetails } : {}),
     paymentMethod: receipt.paymentMethod,
     ...(receipt.statementKey ? { statementKey: receipt.statementKey } : {}),
     updatedBy: actor,
@@ -1355,6 +1678,7 @@ function stageInstallmentReceipt(
   }
   tx.update(ref, {
     status: 'Recebida', receivedDate: receipt.date, transactionId: txRef.id,
+    invoiceStatus: invoice.invoiceStatus, ...(invoice.invoiceDetails ? { invoiceDetails: invoice.invoiceDetails } : {}),
     updatedBy: actor, updatedAt: serverTimestamp(),
   });
   tx.set(doc(db, 'auditLogs', generateId('aud')), {
@@ -1384,11 +1708,105 @@ export async function markInstallmentReceived(
   });
 }
 
+function requireReversalReason(reason: string) {
+  const trimmed = reason.trim();
+  if (!trimmed || trimmed.length > 200) throw new Error('Informe um motivo de até 200 caracteres.');
+  return trimmed;
+}
+
+function writeReversal(
+  tx: Transaction, uid: string, actor: ActorRole, originalId: string,
+  original: FinancialTransaction, reversalId: string, auditId: string, reason: string,
+) {
+  tx.update(doc(db, 'transactions', originalId), {
+    status: 'Estornado', reversalId, reversalReason: reason, reversalAuditId: auditId,
+    updatedBy: actor, updatedAt: serverTimestamp(),
+  });
+  tx.set(doc(db, 'transactions', reversalId), {
+    ...auditFields(uid, actor),
+    date: original.date, dueDate: original.dueDate || original.date,
+    projectId: original.projectId, projectName: original.projectName || '',
+    entryKind: original.entryKind, category: original.category, amount: original.amount,
+    isForecast: original.isForecast, status: 'Estorno', invoiceStatus: 'Não se aplica',
+    paymentMethod: original.paymentMethod || '',
+    description: clampStr('Estorno · ' + original.description, 200),
+    reversalOfId: originalId, reversalAuditId: auditId,
+  });
+}
+
+function writeReversalAudit(
+  tx: Transaction, uid: string, actor: ActorRole, auditId: string,
+  entityType: 'parcelas' | 'transactions', entityId: string, description: string,
+  beforeValue: string, reason: string,
+) {
+  tx.set(doc(db, 'auditLogs', auditId), {
+    ownerUid: uid, registeredBy: actor, action: 'Atualização', entityType, entityId,
+    summary: clampStr(description, 240), beforeValue, afterValue: reason, createdAt: serverTimestamp(),
+  });
+}
+
+export async function reverseFinancialMovement(uid: string, actor: ActorRole, id: string, reason: string) {
+  const detail = requireReversalReason(reason);
+  const reversalId = generateId('tx');
+  const auditId = generateId('aud');
+  await runTransaction(db, async (tx) => {
+    const original = (await tx.get(doc(db, 'transactions', id))).data() as FinancialTransaction | undefined;
+    if (!original || original.ownerUid !== uid || !canReverseMovement(original)) {
+      throw new Error('Lançamento indisponível para estorno. Se for uma parcela, use Desfazer recebimento.');
+    }
+    const debtRef = original.debtId ? doc(db, 'debts', original.debtId) : null;
+    let debtKept = false;
+    if (debtRef) {
+      const debt = (await tx.get(debtRef)).data() as Debt | undefined;
+      if (!debt || debt.ownerUid !== uid) throw new Error('A dívida vinculada está indisponível.');
+      debtKept = debtRef.id !== 'debt-' + id || debt.status !== 'Em uso' || debt.principalBalance !== original.amount;
+      if (!debtKept) {
+        tx.update(debtRef, {
+          status: 'Quitada', principalBalance: 0, remainingInstallments: 0,
+          updatedBy: actor, updatedAt: serverTimestamp(),
+        });
+      }
+    }
+    writeReversal(tx, uid, actor, id, original, reversalId, auditId, detail);
+    writeReversalAudit(tx, uid, actor, auditId, 'transactions', id,
+      (debtKept ? 'Estorno com dívida vinculada preservada · ' : 'Estorno · ') + original.description,
+      original.status + ' · ' + formatBRL(original.amount), detail);
+  });
+}
+
+export async function undoInstallmentReceipt(uid: string, actor: ActorRole, id: string, reason: string) {
+  const detail = requireReversalReason(reason);
+  const auditId = generateId('aud');
+  const reversalId = generateId('tx');
+  await runTransaction(db, async (tx) => {
+    const ref = doc(db, 'parcelas', id);
+    const installment = (await tx.get(ref)).data() as Installment | undefined;
+    if (!installment || installment.ownerUid !== uid || installment.status !== 'Recebida') {
+      throw new Error('A parcela precisa estar recebida para desfazer a baixa.');
+    }
+    if (installment.transactionId) {
+      const original = (await tx.get(doc(db, 'transactions', installment.transactionId))).data() as FinancialTransaction | undefined;
+      if (!original || original.ownerUid !== uid || !isActualReceipt(original) ||
+        original.projectId !== installment.projectId || (original.installmentId && original.installmentId !== id)) {
+        throw new Error('Revise o lançamento vinculado à parcela antes de desfazer o recebimento.');
+      }
+      writeReversal(tx, uid, actor, installment.transactionId, original, reversalId, auditId, detail);
+    }
+    tx.update(ref, {
+      status: 'A vencer', receivedDate: '', transactionId: '', receiptReversalAuditId: auditId,
+      updatedBy: actor, updatedAt: serverTimestamp(),
+    });
+    writeReversalAudit(tx, uid, actor, auditId, 'parcelas', id,
+      'Recebimento desfeito · ' + installment.label + ' · ' + installment.projectName,
+      'Recebida · ' + formatDateBR(installment.receivedDate) + ' · ' + formatBRL(installment.amount), detail);
+  });
+}
+
 function stageTransactionSettlement(
   tx: Transaction, uid: string, actor: ActorRole, id: string,
-  record: FinancialTransaction, date: string, statementKey?: string,
+  record: FinancialTransaction, date: string, statementKey?: string, paymentMethod?: string,
 ) {
-  if (record.ownerUid !== uid || !record.isForecast || record.installmentId || record.entryKind === 'loan') {
+  if (record.ownerUid !== uid || !record.isForecast || record.installmentId || record.entryKind === 'loan' || isReversalStatus(record.status)) {
     throw new Error('O lançamento já foi baixado ou deve ser recebido pela parcela.');
   }
   const status = record.entryKind === 'income' ? 'Recebido' : 'Pago';
@@ -1396,6 +1814,7 @@ function stageTransactionSettlement(
     date, dueDate: record.dueDate || record.date,
     status, isForecast: false, wasForecast: true,
     updatedBy: actor, updatedAt: serverTimestamp(),
+    ...(paymentMethod ? { paymentMethod: clampStr(paymentMethod, 60) } : {}),
     ...(statementKey ? { statementKey, paymentMethod: 'Extrato' } : {}),
   });
   tx.set(doc(db, 'auditLogs', generateId('aud')), {
@@ -1414,47 +1833,78 @@ export async function settleFinancialTransaction(uid: string, actor: ActorRole, 
   });
 }
 
+export type FinancialSettlementTarget = { kind: 'installment' | 'transaction'; id: string };
+export async function settleFinancialBatch(uid: string, actor: ActorRole, targets: FinancialSettlementTarget[], date: string, paymentMethod: string) {
+  if (!isValidISODate(date) || date > planningTodayISO() || !paymentMethod.trim()) throw new Error('Informe a data efetiva e a forma de pagamento.');
+  if (!targets.length || targets.length > 10 || new Set(targets.map((row) => row.kind + ':' + row.id)).size !== targets.length) {
+    throw new Error('Selecione de 1 a 10 registros distintos para a baixa.');
+  }
+  await runTransaction(db, async (tx) => {
+    // Read every document before staging writes: the entire selection commits atomically.
+    const contexts = await Promise.all(targets.map(async (target) => {
+      if (target.kind === 'installment') return { target, installment: await readInstallmentForReceipt(tx, uid, target.id) };
+      const snap = await tx.get(doc(db, 'transactions', target.id));
+      if (!snap.exists()) throw new Error('Lançamento não encontrado.');
+      return { target, record: snap.data() as FinancialTransaction };
+    }));
+    for (const context of contexts) {
+      if (context.installment) stageInstallmentReceipt(tx, uid, actor, context.target.id, context.installment, { date, paymentMethod: clampStr(paymentMethod, 60) });
+      else stageTransactionSettlement(tx, uid, actor, context.target.id, context.record!, date, undefined, paymentMethod);
+    }
+  });
+}
+
+async function receiptLookup<T>(tx: Transaction, uid: string, name: string, field: string, value: string): Promise<(T & { id: string })[]> {
+  const snapshots = await readAllPages(query(collection(db, name), where('ownerUid', '==', uid), where(field, '==', value)));
+  const current = await Promise.all(snapshots.map((row) => tx.get(row.ref)));
+  return current.filter((row) => row.exists()).map((row) => ({ ...row.data(), id: row.id } as T & { id: string }));
+}
+async function resolveReceipt(tx: Transaction, uid: string, target: InvoiceReceiptTarget) {
+  return resolveReceiptInvoiceTarget(uid, target, {
+    transaction: async (id) => (await tx.get(doc(db, 'transactions', id))).data() as FinancialTransaction | undefined,
+    installment: async (id) => (await tx.get(doc(db, 'parcelas', id))).data() as Installment | undefined,
+    transactionsForInstallment: (id) => receiptLookup<FinancialTransaction>(tx, uid, 'transactions', 'installmentId', id),
+    installmentsForTransaction: (id) => receiptLookup<Installment>(tx, uid, 'parcelas', 'transactionId', id),
+  });
+}
+function writeReceiptSynchronization(tx: Transaction, uid: string, actor: ActorRole, row: Awaited<ReturnType<typeof resolveReceipt>>, correction: ReceiptCorrection) {
+  const plan = receiptSynchronization(row, generateId('tx'), correction);
+  const audit = { updatedBy: actor, updatedAt: serverTimestamp() };
+  if (row.transaction) tx.update(doc(db, 'transactions', plan.transactionId), { ...plan.transactionPatch, ...audit });
+  else tx.set(doc(db, 'transactions', plan.transactionId), { ...plan.newTransaction!, ...auditFields(uid, actor) });
+  if (plan.installmentPatch) tx.update(doc(db, 'parcelas', row.installmentId), { ...plan.installmentPatch, ...audit });
+  return plan;
+}
+export async function correctReceipt(uid: string, actor: ActorRole, target: InvoiceReceiptTarget, correction: ReceiptCorrection) {
+  if (correction.date !== undefined && (!isValidISODate(correction.date) || correction.date > planningTodayISO()) ||
+    correction.amount !== undefined && (!Number.isFinite(correction.amount) || roundCents(correction.amount) <= 0) ||
+    correction.dueDate !== undefined && !isValidISODate(correction.dueDate) ||
+    correction.paymentMethod !== undefined && !correction.paymentMethod.trim()) throw new Error('Confira data, valor, vencimento e forma do recebimento.');
+  if (correction.invoiceDetails) throw new Error('Registre a nota fiscal pela ação de nota fiscal.');
+  await runTransaction(db, async (tx) => {
+    const row = await resolveReceipt(tx, uid, target);
+    const before = receiptState(row.transaction, row.installment);
+    const changes = { ...correction, ...(correction.amount !== undefined ? { amount: roundCents(correction.amount) } : {}),
+      ...(correction.paymentMethod !== undefined ? { paymentMethod: clampStr(correction.paymentMethod.trim(), 60) } : {}) };
+    const plan = writeReceiptSynchronization(tx, uid, actor, row, changes);
+    tx.set(doc(db, 'auditLogs', generateId('aud')), { ownerUid: uid, registeredBy: actor, action: 'Atualização',
+      entityType: row.installment ? 'parcelas' : 'transactions', entityId: row.installmentId || row.transactionId,
+      summary: 'Recebimento sincronizado', beforeValue: [before.date, formatBRL(before.amount), before.dueDate, before.paymentMethod, before.invoiceStatus].join(' · '),
+      afterValue: [plan.state.date, formatBRL(plan.state.amount), plan.state.dueDate, plan.state.paymentMethod, plan.state.invoiceStatus].join(' · '), createdAt: serverTimestamp() });
+  });
+}
+export async function correctInstallmentReceipt(uid: string, actor: ActorRole, id: string, date: string, paymentMethod: string, amount?: number) {
+  return correctReceipt(uid, actor, { installmentId: id }, { date, paymentMethod, ...(amount !== undefined ? { amount } : {}) });
+}
+
 export async function markReceiptInvoiceIssued(uid: string, actor: ActorRole, target: InvoiceReceiptTarget): Promise<void> {
   await runTransaction(db, async (tx) => {
-    const readTransaction = async (id: string) => {
-      const row = (await tx.get(doc(db, 'transactions', id))).data() as FinancialTransaction | undefined;
-      if (!row || row.ownerUid !== uid || !isActualReceipt(row)) throw new Error('O lançamento precisa ser um recebimento realizado.');
-      return row;
-    };
-    const readInstallment = async (id: string) => {
-      const row = (await tx.get(doc(db, 'parcelas', id))).data() as Installment | undefined;
-      if (!row || row.ownerUid !== uid || row.status !== 'Recebida') throw new Error('A parcela precisa estar recebida no Financeiro.');
-      return row;
-    };
+    const row = await resolveReceipt(tx, uid, target);
+    const { transaction, installment, transactionId, installmentId } = row;
 
-    let transactionId = target.transactionId ?? '';
-    let installmentId = target.installmentId ?? '';
-    let transaction = transactionId ? await readTransaction(transactionId) : undefined;
-    let installment = installmentId ? await readInstallment(installmentId) : undefined;
-    if (!installment && transaction?.installmentId) {
-      installmentId = transaction.installmentId;
-      installment = await readInstallment(installmentId);
-    }
-    if (!transaction && installment?.transactionId) {
-      transactionId = installment.transactionId;
-      transaction = await readTransaction(transactionId);
-    }
-    if (!transaction && !installment) throw new Error('Selecione um recebimento válido.');
-    if (transaction && installment && (
-      transaction.projectId !== installment.projectId
-      || (transaction.installmentId && transaction.installmentId !== installmentId)
-      || (installment.transactionId && installment.transactionId !== transactionId)
-      || (transaction.installmentId !== installmentId && installment.transactionId !== transactionId)
-    )) throw new Error('Confira o vínculo entre a parcela e o lançamento no Financeiro.');
-
-    const previous = transaction?.invoiceStatus ?? installment?.invoiceStatus;
+    const previous = receiptState(transaction, installment).invoiceStatus;
     if (previous === 'Não se aplica') throw new Error('A nota está registrada como “Não se aplica” no Financeiro.');
-    const patch = { invoiceStatus: 'Emitida', updatedBy: actor, updatedAt: serverTimestamp() };
-    const changeTransaction = transaction && transaction.invoiceStatus !== 'Emitida';
-    const changeInstallment = installment && installment.invoiceStatus !== 'Emitida';
-    if (!changeTransaction && !changeInstallment) return;
-    if (changeTransaction) tx.update(doc(db, 'transactions', transactionId), patch);
-    if (changeInstallment) tx.update(doc(db, 'parcelas', installmentId), patch);
+    writeReceiptSynchronization(tx, uid, actor, row, { invoiceStatus: 'Emitida' });
     tx.set(doc(db, 'auditLogs', generateId('aud')), {
       ownerUid: uid, registeredBy: actor, action: 'Atualização', entityType: installment ? 'parcelas' : 'transactions',
       summary: clampStr('Nota fiscal emitida · ' + (transaction?.description || installment?.label || 'Recebimento'), 240),
@@ -1467,62 +1917,64 @@ export function markInstallmentInvoiceIssued(uid: string, actor: ActorRole, inst
   return markReceiptInvoiceIssued(uid, actor, { installmentId: installment.id });
 }
 
-type CompliancePayload = Omit<ComplianceItem, keyof import('../types/pilotis').AuditMeta | 'id' | 'attachmentId' | 'projectName'>;
-
 export async function saveComplianceItem(
-  uid: string, actor: ActorRole, payload: CompliancePayload, itemId?: string, file?: File,
+  uid: string, actor: ActorRole, payload: ComplianceDraft, itemId?: string, file?: File,
 ) {
-  const title = clampStr(payload.title, 160);
-  const competence = normalizeCompetence(payload.competence);
-  if (!title) throw new Error('Informe o nome do registro.');
-  if (payload.kind === 'Obrigação' && (!competence || !isValidISODate(payload.dueDate))) {
-    throw new Error('Informe a competência e o vencimento da obrigação.');
-  }
-  if (payload.kind === 'Certidão' && (!isValidISODate(payload.issuedDate) || !isValidISODate(payload.dueDate))) {
-    throw new Error('Informe a emissão e a validade da certidão.');
-  }
-  if ((payload.dueDate && !isValidISODate(payload.dueDate)) || (payload.issuedDate && !isValidISODate(payload.issuedDate))
-    || (payload.kind !== 'Obrigação' && payload.issuedDate && payload.dueDate && payload.dueDate < payload.issuedDate)) {
-    throw new Error('Confira a emissão e a validade. A validade deve ser igual ou posterior à emissão.');
-  }
-  if (payload.kind === 'Documento de obra' && !payload.projectId) throw new Error('Selecione a obra do documento.');
-
-  const attachment = file ? await readReceiptFile(file) : undefined;
+  const normalized = prepareComplianceDraft(payload);
   const id = itemId ?? generateId('cmp');
-  const attachmentId = attachment ? generateId('cmpfile') : '';
   const ref = doc(db, 'complianceItems', id);
-  await runTransaction(db, async (tx) => {
+  if (file) {
+    const previous = itemId ? (await getDoc(ref)).data() as ComplianceItem | undefined : undefined;
+    if (itemId && (!previous || previous.ownerUid !== uid)) throw new Error('Registro de conformidade indisponível.');
+    const { uploadComplianceAttachment } = await import('./complianceAttachmentService');
+    const row = await uploadComplianceAttachment(id, actor, normalized, file, Boolean(itemId), previous?.attachmentId ?? '');
+    publishEditUndo(previous ? prepareEditUndo(uid, actor, [{ ref, before: previous, after: row }]) : undefined);
+    return;
+  }
+
+  const undo = await runTransaction(db, async (tx) => {
     const previous = itemId ? (await tx.get(ref)).data() as ComplianceItem | undefined : undefined;
     if (itemId && (!previous || previous.ownerUid !== uid || previous.kind !== payload.kind)) {
       throw new Error('Registro de conformidade indisponível.');
     }
-    const project = payload.projectId ? (await tx.get(doc(db, 'projects', payload.projectId))).data() as Project | undefined : undefined;
-    if (payload.projectId && (!project || project.ownerUid !== uid)) throw new Error('Obra indisponível.');
-    const fileName = attachment?.name ?? (previous?.attachmentId ? previous.fileName : clampStr(payload.fileName, 160));
-    if (payload.status === 'Anexado' && !fileName) throw new Error('Anexe um arquivo ou informe a referência do documento.');
-    const row = {
-      ...payload, title, competence: competence || clampStr(payload.competence, 40),
-      category: clampStr(payload.category, 80), notes: clampStr(payload.notes, 500),
-      projectName: project?.name ?? '', fileName,
-      ...(attachmentId ? { attachmentId } : {}),
-    };
+    const project = normalized.projectId ? (await tx.get(doc(db, 'projects', normalized.projectId))).data() as Project | undefined : undefined;
+    if (normalized.projectId && (!project || project.ownerUid !== uid)) throw new Error('Obra indisponível.');
+    const fileName = previous?.attachmentId ? previous.fileName : normalized.fileName;
+    if (normalized.status === 'Anexado' && !fileName) throw new Error('Anexe um arquivo ou informe a referência do documento.');
+    const row = { ...normalized, projectName: project?.name ?? '', fileName };
 
     if (previous) tx.update(ref, { ...row, updatedBy: actor, updatedAt: serverTimestamp() });
     else tx.set(ref, { ...row, ...auditFields(uid, actor) });
-    if (attachment) tx.set(doc(db, 'complianceFiles', attachmentId), { ...attachment, itemId: id, ...auditFields(uid, actor) });
     tx.set(doc(db, 'auditLogs', generateId('aud')), {
       ownerUid: uid, registeredBy: actor, action: previous ? 'Atualização' : 'Criação', entityType: 'complianceItems',
-      summary: clampStr('Conformidade · ' + title, 240),
-      beforeValue: previous?.status ?? '', afterValue: payload.status, createdAt: serverTimestamp(),
+      summary: clampStr('Conformidade · ' + normalized.title, 240),
+      beforeValue: previous?.status ?? '', afterValue: normalized.status, createdAt: serverTimestamp(),
     });
+    return previous ? prepareEditUndo(uid, actor, [{ ref, before: previous, after: row }]) : undefined;
   });
+  publishEditUndo(undo);
 }
 
-export async function readComplianceFile(item: Pick<ComplianceItem, 'id' | 'attachmentId'>): Promise<ComplianceFile> {
-  if (!item.attachmentId) throw new Error('Este registro possui somente uma referência de arquivo.');
-  const file = (await getDoc(doc(db, 'complianceFiles', item.attachmentId))).data() as ComplianceFile | undefined;
-  if (!file || file.itemId !== item.id) throw new Error('Anexo indisponível.');
-  return file;
+export async function linkProjectClient(uid: string, actor: ActorRole, projectId: string, clientId: string) {
+  const ref = doc(db, 'projects', projectId);
+  const clientRef = doc(db, 'clients', clientId);
+  const undo = await runTransaction(db, async (tx) => {
+    const [projectSnap, clientSnap] = await Promise.all([tx.get(ref), tx.get(clientRef)]);
+    const project = projectSnap.data() as Project | undefined;
+    const client = clientSnap.data() as Client | undefined;
+    if (!project || project.ownerUid !== uid || project.archive || project.clientId) {
+      throw new Error('Selecione uma obra ativa sem cadastro de cliente vinculado.');
+    }
+    if (!client || client.ownerUid !== uid || client.archive) throw new Error('Selecione um cliente ativo.');
+    const change = { clientId, clientName: client.name };
+    tx.update(ref, { ...change, updatedBy: actor, updatedAt: serverTimestamp() });
+    tx.set(doc(db, 'auditLogs', generateId('aud')), {
+      ownerUid: uid, registeredBy: actor, action: 'Atualização', entityType: 'projects', entityId: projectId,
+      summary: 'Cliente vinculado à obra', beforeValue: project.clientName || '', afterValue: client.name, createdAt: serverTimestamp(),
+    });
+    return prepareEditUndo(uid, actor, [{ ref, before: project, after: change }]);
+  });
+  publishEditUndo(undo);
 }
 
 export async function createProjectFromTemplate(
@@ -1759,7 +2211,7 @@ export async function saveWeeklyAllocation(
   const legacyIds = allocations.filter((item) => item.id !== canonicalId &&
     item.ownerUid === uid && item.employeeId === employee.id && item.weekStart === week).map((item) => item.id);
   const ref = doc(db, 'allocations', canonicalId);
-  await runTransaction(db, async (tx) => {
+  const undo = await runTransaction(db, async (tx) => {
     const rows = await Promise.all([canonicalId, ...new Set(legacyIds)].map(async (id) => {
       const snapshot = await tx.get(doc(db, 'allocations', id));
       return snapshot.exists() ? { ...snapshot.data(), id } as Allocation : null;
@@ -1772,7 +2224,7 @@ export async function saveWeeklyAllocation(
     const projects = await readClosureRows<Project>(tx, projectIds.map((id) => doc(db, 'projects', id)));
     const locate = (id: string) => projects.find((project) => project.id === id);
     const targetProject = locate(target.projectId);
-    if (targetProject && isReleasedProject(targetProject, weekEnd)) throw new Error('Esta obra está encerrada nesta semana.');
+    if (targetProject && (targetProject.archive || isReleasedProject(targetProject, weekEnd))) throw new Error('Esta obra está encerrada nesta semana.');
     const activeRows = existing.filter((item) => {
       const project = locate(item.projectId);
       return item.status === 'Férias' || !project || !isReleasedProject(project, weekEnd);
@@ -1790,7 +2242,7 @@ export async function saveWeeklyAllocation(
     ].filter((date) => date && date <= weekEnd).sort().at(-1) ?? week;
     const stageId = target.status === 'Obra' ? target.stageId ?? '' : '';
     const liveEmployee = (await tx.get(doc(db, 'employees', employee.id))).data() as Employee | undefined;
-    if (!liveEmployee || liveEmployee.ownerUid !== uid) throw new Error('Colaborador indisponível.');
+    if (!liveEmployee || liveEmployee.ownerUid !== uid || liveEmployee.archive) throw new Error('Colaborador indisponível.');
     if (target.status === 'Obra' && target.projectId !== 'Sem obra' && (!targetProject || targetProject.ownerUid !== uid)) {
       throw new Error('Obra indisponível para alocação.');
     }
@@ -1826,7 +2278,10 @@ export async function saveWeeklyAllocation(
       beforeValue: clampStr(existing.map((item) => [item.projectName, item.stageId].filter(Boolean).join(' · ')).join(' / '), 240),
       afterValue: clampStr([target.projectName, stage?.name].filter(Boolean).join(' · '), 240), createdAt: serverTimestamp(),
     });
+    return previous?.id === canonicalId && !historical && !duplicates.length
+      ? prepareEditUndo(uid, actor, [{ ref, before: previous, after: row }]) : undefined;
   });
+  publishEditUndo(undo);
 }
 
 function workDocuments(uid: string, projectId: string, name: string) {
@@ -1860,6 +2315,7 @@ async function verifyMarketingPhotos(
 export async function closeProject(
   uid: string, actor: ActorRole, projectId: string,
   marketingPhotos: MarketingPhotoRef[] = [], authorizationNote = '',
+  pendingReason = '',
 ) {
   const [stages, installments, transactions, documents] = await Promise.all(
     ['stages', 'parcelas', 'transactions', 'complianceItems'].map((name) => workDocuments(uid, projectId, name)),
@@ -1888,12 +2344,19 @@ export async function closeProject(
       stages: currentStages, installments: currentInstallments, transactions: currentTransactions,
       complianceItems: currentDocuments, pops,
     }, date);
-    if (!review.canClose) {
-      throw new Error('Conclua a conferência: ' + review.items.filter((item) => !item.cleared).map((item) => item.label).join(', ') + '.');
+    if (!review.canCloseWithPending) {
+      throw new Error('Conclua as etapas antes de encerrar: ' + review.blockers.map((item) => item.label).join(', ') + '.');
     }
+    const reason = pendingReason.trim();
+    if (review.pending.length && (!reason || reason.length > 300)) throw new Error('Para encerrar com pendências, informe um motivo de até 300 caracteres: ' + review.pending.map((item) => item.label).join(', ') + '.');
+    if (review.pending.length > 100) throw new Error('Regularize os documentos até restarem no máximo 100 pendências para registrar o encerramento.');
 
     await verifyMarketingPhotos(tx, uid, projectId, marketingPhotos, authorizationNote);
-    tx.set(doc(db, 'projectClosures', projectId), { ...auditFields(uid, actor), projectId, date, dre: review.dre });
+    tx.set(doc(db, 'projectClosures', projectId), { ...auditFields(uid, actor), projectId, date, dre: review.dre,
+      pendingIds: review.pending.map((item) => item.id),
+      pendingDescriptions: review.pending.map((item) => clampStr(item.label + ' · ' + item.detail, 1000)),
+      pendingReason: review.pending.length ? reason : '',
+    });
     tx.set(doc(db, 'projectFollowUps', projectId), {
       ...auditFields(uid, actor), projectId, ...newFollowUp, marketingPhotos, authorizationNote: authorizationNote.trim(),
     });
@@ -1901,15 +2364,36 @@ export async function closeProject(
       status: 'Concluída', closureDate: date, warrantyStartDate: date,
       updatedBy: actor, updatedAt: serverTimestamp(),
     });
-    if (client?.exists() && client.data().ownerUid === uid) {
+    if (client?.exists() && client.data().ownerUid === uid && !client.data().archive) {
       tx.update(client.ref, { status: 'Em garantia', updatedBy: actor, updatedAt: serverTimestamp() });
     }
     tx.set(doc(db, 'auditLogs', generateId('aud')), {
       ownerUid: uid, registeredBy: actor, action: 'Atualização', entityType: 'projects',
       summary: clampStr('Encerramento da obra ' + current.name, 240),
-      beforeValue: current.status, afterValue: 'Concluída · Garantia iniciada', createdAt: serverTimestamp(),
+      beforeValue: current.status, afterValue: 'Concluída · Garantia iniciada' + (review.pending.length
+        ? ' · Pendências: ' + review.pending.map((item) => item.label).join(', ') + ' · Motivo: ' + reason : ''), createdAt: serverTimestamp(),
     });
     return review.dre;
+  });
+}
+
+export async function regularizeClosedStageChecklist(uid: string, actor: ActorRole, stageId: string, checked: string[]) {
+  await runTransaction(db, async (tx) => {
+    const ref = doc(db, 'stages', stageId);
+    const stage = (await tx.get(ref)).data() as ProjectStage | undefined;
+    if (!stage || stage.ownerUid !== uid || stage.status !== 'Concluída') throw new Error('Etapa indisponível para regularização.');
+    const project = (await tx.get(doc(db, 'projects', stage.projectId))).data() as Project | undefined;
+    const closure = (await tx.get(doc(db, 'projectClosures', stage.projectId))).data();
+    if (!project || project.ownerUid !== uid || project.status !== 'Concluída' || !closure?.pendingIds?.includes('quality')) throw new Error('Selecione um checklist pendente do encerramento.');
+    const pop = stage.popId && stage.popReview?.popId !== stage.popId
+      ? (await tx.get(doc(db, 'pops', stage.popId))).data() as Pop | undefined : undefined;
+    const review = linkedPopChecklist(stage, pop ? { ...pop, id: stage.popId } : undefined);
+    if (!review || !review.acceptanceCriteria.every((item) => checked.includes(item))) throw new Error('Confira todos os critérios do POP publicado antes de confirmar.');
+    tx.update(ref, { checklistCompleted: review.acceptanceCriteria, popReview: stage.popId ? review : null,
+      ...(!stage.popId ? { standardChecklist: review.acceptanceCriteria } : {}), updatedBy: actor, updatedAt: serverTimestamp() });
+    tx.set(doc(db, 'auditLogs', generateId('aud')), { ownerUid: uid, registeredBy: actor, action: 'Atualização', entityType: 'stages', entityId: stageId,
+      summary: clampStr('Checklist regularizado após encerramento: ' + stage.name, 240), beforeValue: (stage.checklistCompleted || []).join('; '),
+      afterValue: review.acceptanceCriteria.join('; '), createdAt: serverTimestamp() });
   });
 }
 
@@ -1925,7 +2409,7 @@ export async function saveProjectFollowUp(uid: string, actor: ActorRole, project
     throw new Error('Informe datas válidas para os pedidos enviados.');
   }
   const ref = doc(db, 'projectFollowUps', projectId);
-  await runTransaction(db, async (tx) => {
+  const undo = await runTransaction(db, async (tx) => {
     const [projectSnapshot, previous] = await Promise.all([tx.get(doc(db, 'projects', projectId)), tx.get(ref)]);
     const project = projectSnapshot.data() as Project | undefined;
     if (!project || project.ownerUid !== uid || project.status !== 'Concluída') throw new Error('Selecione uma obra encerrada.');
@@ -1938,18 +2422,25 @@ export async function saveProjectFollowUp(uid: string, actor: ActorRole, project
     };
     if (previous.exists()) tx.update(ref, { ...row, updatedBy: actor, updatedAt: serverTimestamp() });
     else tx.set(ref, { ...row, ...auditFields(uid, actor) });
-    if (client?.exists() && client.data().ownerUid === uid) {
+    const clientBefore = client?.data();
+    let clientEdit: { ref: DocumentReference; before: object; after: object } | undefined;
+    if (clientBefore?.ownerUid === uid && !clientBefore.archive) {
       const currentStatus = String(client.data().testimonialStatus ?? '');
       if (testimonial.trim() || !currentStatus.startsWith('Recebido')) {
-        tx.update(client.ref, { testimonialStatus: testimonial.trim() ? 'Recebido' : 'Solicitado',
-          updatedBy: actor, updatedAt: serverTimestamp() });
+        const change = { testimonialStatus: testimonial.trim() ? 'Recebido' : 'Solicitado' };
+        tx.update(client.ref, { ...change, updatedBy: actor, updatedAt: serverTimestamp() });
+        clientEdit = { ref: client.ref, before: clientBefore, after: change };
       }
     }
     tx.set(doc(db, 'auditLogs', generateId('aud')), {
       ownerUid: uid, registeredBy: actor, action: previous.exists() ? 'Atualização' : 'Criação', entityType: 'projectFollowUps',
       summary: clampStr('Pós-obra atualizado · ' + project.name, 240), createdAt: serverTimestamp(),
     });
+    return previous.exists() ? prepareEditUndo(uid, actor, [
+      { ref, before: previous.data(), after: row }, ...(clientEdit ? [clientEdit] : []),
+    ]) : undefined;
   });
+  publishEditUndo(undo);
 }
 
 type WarrantyPayload = Pick<WarrantyCall, 'description' | 'openedDate' | 'deadlineDate' | 'cost' | 'status'>;
@@ -1962,7 +2453,7 @@ export async function saveWarrantyCall(uid: string, actor: ActorRole, projectId:
     throw new Error('Confira a descrição, as datas e o custo do chamado.');
   }
   const ref = doc(db, 'warrantyCalls', callId ?? generateId('war'));
-  await runTransaction(db, async (tx) => {
+  const undo = await runTransaction(db, async (tx) => {
     const project = (await tx.get(doc(db, 'projects', projectId))).data() as Project | undefined;
     const before = callId ? (await tx.get(ref)).data() as WarrantyCall | undefined : undefined;
     if (!project || project.ownerUid !== uid) throw new Error('Obra indisponível.');
@@ -1983,5 +2474,7 @@ export async function saveWarrantyCall(uid: string, actor: ActorRole, projectId:
       summary: clampStr('Chamado de garantia · ' + project.name, 240),
       beforeValue: before?.status ?? '', afterValue: payload.status, createdAt: serverTimestamp(),
     });
+    return before ? prepareEditUndo(uid, actor, [{ ref, before: before, after: row }]) : undefined;
   });
+  publishEditUndo(undo);
 }

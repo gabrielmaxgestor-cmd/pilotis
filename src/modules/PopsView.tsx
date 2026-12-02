@@ -1,10 +1,14 @@
+import { useActor } from '../hooks/useActor';
 import { useEffect, useState } from 'react';
-import { AlertNote, EmptySection, Modal, PageHeader, RegisteredBySelect, SegmentedControl, StatusBadge } from '../components/ui/PilotisUI';
+import { AlertNote, EmptySection, Modal, PageHeader, ActingAs, StatusBadge } from '../components/ui/PilotisUI';
+import { ListToolbar, useListFilters } from '../components/ui/ListFilters';
+import { recordDay } from '../domain/listQuery';
+import { useViewParam } from '../hooks/useViewUrl';
 import { formatDateBR, isPublishedPop, nextPopVersion, POP_ATTACHMENT_LIMIT, POP_MEDIA_TOTAL_BYTES, readPopContent } from '../domain';
 import { saveProjectStage } from '../services/pilotisService';
 import { downloadPopPdf } from '../services/popPdfExport';
 import { preparePopAttachment, readPopAttachment, savePop, type NewPopFile } from '../services/popService';
-import type { ActorRole, PilotisDataState, Pop, PopAttachment, PopContent, PopVersion } from '../types/pilotis';
+import type { PilotisDataState, Pop, PopAttachment, PopContent, PopVersion } from '../types/pilotis';
 
 const panel = 'grid min-w-0 gap-4 rounded-xl border border-[#E4E1DA] bg-white p-4 sm:p-5';
 const primary = 'rounded-lg bg-[#1F3A5F] px-3 py-2 text-sm font-semibold text-white focus-visible:ring-2 focus-visible:ring-[#1F3A5F] disabled:opacity-50';
@@ -105,14 +109,13 @@ function EditableList({ items, onChange, title, singular, limit }: {
 }
 
 export function PopsView({ uid, data, companyEmail }: { uid: string; data: PilotisDataState; companyEmail?: string | null }) {
-  const [activeId, setActiveId] = useState(() => new URLSearchParams(window.location.search).get('pop') ?? '');
-  const [search, setSearch] = useState('');
-  const [status, setStatus] = useState('Todos');
+  const [legacyPop] = useViewParam('pop');
+  const [activeId, setActiveId] = useViewParam('pops.registro', legacyPop);
   const [editor, setEditor] = useState<Pop | 'new' | null>(null);
   const [draft, setDraft] = useState<PopContent>(emptyContent);
   const [files, setFiles] = useState<NewPopFile[]>([]);
   const [summary, setSummary] = useState('');
-  const [actor, setActor] = useState<ActorRole>('Sócio');
+  const actor = useActor();
   const [preparing, setPreparing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -124,13 +127,34 @@ export function PopsView({ uid, data, companyEmail }: { uid: string; data: Pilot
   const [projectId, setProjectId] = useState('');
   const [stageId, setStageId] = useState('');
 
-  const filtered = data.pops.filter((pop) => {
-    const content = !isPublishedPop(pop) ? (pop.draft ?? pop) : pop;
-    const term = search.trim().toLocaleLowerCase('pt-BR');
-    return (status === 'Todos' || status === pop.status) &&
-      [content.title, content.serviceType, content.linkedStagePhase].some((value) => (value ?? '').toLocaleLowerCase('pt-BR').includes(term));
+  const projectIdsByPop = new Map<string, Set<string>>();
+  for (const stage of data.stages) {
+    if (!stage.popId) continue;
+    const projects = projectIdsByPop.get(stage.popId) ?? new Set<string>();
+    projects.add(stage.projectId);
+    projectIdsByPop.set(stage.popId, projects);
+  }
+  const popList = useListFilters('pops', data.pops, {
+    text: (pop) => [pop.title, pop.draft?.title, pop.serviceType, pop.draft?.serviceType, pop.linkedStagePhase, pop.version],
+    status: (pop) => pop.status,
+    projects: (pop) => [...(projectIdsByPop.get(pop.id) ?? [])],
+    dates: (pop) => pop.publishedOn || recordDay(pop.createdAt),
+    columns: [
+      { key: 'title', label: 'Título', value: (pop) => pop.title },
+      { key: 'service', label: 'Tipo de serviço', value: (pop) => pop.serviceType },
+      { key: 'status', label: 'Situação', value: (pop) => pop.status },
+      { key: 'date', label: 'Publicação', value: (pop) => pop.publishedOn },
+      { key: 'version', label: 'Versão', value: (pop) => pop.version },
+    ],
   });
-  const active = filtered.find((pop) => pop.id === activeId) ?? filtered[0];
+  const filtered = popList.rows;
+  const active = data.pops.find((pop) => pop.id === activeId) ?? filtered[0];
+  const directPopId = activeId && active?.id === activeId ? activeId : '';
+  useEffect(() => {
+    if (directPopId && window.matchMedia('(max-width: 1023px)').matches) {
+      document.getElementById('pop-reading')?.scrollIntoView({ block: 'start' });
+    }
+  }, [directPopId]);
   const published = active && isPublishedPop(active);
   const current = active ? (published ? active : active.draft ?? active) : null;
   const history = (data.popVersions ?? []).filter((version) => version.popId === active?.id).sort((a, b) => b.publicationNumber - a.publicationNumber);
@@ -172,7 +196,7 @@ export function PopsView({ uid, data, companyEmail }: { uid: string; data: Pilot
           acceptanceCriteria: draft.acceptanceCriteria.map((item) => item.trim()).filter(Boolean) },
         changeSummary: summary,
       });
-      setActiveId(id); setStatus('Todos'); setSearch(''); setEditor(null);
+      setActiveId(id); popList.reset(); setEditor(null);
       setFeedback(action === 'draft' ? 'Revisão salva.' : 'Versão publicada.');
     } catch (err) { setError(err instanceof Error ? err.message : 'Não foi possível salvar o POP.'); }
     finally { setSaving(false); }
@@ -192,18 +216,16 @@ export function PopsView({ uid, data, companyEmail }: { uid: string; data: Pilot
       {feedback && <AlertNote tone="ok" title="POPs">{feedback}</AlertNote>}
       {!editor && !restoration && !linking && formError}
 
+      <ListToolbar label="POPs" list={popList} projects={data.projects} />
+
       {!data.pops.length ? <EmptySection title="Nenhum POP cadastrado" description="Cadastre um procedimento para usar nas obras e na integração." actionLabel="Criar POP" onAction={() => openEditor()} /> : (
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
           <section className={panel}>
             <h2 className="text-base font-semibold">Biblioteca</h2>
-            <SegmentedControl items={['Todos', 'Vigente', 'Em revisão']} active={status} onChange={setStatus} />
-            <label className={label}>Buscar POP
-              <input className={field} type="search" value={search} onChange={(event) => setSearch(event.target.value)} />
-            </label>
             {filtered.length ? <ul className="grid gap-2">{filtered.map((pop) => (
               <li key={pop.id}><button type="button" aria-pressed={active?.id === pop.id}
                 onClick={() => {
-                  setActiveId(pop.id);
+                  setActiveId(pop.id, { push: true });
                   if (window.matchMedia('(max-width: 767px)').matches) document.getElementById('pop-reading')?.scrollIntoView({ block: 'start' });
                 }} className="grid w-full gap-1 rounded-lg border border-[#E4E1DA] p-3 text-left focus-visible:ring-2 focus-visible:ring-[#1F3A5F] aria-pressed:border-[#1F3A5F] aria-pressed:bg-[#E6EEFB]">
                 <span className="flex flex-wrap items-center gap-2"><strong className="break-words text-sm">{pop.title}</strong><StatusBadge label={pop.status} /></span>
@@ -263,7 +285,7 @@ export function PopsView({ uid, data, companyEmail }: { uid: string; data: Pilot
         </div>
       )}
 
-      <Modal open={Boolean(editor)} onClose={() => { if (!saving && !preparing) setEditor(null); }}
+      <Modal open={Boolean(editor)} onClose={() => setEditor(null)}
         title={editor === 'new' ? 'Novo POP' : 'Editar revisão'} maxWidth="max-w-2xl">
         <form className="grid gap-3" onSubmit={(event) => { event.preventDefault(); void save('publish'); }}>
           <fieldset className="grid gap-2 rounded-lg border border-[#E4E1DA] p-3">
@@ -311,7 +333,7 @@ export function PopsView({ uid, data, companyEmail }: { uid: string; data: Pilot
           <label className={label}>O que mudou nesta publicação
             <textarea className={field} rows={2} maxLength={500} value={summary} onChange={(event) => setSummary(event.target.value)} />
           </label>
-          <RegisteredBySelect id="pop-actor" value={actor} onChange={setActor} />
+          <ActingAs />
           <p className="text-xs text-[#5B6472]">Ao publicar, a pessoa registrada fica como aprovadora da versão.</p>
           {formError}
           <div className="flex flex-wrap justify-end gap-2">
@@ -329,14 +351,14 @@ export function PopsView({ uid, data, companyEmail }: { uid: string; data: Pilot
         </div>}
       </Modal>
 
-      <Modal open={Boolean(restoration)} onClose={() => { if (!saving) setRestoration(null); }} title="Restaurar versão">
+      <Modal open={Boolean(restoration)} onClose={() => setRestoration(null)} title="Restaurar versão">
         <form className="grid gap-3" onSubmit={async (event) => {
           event.preventDefault(); if (!restoration) return;
           setSaving(true); setError('');
           try {
             await savePop({ action: 'restore', uid, actor, popId: restoration.pop.id, expectedRevision: restoration.pop.revision,
               versionId: restoration.version.id, changeSummary: summary });
-            setRestoration(null); setStatus('Todos'); setFeedback('A versão anterior foi restaurada como uma nova publicação.');
+            setRestoration(null); popList.change({ status: '' }); setFeedback('A versão anterior foi restaurada como uma nova publicação.');
           } catch (err) { setError(err instanceof Error ? err.message : 'Não foi possível restaurar a versão.'); }
           finally { setSaving(false); }
         }}>
@@ -344,13 +366,13 @@ export function PopsView({ uid, data, companyEmail }: { uid: string; data: Pilot
           <label className={label}>Registro da mudança
             <textarea required rows={2} maxLength={500} className={field} value={summary} onChange={(event) => setSummary(event.target.value)} />
           </label>
-          <RegisteredBySelect id="pop-restore-actor" value={actor} onChange={setActor} />
+          <ActingAs />
           {formError}
           <button className={primary + ' justify-self-end'} type="submit" disabled={saving}>{saving ? 'Restaurando...' : 'Publicar restauração'}</button>
         </form>
       </Modal>
 
-      <Modal open={Boolean(linking)} onClose={() => { if (!saving) setLinking(null); }} title="Vincular etapa da obra">
+      <Modal open={Boolean(linking)} onClose={() => setLinking(null)} title="Vincular etapa da obra">
         <form className="grid gap-3" onSubmit={async (event) => {
           event.preventDefault(); if (!linking) return;
           const project = allowedProjects.find((item) => item.id === projectId);
@@ -378,7 +400,7 @@ export function PopsView({ uid, data, companyEmail }: { uid: string; data: Pilot
               <option value="">Selecione a etapa</option>{candidateStages.map((stage) => <option key={stage.id} value={stage.id}>{stage.wbsCode} · {stage.name}</option>)}
             </select>
           </label>
-          <RegisteredBySelect id="pop-link-actor" value={actor} onChange={setActor} />
+          <ActingAs />
           {formError}
           <button type="submit" className={primary + ' justify-self-end'} disabled={saving || !stageId}>Vincular POP</button>
         </form>

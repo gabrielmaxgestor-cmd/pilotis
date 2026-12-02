@@ -5,16 +5,19 @@ import {
   MoreHorizontal,
   Users,
 } from 'lucide-react';
+import { SearchButton } from './GlobalSearch';
 import type { AppRouteKey } from './Sidebar';
 
 export function MobileTopBar({
   title,
   onGoHome,
   onGoMore,
+  onSearch,
 }: {
   title: string;
   onGoHome: () => void;
   onGoMore: () => void;
+  onSearch?: () => void;
 }) {
   return (
     <header className="md:hidden sticky top-0 z-30 bg-white border-b border-[#E4E1DA] px-4 h-[54px] flex items-center justify-between gap-3 no-print">
@@ -32,6 +35,7 @@ export function MobileTopBar({
         </span>
       </div>
 
+      {onSearch && <SearchButton mobile onClick={onSearch} />}
       <button
         type="button"
         onClick={onGoMore}
@@ -55,14 +59,14 @@ export function MobileNav({
   onSelect: (key: AppRouteKey) => void;
 }) {
   const primaryTabs: Array<{ key: AppRouteKey; label: string; icon: typeof LayoutGrid }> = [
-    { key: 'dashboard', label: 'Início', icon: LayoutGrid },
+    { key: 'today', label: 'Início', icon: LayoutGrid },
     { key: 'financial', label: 'Financeiro', icon: DollarSign },
     { key: 'planning', label: 'Obras', icon: Building2 },
     { key: 'clients', label: 'Clientes', icon: Users },
     { key: 'more', label: 'Mais', icon: MoreHorizontal },
   ];
 
-  const isMoreGroup = ['more', 'ai', 'team', 'pops', 'compliance', 'settings'].includes(
+  const isMoreGroup = ['more', 'dashboard', 'agenda', 'reports', 'ai', 'team', 'pops', 'compliance', 'settings'].includes(
     active,
   );
 

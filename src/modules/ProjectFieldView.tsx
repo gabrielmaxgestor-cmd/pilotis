@@ -1,6 +1,10 @@
+import { useActor } from '../hooks/useActor';
+import { withMaterialHold, type CustomerMaterialPlan } from '../domain/customerMaterials';
 import { useEffect, useState } from 'react';
+import { ListToolbar, useListFilters } from '../components/ui/ListFilters';
+import type { ListSchema } from '../domain/listQuery';
 import {
-  AlertNote, Modal, ProgressBar, RegisteredBySelect, StatusBadge,
+  AlertNote, Modal, ProgressBar, ActingAs, StatusBadge,
 } from '../components/ui/PilotisUI';
 import {
   applyFieldStageUpdate, DAILY_PHOTO_LIMIT, FIELD_OFFLINE_NOTICE, formatDateBR,
@@ -12,7 +16,7 @@ import {
   cacheDiaryPhoto, flushFieldQueue, getCachedDiaryPhoto, putFieldJob, readFieldQueue, removeFieldJob, subscribeFieldQueue,
 } from '../services/fieldQueue';
 import { generateId } from '../services/pilotisService';
-import type { ActorRole, DailyLog, Pop, Project, ProjectStage, WeatherType } from '../types/pilotis';
+import type { DailyLog, Pop, Project, ProjectStage, WeatherType } from '../types/pilotis';
 
 const card = 'grid gap-3 rounded-xl border border-[#E4E1DA] bg-white p-4 sm:p-5';
 const input = 'w-full rounded-lg border border-[#E4E1DA] bg-white px-3 py-2 text-sm font-normal focus-visible:ring-2 focus-visible:ring-[#1F3A5F]';
@@ -156,7 +160,7 @@ export function ProjectDiary({ uid, project, logs }: { uid: string; project: Pro
   const [activities, setActivities] = useState('');
   const [occurrences, setOccurrences] = useState('');
   const [photos, setPhotos] = useState<Photo[]>([]);
-  const [actor, setActor] = useState<ActorRole>('Sócio');
+  const actor = useActor();
   const [saving, setSaving] = useState(false);
   const [compressing, setCompressing] = useState(false);
   const [error, setError] = useState('');
@@ -260,7 +264,7 @@ export function ProjectDiary({ uid, project, logs }: { uid: string; project: Pro
                 </li>)}
               </ul>}
             </fieldset>
-            <RegisteredBySelect id="diary-actor" value={actor} onChange={setActor} />
+            <ActingAs />
             {error && <p role="alert" className="text-sm text-[#B42318]">{error}</p>}
             {feedback && <p role="status" className="text-sm text-[#1D6849]">{feedback}</p>}
             <button type="submit" className={primary} disabled={saving || compressing}>{saving ? 'Salvando no aparelho...' : 'Salvar registro do dia'}</button>
@@ -277,13 +281,16 @@ export function ProjectDiary({ uid, project, logs }: { uid: string; project: Pro
   );
 }
 
-export function FieldStages({ uid, project, stages, pops }: { uid: string; project: Project; stages: ProjectStage[]; pops: Pop[] }) {
+export function FieldStages({ uid, project, stages, pops, stageSchema, projects, onSelectProject, materialBlocks }: {
+  uid: string; project: Project; stages: ProjectStage[]; pops: Pop[];
+  stageSchema: ListSchema<ProjectStage>; projects: Project[]; onSelectProject: (id: string) => void; materialBlocks?: CustomerMaterialPlan['blockedStages'];
+}) {
   const queue = useFieldQueue(uid);
   const [editing, setEditing] = useState<ProjectStage | null>(null);
   const [progress, setProgress] = useState('');
   const [material, setMaterial] = useState('');
   const [checklist, setChecklist] = useState<string[]>([]);
-  const [actor, setActor] = useState<ActorRole>('Sócio');
+  const actor = useActor();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState('');
@@ -297,11 +304,14 @@ export function FieldStages({ uid, project, stages, pops }: { uid: string; proje
     try { displayStages.set(stage.id, applyFieldStageUpdate(stage, job.update)); }
     catch { paused.add(job.stageId); }
   }
+  const visible = useListFilters('etapas', [...displayStages.values()]
+    .map((stage) => materialBlocks ? withMaterialHold(stage, materialBlocks) : stage), stageSchema);
   const pop = pops.find((item) => item.id === editing?.popId);
   const review = editing ? linkedPopChecklist(editing, pop) : undefined;
 
+  const waitingForMaterial = Boolean(editing && materialBlocks?.has(editing.id));
   async function save(complete: boolean) {
-    if (!editing) return;
+    if (!editing || (complete && waitingForMaterial)) return;
     setError(''); setFeedback('');
     const progressPct = Number(progress);
     if (!progress.trim() || !Number.isFinite(progressPct) || progressPct < 0 || progressPct > 100) {
@@ -334,11 +344,15 @@ export function FieldStages({ uid, project, stages, pops }: { uid: string; proje
   return (
     <section className="grid gap-4">
       <h2 className="text-base font-semibold">Etapas em campo</h2>
+      <ListToolbar label="etapas" list={visible} projects={projects}
+        projectSelection={{ value: project.id, change: onSelectProject }} />
       <QueueStatus queue={queue} jobs={pending} />
       {feedback && <p role="status" className="text-sm text-[#1D6849]">{feedback}</p>}
-      {stages.length === 0 ? <p className={card + ' text-sm text-[#5B6472]'}>Sem etapas no cronograma.</p> : (
+      {!visible.rows.length ? <p className={card + ' text-sm text-[#5B6472]'}>
+        {stages.length ? 'Nenhuma etapa neste filtro.' : 'Sem etapas no cronograma.'}
+      </p> : (
         <ul className="grid gap-3 sm:grid-cols-2">
-          {[...displayStages.values()].map((stage) => <li key={stage.id} className={card}>
+          {visible.rows.map((stage) => <li key={stage.id} className={card}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <strong className="text-sm text-[#14181F]">{stage.wbsCode} · {stage.name}</strong>
               <StatusBadge label={stage.status} />
@@ -348,23 +362,23 @@ export function FieldStages({ uid, project, stages, pops }: { uid: string; proje
             {pending.some((job) => job.stageId === stage.id) && <p className="text-xs font-medium text-[#704509]">Atualização na fila do aparelho</p>}
             <button type="button" className={secondary + ' justify-self-start'} onClick={() => {
               const fields = getFieldStageFields(stage);
-              setEditing(stage); setProgress(String(fields.progressPct)); setMaterial(fields.materialExpectedDate);
+              setEditing(displayStages.get(stage.id) ?? stage); setProgress(String(fields.progressPct)); setMaterial(fields.materialExpectedDate);
               setChecklist(fields.checklistCompleted); setError(''); setFeedback('');
             }}>Atualizar etapa</button>
           </li>)}
         </ul>
       )}
-      <Modal open={Boolean(editing)} onClose={() => { if (!saving) setEditing(null); }} title={editing?.name ?? 'Atualizar etapa'} maxWidth="max-w-lg">
+      <Modal open={Boolean(editing)} onClose={() => setEditing(null)} title={editing?.name ?? 'Atualizar etapa'} maxWidth="max-w-lg">
         <form className="grid gap-3" onSubmit={(event) => { event.preventDefault(); void save(false); }}>
           <label className="grid gap-1 text-sm font-semibold">Progresso (%)
             <input type="number" inputMode="decimal" min={0} max={100} step="any" className={input}
-              value={progress} onChange={(event) => setProgress(event.target.value)} disabled={editing?.status === 'Concluída'} />
+              value={progress} onChange={(event) => setProgress(event.target.value)} disabled={waitingForMaterial || editing?.status === 'Concluída'} />
           </label>
           <label className="grid gap-1 text-sm font-semibold">Data prometida do material do cliente
             <input type="date" className={input} value={material} onChange={(event) => setMaterial(event.target.value)} />
           </label>
           {!!review?.acceptanceCriteria.length && <fieldset className="grid gap-2 rounded-lg border border-[#E4E1DA] p-2">
-            <legend className="px-1 text-sm font-semibold">Checklist · {pop?.title || 'POP vinculado'} · {review.version}</legend>
+            <legend className="px-1 text-sm font-semibold">Checklist · {pop?.title || 'Padrão da etapa'} · {review.version}</legend>
             {review.acceptanceCriteria.map((item) => (
               <label key={item} className="flex min-h-9 items-center gap-2 text-sm">
                 <input type="checkbox" checked={checklist.includes(item)} disabled={editing?.status === 'Concluída'}
@@ -373,12 +387,14 @@ export function FieldStages({ uid, project, stages, pops }: { uid: string; proje
               </label>
             ))}
           </fieldset>}
+          {!editing?.popId && <p className="text-sm text-[#5B6472]">Use o checklist padrão para conferir. Você pode criar e vincular um POP depois.</p>}
           {editing?.popId && !review && <p className="text-sm text-[#704509]">Checklist do POP indisponível no aparelho.</p>}
-          <RegisteredBySelect id="field-stage-actor" value={actor} onChange={setActor} />
+          {waitingForMaterial && <p className="text-sm text-[#8A5200]">Etapa aguardando material do cliente. Confira os itens em atraso na aba Materiais do cliente.</p>}
+          <ActingAs />
           {error && <p role="alert" className="text-sm text-[#B42318]">{error}</p>}
           <div className="flex flex-wrap justify-end gap-2">
             <button type="submit" className={secondary} disabled={saving}>{saving ? 'Salvando...' : 'Salvar atualização'}</button>
-            {editing?.status !== 'Concluída' && <button type="button" className={primary} disabled={saving} onClick={() => void save(true)}>
+            {editing?.status !== 'Concluída' && <button type="button" className={primary} disabled={saving || waitingForMaterial} onClick={() => void save(true)}>
               Marcar como concluída
             </button>}
           </div>

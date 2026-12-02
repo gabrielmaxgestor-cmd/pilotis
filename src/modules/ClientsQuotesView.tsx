@@ -1,5 +1,15 @@
+import { useActor } from '../hooks/useActor';
+import { PncpTenderSearch } from './clients/PncpTenderSearch';
+import { EMPTY_TENDER_CHECKLIST, pncpNoticeLink, TENDER_CHECKLIST_LABELS, tenderChecklistReadiness, tenderDeadlineText, validPncpValue, type TenderChecklist } from '../domain/pncp';
+import { reportProjectHistory } from '../domain/historyReports';
+import { WhatsAppHistory } from './clients/WhatsAppHistory';
+import { RecordLifecycleButton } from '../components/ui/ArchivedRecords';
 import { useMemo, useState } from 'react';
+import { ListToolbar, useListFilters } from '../components/ui/ListFilters';
+import { recordDay, type ListSchema } from '../domain/listQuery';
+import { useViewParam, useViewTab } from '../hooks/useViewUrl';
 import { PostConstructionView } from './ProjectClosureView';
+import { missingQuoteConditions } from '../domain/quoteWorkflow';
 import { DataList, type DataListColumn } from '../components/ui/DataList';
 import {
   Button,
@@ -11,7 +21,7 @@ import {
   Note,
   PageHeader,
   ProgressBar,
-  RegisteredBySelect,
+  ActingAs,
   ScrollableChips,
   SegmentedControl,
   Select,
@@ -36,7 +46,6 @@ import {
 } from '../domain';
 import { createRecord, updateRecord } from '../services/pilotisService';
 import type {
-  ActorRole,
   Client,
   ClientStatus,
   PilotisDataState,
@@ -87,11 +96,13 @@ export function ClientsQuotesView({
   onCloseExternalNewQuote,
   onProjectCreated,
   onNavigateToReceivables,
+  pricingLoadState = 'ready',
 }: {
   uid: string;
   data: PilotisDataState;
   companyEmail?: string | null;
   initialTab?: string;
+  pricingLoadState?: 'loading' | 'ready' | 'failed';
   externalNewQuoteOpen?: boolean;
   onCloseExternalNewQuote?: () => void;
   onProjectCreated?: (projectId: string) => void;
@@ -99,17 +110,19 @@ export function ClientsQuotesView({
 }) {
   const { showToast } = useToast();
 
-  const [tab, setTab] = useState(initialTab && CLIENT_TABS.includes(initialTab) ? initialTab : 'Funil');
-  const [selectedQuoteId, setSelectedQuoteId] = useState<string>('');
-  const [selectedClientId, setSelectedClientId] = useState<string>('');
-  const [quoteListFilter, setQuoteListFilter] = useState('Todos');
-  const [clientListFilter, setClientListFilter] = useState('Todos');
+  const [tab, setTab] = useViewTab('clients', CLIENT_TABS, initialTab);
+  const [selectedQuoteId, setSelectedQuoteId] = useViewParam('clients.orcamento');
+  const [selectedClientId, setSelectedClientId] = useViewParam('clients.cliente');
+  const [recordId, setRecordId] = useViewParam('registro');
+  const linkedQuote = data.quotes.find((quote) => quote.id === recordId);
+  const linkedDiscardedQuote = linkedQuote?.status === 'Descartado' ? linkedQuote : undefined;
+  const linkedEditableQuote = linkedDiscardedQuote ? undefined : linkedQuote;
 
   // Quote Editor Modal (Create / Edit / Nova versão)
   const [quoteModalOpen, setQuoteModalOpen] = useState(false);
   const [editingQuote, setEditingQuote] = useState<Quote | null>(null);
   const [preselectedQuoteClientId, setPreselectedQuoteClientId] = useState<string>('');
-  const isQuoteModalOpen = quoteModalOpen || Boolean(externalNewQuoteOpen);
+  const isQuoteModalOpen = Boolean(linkedEditableQuote) || quoteModalOpen || Boolean(externalNewQuoteOpen);
 
   // Contract Modal
   const [confirmingQuoteId, setConfirmingQuoteId] = useState<string | null>(null);
@@ -121,13 +134,13 @@ export function ClientsQuotesView({
   const [stageNextStatus, setStageNextStatus] = useState<QuoteStatus>('Enviado');
   const [stageNextProb, setStageNextProb] = useState('50');
   const [stageLossReason, setStageLossReason] = useState('');
-  const [stageActor, setStageActor] = useState<ActorRole>('Sócio');
+  const stageActor = useActor();
   const [stageSaving, setStageSaving] = useState(false);
 
   // Discard quote modal
   const [discardQuote, setDiscardQuote] = useState<Quote | null>(null);
   const [discardReason, setDiscardReason] = useState('');
-  const [discardActor, setDiscardActor] = useState<ActorRole>('Sócio');
+  const discardActor = useActor();
   const [discardSaving, setDiscardSaving] = useState(false);
 
   // Reactivate discarded quote modal
@@ -135,7 +148,7 @@ export function ClientsQuotesView({
   const [reactivateStatus, setReactivateStatus] = useState<'Rascunho' | 'Em negociação'>(
     'Em negociação'
   );
-  const [reactivateActor, setReactivateActor] = useState<ActorRole>('Sócio');
+  const reactivateActor = useActor();
   const [reactivateSaving, setReactivateSaving] = useState(false);
 
   // Client Modal (Create / Edit)
@@ -149,14 +162,14 @@ export function ClientsQuotesView({
   const [cEmail, setCEmail] = useState('');
   const [cNotes, setCNotes] = useState('');
   const [cStatus, setCStatus] = useState<ClientStatus>('Potencial');
-  const [cActor, setCActor] = useState<ActorRole>('Sócio');
+  const cActor = useActor();
   const [cSaving, setCSaving] = useState(false);
 
   // Client Referrals & Testimonial Modal
   const [referralModalClient, setReferralModalClient] = useState<Client | null>(null);
   const [rCount, setRCount] = useState('0');
   const [rTestimonial, setRTestimonial] = useState('Aguardando conclusão');
-  const [rActor, setRActor] = useState<ActorRole>('Sócio');
+  const rActor = useActor();
   const [rSaving, setRSaving] = useState(false);
 
   // Tender Modal (Create / Edit)
@@ -168,7 +181,12 @@ export function ClientsQuotesView({
   const [tValue, setTValue] = useState('');
   const [tStatus, setTStatus] = useState<TenderStatus>('Em preparo');
   const [tNotes, setTNotes] = useState('');
-  const [tActor, setTActor] = useState<ActorRole>('Sócio');
+  const [tOpeningTime, setTOpeningTime] = useState('');
+  const [tClosingDate, setTClosingDate] = useState('');
+  const [tClosingTime, setTClosingTime] = useState('');
+  const [tChecklist, setTChecklist] = useState<TenderChecklist>({ ...EMPTY_TENDER_CHECKLIST });
+  const [tError, setTError] = useState('');
+  const tActor = useActor();
   const [tSaving, setTSaving] = useState(false);
 
   const [postInitialProjectId, setPostInitialProjectId] = useState('');
@@ -235,38 +253,65 @@ export function ClientsQuotesView({
     [data.complianceItems]
   );
 
-  const filteredQuotes = useMemo(
-    () =>
-      data.quotes.filter((q) => {
-        if (quoteListFilter === 'Todos') return q.status !== 'Descartado';
-        if (quoteListFilter === 'Abertos') {
-          return (
-            q.status === 'Rascunho' ||
-            q.status === 'Enviado' ||
-            q.status === 'Em negociação'
-          );
-        }
-        if (quoteListFilter === 'Ganhos') return q.status === 'Ganho';
-        return q.status === 'Perdido';
-      }),
-    [data.quotes, quoteListFilter]
-  );
-
-  const filteredClients = useMemo(
-    () =>
-      data.clients.filter((c) => {
-        if (clientListFilter === 'Todos') return true;
-        if (clientListFilter === 'Ativos') return c.status === 'Ativo';
-        if (clientListFilter === 'Potenciais') return c.status === 'Potencial';
-        return c.status === 'Em garantia';
-      }),
-    [data.clients, clientListFilter]
-  );
-
-  const discardedQuotes = useMemo(
-    () => data.quotes.filter((q) => q.status === 'Descartado'),
-    [data.quotes]
-  );
+  const quoteComposition = (row: Quote) => composicaoOrcamento({
+    maoDeObra: row.laborCost || 0,
+    empreita: row.subcontractCost || 0,
+    equipamentos: row.equipmentCost || 0,
+    bdi: row.bdiCost || 0,
+    impostos: row.taxCost || 0,
+    valorTotal: row.totalValue,
+  });
+  const quoteSchema: ListSchema<Quote> = {
+    text: (row) => [row.code, row.title, row.clientName, row.description, row.city, row.discardReason],
+    status: (row) => row.status, projects: (row) => row.projectId, dates: (row) => recordDay(row.createdAt),
+    columns: [
+      { key: 'code', label: 'Orçamento', value: (row) => row.code },
+      { key: 'client', label: 'Cliente', value: (row) => row.clientName },
+      { key: 'type', label: 'Tipo', value: (row) => row.type },
+      { key: 'value', label: 'Valor', value: (row) => row.totalValue + (row.addendaTotalValue ?? 0) },
+      { key: 'margin', label: 'Margem prevista', value: (row) => quoteComposition(row).margemPct },
+      { key: 'status', label: 'Situação', value: (row) => row.status },
+      { key: 'date', label: 'Cadastro', value: (row) => recordDay(row.createdAt) },
+    ],
+  };
+  const quotes = useListFilters('orcamentos', data.quotes.filter((row) => row.status !== 'Descartado'), quoteSchema);
+  const funnel = useListFilters('funil', data.quotes.filter((row) => FUNNEL_COLUMNS.includes(row.status)), quoteSchema);
+  const discarded = useListFilters('rascunhos', data.quotes.filter((row) => row.status === 'Descartado'), {
+    ...quoteSchema,
+    columns: [
+      { key: 'quote', label: 'Orçamento', value: (row) => row.code },
+      { key: 'client', label: 'Cliente', value: (row) => row.clientName },
+      { key: 'value', label: 'Valor', value: (row) => row.totalValue },
+      { key: 'reason', label: 'Motivo', value: (row) => row.discardReason },
+      { key: 'date', label: 'Cadastro', value: (row) => recordDay(row.createdAt) },
+    ],
+  });
+  const clients = useListFilters('clientes', data.clients, {
+    text: (row) => [row.name, row.phone, row.email, row.origin, row.city, row.id],
+    status: (row) => row.status,
+    projects: (row) => data.projects.filter((project) =>
+      project.clientId === row.id || (!project.clientId && project.clientName === row.name)).map((project) => project.id),
+    dates: (row) => recordDay(row.createdAt),
+    columns: [
+      { key: 'name', label: 'Cliente', value: (row) => row.name },
+      { key: 'origin', label: 'Origem', value: (row) => row.origin },
+      { key: 'city', label: 'Localidade', value: (row) => row.city },
+      { key: 'status', label: 'Situação', value: (row) => row.status },
+      { key: 'date', label: 'Cadastro', value: (row) => recordDay(row.createdAt) },
+    ],
+  });
+  const tenders = useListFilters('editais', data.tenders, {
+    text: (row) => [row.agency, row.objectTitle, row.notes, row.pncpNumber, row.id],
+    status: (row) => row.status, dates: (row) => [row.openingDate, row.closingDate || ''],
+    columns: [
+      { key: 'agency', label: 'Órgão', value: (row) => row.agency },
+      { key: 'object', label: 'Objeto', value: (row) => row.objectTitle },
+      { key: 'openingDate', label: 'Abertura', value: (row) => row.openingDate },
+      { key: 'closingDate', label: 'Prazo final', value: (row) => row.closingDate },
+      { key: 'estimatedValue', label: 'Valor estimado', value: (row) => row.estimatedValue },
+      { key: 'status', label: 'Situação', value: (row) => row.status },
+    ],
+  });
 
   const contractQuote = useMemo(() => {
     if (!contractModalQuoteId) return null;
@@ -316,6 +361,7 @@ export function ClientsQuotesView({
   }
 
   function closeQuoteModal() {
+    if (recordId) setRecordId('');
     setQuoteModalOpen(false);
     setEditingQuote(null);
     setPreselectedQuoteClientId('');
@@ -332,7 +378,7 @@ export function ClientsQuotesView({
     setCEmail('');
     setCNotes('');
     setCStatus('Potencial');
-    setCActor('Sócio');
+
     setClientModalOpen(true);
   }
 
@@ -346,7 +392,7 @@ export function ClientsQuotesView({
     setCEmail(client.email || '');
     setCNotes(client.notes || '');
     setCStatus(client.status);
-    setCActor('Sócio');
+
     setClientModalOpen(true);
   }
 
@@ -403,12 +449,19 @@ export function ClientsQuotesView({
     setStageNextStatus(quote.status === 'Descartado' ? 'Em negociação' : quote.status);
     setStageNextProb(String(quote.probabilityPct ?? ''));
     setStageLossReason(quote.lossReason || '');
-    setStageActor('Sócio');
+
   }
 
   async function handleSaveStageTransition(e: React.FormEvent) {
     e.preventDefault();
     if (!stageModalQuote) return;
+    if (['Enviado', 'Em negociação', 'Ganho'].includes(stageNextStatus)) {
+      const missing = missingQuoteConditions(stageModalQuote);
+      if (missing.length) {
+        showToast({ tone: 'danger', title: 'Falta preencher · ' + missing.join(', ') });
+        return;
+      }
+    }
     if (stageNextStatus === 'Perdido' && !stageLossReason.trim()) return;
     if (stageNextStatus === 'Ganho' && stageModalQuote.totalValue <= 0) {
       showToast({ tone: 'danger', title: 'Edite o orçamento e registre um valor válido antes de marcar como ganho.' });
@@ -519,7 +572,12 @@ export function ClientsQuotesView({
     setTValue('');
     setTStatus('Em preparo');
     setTNotes('');
-    setTActor('Sócio');
+    setTOpeningTime('');
+    setTClosingDate('');
+    setTClosingTime('');
+    setTChecklist({ ...EMPTY_TENDER_CHECKLIST });
+    setTError('');
+
     setTenderModalOpen(true);
   }
 
@@ -528,23 +586,44 @@ export function ClientsQuotesView({
     setTAgency(tender.agency);
     setTObject(tender.objectTitle);
     setTDate(tender.openingDate || '');
-    setTValue(String(tender.estimatedValue || 0));
+    setTValue(tender.estimatedValue?.toString() ?? '');
     setTStatus(tender.status);
     setTNotes(tender.notes || '');
-    setTActor('Sócio');
+    setTOpeningTime(tender.openingTime || '');
+    setTClosingDate(tender.closingDate || '');
+    setTClosingTime(tender.closingTime || '');
+    setTChecklist(tender.qualificationChecklist ?? { ...EMPTY_TENDER_CHECKLIST });
+    setTError('');
+
     setTenderModalOpen(true);
   }
 
   async function handleSaveTender(e: React.FormEvent) {
     e.preventDefault();
-    if (!tAgency.trim() || !tObject.trim() || !tDate || !tValue.trim()) return;
+    if (tSaving) return;
+    const fromPncp = Boolean(editingTender?.pncpNumber);
+    const estimatedValue = tValue.trim() ? Number(tValue) : null;
+    if (!tAgency.trim() || !tObject.trim() || (!fromPncp && (!tDate || estimatedValue === null)) || !validPncpValue(estimatedValue)) {
+      setTError('Confira o órgão, o objeto, a data de abertura e o valor estimado.');
+      return;
+    }
+    if ((tOpeningTime && !tDate) || (tClosingTime && !tClosingDate) ||
+      (tDate && tClosingDate && (tClosingDate < tDate || (tClosingDate === tDate && tOpeningTime && tClosingTime && tClosingTime.padEnd(8, ':00') < tOpeningTime.padEnd(8, ':00'))))) {
+      setTError('Confira as datas e os horários. O prazo final deve ocorrer a partir da abertura.');
+      return;
+    }
+    setTError('');
     setTSaving(true);
     try {
       const payload = {
         agency: clampStr(tAgency, 140),
-        objectTitle: clampStr(tObject, 200),
+        objectTitle: clampStr(tObject, fromPncp ? 5120 : 200),
         openingDate: tDate,
-        estimatedValue: Math.max(0, Number(tValue) || 0),
+        openingTime: tOpeningTime,
+        closingDate: tClosingDate,
+        closingTime: tClosingTime,
+        estimatedValue,
+        qualificationChecklist: tChecklist,
         status: tStatus,
         notes: clampStr(tNotes, 500),
       };
@@ -569,6 +648,8 @@ export function ClientsQuotesView({
         showToast({ tone: 'success', title: 'Edital cadastrado.' });
       }
       setTenderModalOpen(false);
+    } catch {
+      setTError('Não foi possível salvar o edital. Tente novamente.');
     } finally {
       setTSaving(false);
     }
@@ -638,14 +719,7 @@ export function ClientsQuotesView({
       align: 'right',
       numeric: true,
       render: (q) => {
-        const comp = composicaoOrcamento({
-          maoDeObra: q.laborCost || 0,
-          empreita: q.subcontractCost || 0,
-          equipamentos: q.equipmentCost || 0,
-          bdi: q.bdiCost || 0,
-          impostos: q.taxCost || 0,
-          valorTotal: q.totalValue,
-        });
+        const comp = quoteComposition(q);
         const check = avaliarMargemContraMeta(
           comp.margemPct,
           data.settings?.targetMarginPct
@@ -712,6 +786,7 @@ export function ClientsQuotesView({
           >
             {q.status === 'Ganho' ? 'Detalhes' : 'Editar / Versão'}
           </Button>
+          <RecordLifecycleButton uid={uid} record={{ entity: 'quotes', id: q.id, title: q.title }} />
           {!q.projectId && q.status !== 'Perdido' && q.status !== 'Descartado' && (
             <Button size="sm" variant="primary" onClick={() => setConfirmingQuoteId(q.id)}>
               Confirmar orçamento
@@ -801,15 +876,24 @@ export function ClientsQuotesView({
     {
       key: 'object',
       header: 'Objeto',
-      render: (t) => <span className="text-[#5B6472]">{t.objectTitle}</span>,
+      render: (t) => <div className="max-w-xl break-words text-[#5B6472]">
+        <span className="line-clamp-4">{t.objectTitle}</span>
+        {t.pncpNumber && <a href={pncpNoticeLink(t.pncpNumber)} target="_blank" rel="noopener noreferrer"
+          className="font-semibold text-[#1F3A5F] underline" onClick={(event) => event.stopPropagation()}>{t.pncpNumber}</a>}
+      </div>,
     },
     {
       key: 'openingDate',
       header: 'Abertura',
       numeric: true,
       render: (t) => (
-        <span className="tabular-nums">{formatDateBR(t.openingDate)}</span>
+        <span className="tabular-nums">{tenderDeadlineText(t.openingDate, t.openingTime)}</span>
       ),
+    },
+    {
+      key: 'closingDate',
+      header: 'Prazo final',
+      render: (t) => tenderDeadlineText(t.closingDate || '', t.closingTime),
     },
     {
       key: 'estimatedValue',
@@ -825,9 +909,9 @@ export function ClientsQuotesView({
       header: 'Habilitação',
       align: 'right',
       numeric: true,
-      render: () => (
+      render: (t) => (
         <span className="tabular-nums text-[#5B6472]">
-          {tenderReadiness !== null ? `${tenderReadiness}%` : 'Sem dados'}
+          {t.qualificationChecklist ? tenderChecklistReadiness(t.qualificationChecklist) + '%' : 'Sem dados'}
         </span>
       ),
     },
@@ -894,14 +978,15 @@ export function ClientsQuotesView({
       header: 'Ação',
       align: 'right',
       render: (q) => (
-        <div className="flex justify-end">
+        <div className="flex flex-wrap justify-end gap-2">
+          <RecordLifecycleButton uid={uid} record={{ entity: 'quotes', id: q.id, title: q.title }} />
           <Button
             size="sm"
             variant="secondary"
             onClick={() => {
               setReactivateQuote(q);
               setReactivateStatus('Em negociação');
-              setReactivateActor('Sócio');
+
             }}
           >
             Reativar
@@ -1014,6 +1099,12 @@ export function ClientsQuotesView({
         />
       </div>
 
+      {tab === 'Funil' && <ListToolbar label="orçamentos no funil" list={funnel} projects={data.projects} />}
+      {tab === 'Orçamentos' && <ListToolbar label="orçamentos" list={quotes} projects={data.projects} />}
+      {tab === 'Clientes' && !activeClient && <ListToolbar label="clientes" list={clients} projects={data.projects} />}
+      {tab === 'Licitações' && <ListToolbar label="editais" list={tenders} />}
+      {tab === 'Rascunhos descartados' && <ListToolbar label="rascunhos descartados" list={discarded} projects={data.projects} />}
+
       {/* ABA 1: FUNIL */}
       {tab === 'Funil' && (
         <>
@@ -1062,7 +1153,7 @@ export function ClientsQuotesView({
               {/* Quadro Kanban: horizontal scroll no celular, 5 colunas no desktop */}
               <div className="flex md:grid md:grid-cols-5 gap-3 overflow-x-auto pb-2 snap-x">
                 {FUNNEL_COLUMNS.map((colStatus) => {
-                  const colQuotes = data.quotes.filter((q) => q.status === colStatus);
+                  const colQuotes = funnel.rows.filter((q) => q.status === colStatus);
                   return (
                     <div
                       key={colStatus}
@@ -1351,7 +1442,7 @@ export function ClientsQuotesView({
                             onClick={() => {
                               setDiscardQuote(activeQuote);
                               setDiscardReason('');
-                              setDiscardActor('Sócio');
+
                             }}
                           >
                             Descartar e salvar rascunho
@@ -1446,17 +1537,10 @@ export function ClientsQuotesView({
         <Card
           title="Lista de orçamentos"
           subtitle="Composição, margem prevista comparada à meta, versionamento e status"
-          actions={
-            <SegmentedControl
-              items={['Todos', 'Abertos', 'Ganhos', 'Perdidos']}
-              active={quoteListFilter}
-              onChange={setQuoteListFilter}
-            />
-          }
         >
           <DataList
             columns={quoteColumns}
-            rows={filteredQuotes}
+            rows={quotes.rows} sort={quotes.sort}
             keyExtractor={(q) => q.id}
             onRowClick={(q) => openEditQuote(q)}
             emptyTitle="Nenhum orçamento nesta visualização"
@@ -1500,6 +1584,8 @@ export function ClientsQuotesView({
                   >
                     Editar cliente
                   </Button>
+                  <RecordLifecycleButton uid={uid} record={{ entity: 'clients', id: activeClient.id, title: activeClient.name }}
+                    onSaved={() => setSelectedClientId('')} />
                   <Button
                     variant="primary"
                     size="sm"
@@ -1638,6 +1724,7 @@ export function ClientsQuotesView({
                 </Card>
               </div>
 
+              <WhatsAppHistory key={activeClient.id} clientId={activeClient.id} projects={clientProjects} />
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 <Card
                   title="Garantia (1 ano pós-conclusão)"
@@ -1717,7 +1804,7 @@ export function ClientsQuotesView({
                         setRTestimonial(
                           activeClient.testimonialStatus || 'Aguardando conclusão'
                         );
-                        setRActor('Sócio');
+
                       }}
                     >
                       Atualizar
@@ -1750,19 +1837,12 @@ export function ClientsQuotesView({
             <Card
               title="Clientes cadastrados"
               subtitle="Clique em um cliente para ver contato, indicações, orçamentos, obras e garantia"
-              actions={
-                <SegmentedControl
-                  items={['Todos', 'Ativos', 'Potenciais', 'Em garantia']}
-                  active={clientListFilter}
-                  onChange={setClientListFilter}
-                />
-              }
             >
               <DataList
                 columns={clientColumns}
-                rows={filteredClients}
+                rows={clients.rows} sort={clients.sort}
                 keyExtractor={(c) => c.id}
-                onRowClick={(c) => setSelectedClientId(c.id)}
+                onRowClick={(c) => setSelectedClientId(c.id, { push: true })}
                 emptyTitle="Nenhum cliente nesta visualização"
                 emptyDescription="Cadastre seu primeiro cliente informando origem do contato e quem indicou."
                 emptyActionLabel="Novo cliente"
@@ -1777,9 +1857,10 @@ export function ClientsQuotesView({
       {tab === 'Pós-obra' && <PostConstructionView key={postInitialProjectId} uid={uid} data={data} initialProjectId={postInitialProjectId} />}
 
       {tab === 'Licitações' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div className="grid min-w-0 grid-cols-1 lg:grid-cols-3 gap-4">
+          <PncpTenderSearch uid={uid} tenders={data.tenders} />
           <Card
-            className="lg:col-span-2"
+            className="min-w-0 lg:col-span-2"
             title="Editais acompanhados"
             subtitle="Órgão, objeto, abertura, valor estimado e status"
             actions={
@@ -1790,7 +1871,7 @@ export function ClientsQuotesView({
           >
             <DataList
               columns={tenderColumns}
-              rows={data.tenders}
+              rows={tenders.rows} sort={tenders.sort}
               keyExtractor={(t) => t.id}
               onRowClick={(t) => openEditTenderModal(t)}
               emptyTitle="Nenhum edital cadastrado"
@@ -1849,7 +1930,7 @@ export function ClientsQuotesView({
         >
           <DataList
             columns={discardedColumns}
-            rows={discardedQuotes}
+            rows={discarded.rows} sort={discarded.sort}
             keyExtractor={(q) => q.id}
             emptyTitle="Nenhum rascunho descartado"
             emptyDescription="Quando um orçamento for descartado no funil, ele ficará salvo aqui com o motivo registrado."
@@ -1934,7 +2015,7 @@ export function ClientsQuotesView({
             onChange={(e) => setCNotes(e.target.value)}
           />
 
-          <RegisteredBySelect value={cActor} onChange={setCActor} id="client-actor" />
+          <ActingAs />
 
           <div className="flex justify-end gap-2.5 pt-1">
             <Button variant="secondary" onClick={() => setClientModalOpen(false)}>
@@ -1947,12 +2028,30 @@ export function ClientsQuotesView({
         </form>
       </Modal>
 
+      <Modal open={Boolean(linkedDiscardedQuote)} onClose={() => setRecordId('')}
+        title={linkedDiscardedQuote?.title ?? 'Rascunho descartado'}>
+        {linkedDiscardedQuote && <div className="grid gap-3 text-sm">
+          <p>{linkedDiscardedQuote.code} · {linkedDiscardedQuote.clientName}</p>
+          <StatusBadge label="Descartado" />
+          <p>Valor · {formatBRL(linkedDiscardedQuote.totalValue)}</p>
+          <p className="break-words">Motivo · {linkedDiscardedQuote.discardReason || 'Sem dados'}</p>
+          <Button variant="secondary" onClick={() => {
+            setRecordId('');
+            setReactivateQuote(linkedDiscardedQuote);
+            setReactivateStatus('Em negociação');
+
+          }}>Reativar orçamento</Button>
+        </div>}
+      </Modal>
+
       {/* MODAL: ORÇAMENTO (Novo / Editar / Nova versão / Simulador) */}
       <QuoteEditorModal
+        pricingHistory={isQuoteModalOpen && pricingLoadState === 'ready' ? reportProjectHistory(data) : []}
+        pricingLoadState={pricingLoadState}
         open={isQuoteModalOpen}
         onClose={closeQuoteModal}
         uid={uid}
-        editingQuote={editingQuote}
+        editingQuote={linkedEditableQuote ?? editingQuote}
         preselectedClientId={preselectedQuoteClientId}
         clients={data.clients}
         quotesCount={data.quotes.length}
@@ -1962,7 +2061,7 @@ export function ClientsQuotesView({
           setSelectedQuoteId(id);
           showToast({
             tone: 'success',
-            title: editingQuote ? 'Orçamento atualizado.' : 'Orçamento criado.',
+            title: (linkedEditableQuote || editingQuote) ? 'Orçamento atualizado.' : 'Orçamento criado.',
           });
         }}
         onRequestNewClient={openNewClientModal}
@@ -1995,6 +2094,8 @@ export function ClientsQuotesView({
         uid={uid}
         projects={data.projects}
         complianceItems={data.complianceItems}
+        customerMaterials={data.customerMaterials}
+        stages={data.stages}
         installmentsCountByProject={installmentsCountByProject}
         onNavigateToPlanning={onProjectCreated}
         onNavigateToReceivables={onNavigateToReceivables}
@@ -2043,6 +2144,10 @@ export function ClientsQuotesView({
             />
           </div>
 
+          {stageModalQuote && ['Enviado', 'Em negociação', 'Ganho'].includes(stageNextStatus) &&
+            missingQuoteConditions(stageModalQuote).length > 0 && <Note variant="warning" title="Falta preencher no orçamento">
+              <ul className="list-disc pl-5">{missingQuoteConditions(stageModalQuote).map((item) => <li key={item}>{item}</li>)}</ul>
+            </Note>}
           {stageNextStatus === 'Perdido' && (
             <Input
               label="Motivo da perda"
@@ -2059,11 +2164,7 @@ export function ClientsQuotesView({
             </Note>
           )}
 
-          <RegisteredBySelect
-            value={stageActor}
-            onChange={setStageActor}
-            id="stage-transition-actor"
-          />
+          <ActingAs />
 
           <div className="flex justify-end gap-2.5">
             <Button variant="secondary" onClick={() => setStageModalQuote(null)}>
@@ -2090,11 +2191,7 @@ export function ClientsQuotesView({
             onChange={(e) => setDiscardReason(e.target.value)}
             placeholder="Motivo do descarte"
           />
-          <RegisteredBySelect
-            value={discardActor}
-            onChange={setDiscardActor}
-            id="discard-actor"
-          />
+          <ActingAs />
           <div className="flex justify-end gap-2.5">
             <Button variant="secondary" onClick={() => setDiscardQuote(null)}>
               Cancelar
@@ -2127,11 +2224,7 @@ export function ClientsQuotesView({
             <option value="Rascunho">Rascunho</option>
             <option value="Em negociação">Em negociação</option>
           </Select>
-          <RegisteredBySelect
-            value={reactivateActor}
-            onChange={setReactivateActor}
-            id="reactivate-actor"
-          />
+          <ActingAs />
           <div className="flex justify-end gap-2.5">
             <Button variant="secondary" onClick={() => setReactivateQuote(null)}>
               Cancelar
@@ -2157,18 +2250,22 @@ export function ClientsQuotesView({
             onChange={(e) => setTAgency(e.target.value)}
             placeholder="Órgão responsável"
           />
-          <Input
+          <Textarea
             label="Objeto"
             required
+            rows={3}
+            maxLength={editingTender?.pncpNumber ? 5120 : 200}
             value={tObject}
             onChange={(e) => setTObject(e.target.value)}
             placeholder="Objeto do edital"
           />
+          {editingTender?.pncpNumber && <a href={pncpNoticeLink(editingTender.pncpNumber)} target="_blank" rel="noopener noreferrer"
+            className="w-fit font-semibold text-[#1F3A5F] underline">Abrir edital no PNCP</a>}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <Input
               label="Data de abertura"
               type="date"
-              required
+              required={!editingTender?.pncpNumber}
               value={tDate}
               onChange={(e) => setTDate(e.target.value)}
             />
@@ -2176,8 +2273,8 @@ export function ClientsQuotesView({
               label="Valor estimado (R$)"
               type="number"
               min={0}
-              step="0.01"
-              required
+              step="any"
+              required={!editingTender?.pncpNumber}
               value={tValue}
               onChange={(e) => setTValue(e.target.value)}
               className="tabular-nums"
@@ -2194,17 +2291,27 @@ export function ClientsQuotesView({
               <option value="Encerrado">Encerrado</option>
             </Select>
           </div>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Input label="Hora de abertura" type="time" step={1} value={tOpeningTime} onChange={(event) => setTOpeningTime(event.target.value)} />
+            <Input label="Data do prazo final" type="date" min={tDate || undefined} value={tClosingDate} onChange={(event) => setTClosingDate(event.target.value)} />
+            <Input label="Hora limite" type="time" step={1} value={tClosingTime} onChange={(event) => setTClosingTime(event.target.value)} />
+          </div>
+          <fieldset className="grid gap-2 rounded-lg border border-[#E4E1DA] p-3">
+            <legend className="px-1 text-sm font-semibold">Checklist de habilitação · {tenderChecklistReadiness(tChecklist)}%</legend>
+            <p className="text-sm text-[#424D5D]">Confira no edital as exigências de cada categoria.</p>
+            {(Object.keys(TENDER_CHECKLIST_LABELS) as Array<keyof TenderChecklist>).map((key) => <label key={key} className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={tChecklist[key]} onChange={(event) => setTChecklist({ ...tChecklist, [key]: event.target.checked })} />
+              {TENDER_CHECKLIST_LABELS[key]}
+            </label>)}
+          </fieldset>
           <Textarea
             label="Observações"
             rows={2}
             value={tNotes}
             onChange={(e) => setTNotes(e.target.value)}
           />
-          <RegisteredBySelect
-            value={tActor}
-            onChange={setTActor}
-            id="tender-actor"
-          />
+          <ActingAs />
+          {tError && <p role="alert" className="text-sm text-[#B42318]">{tError}</p>}
           <div className="flex justify-end gap-2.5">
             <Button variant="secondary" onClick={() => setTenderModalOpen(false)}>
               Cancelar
@@ -2267,11 +2374,7 @@ export function ClientsQuotesView({
               Recebido · fotos autorizadas
             </option>
           </Select>
-          <RegisteredBySelect
-            value={rActor}
-            onChange={setRActor}
-            id="referral-actor"
-          />
+          <ActingAs />
           <div className="flex justify-end gap-2.5">
             <Button variant="secondary" onClick={() => setReferralModalClient(null)}>
               Cancelar

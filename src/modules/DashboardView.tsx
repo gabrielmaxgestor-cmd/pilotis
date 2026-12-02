@@ -5,7 +5,7 @@ import {
 } from '../domain';
 import type { ModuleKey, PilotisDataState } from '../types/pilotis';
 
-type Navigate = (module: ModuleKey, subTab?: string) => void;
+type Navigate = (module: ModuleKey, subTab?: string, params?: Record<string, string>) => void;
 type Dashboard = ReturnType<typeof calcularPainelDashboard>;
 
 const panel = 'grid min-w-0 content-start gap-4 rounded-xl border border-[#E4E1DA] bg-white p-4 sm:p-5';
@@ -128,8 +128,11 @@ function alertDestination(alert: AlertaDominio) {
   switch (alert.categoria) {
     case 'caixa': return 'Fluxo de caixa';
     case 'tributo': return alert.id.startsWith('tax-debt-') ? 'Dívidas e crédito' : 'A pagar';
+    case 'notaFiscal': return 'A receber';
     case 'certidao': return 'Certidões';
     case 'garantia': return 'Pós-obra';
+    case 'encerramento': return 'Documentos por obra';
+    case 'material': return 'Materiais do cliente';
     case 'treinamento': return 'Segurança e capacitação';
     case 'vencimento':
       if (alert.modulo === 'compliance') return 'Obrigações';
@@ -148,7 +151,7 @@ export function DashboardView({
   onOpenNewQuote: () => void;
   companyEmail?: string | null;
 }) {
-  const { metrics, referenceDate, isEmpty, canConfirmQuote, projection, currentMonthBalance, alerts, work, openQuotes, funnel, coverage }: Dashboard = calcularPainelDashboard(data);
+  const { metrics, receivedWithoutInvoice, referenceDate, isEmpty, canConfirmQuote, projection, currentMonthBalance, alerts, work, openQuotes, funnel, coverage }: Dashboard = calcularPainelDashboard(data);
   const uncovered = coverage.filter((month) => month.status === 'uncovered');
   const uncertain = coverage.filter((month) => month.status === 'unknown');
 
@@ -162,13 +165,15 @@ export function DashboardView({
           <Button className={focus} onClick={onOpenNewQuote}>Novo orçamento</Button>
         </>} />
 
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
         <KpiCard label="Saldo de caixa" value={formatBRL(metrics.saldoRealizadoCaixa)}
           subtext={currentMonthBalance === null ? 'Registre o primeiro lançamento' : 'Previsto para o fim do mês · ' + formatBRL(currentMonthBalance)} />
         <KpiCard label="A receber (30 dias)" value={formatBRL(metrics.aReceber30Dias)}
           subtext={metrics.aReceber30Dias === null ? 'Confirme um orçamento' : metrics.aReceber30Qtd + ' recebível(is) · ' + metrics.aReceberAtrasoQtd + ' em atraso'} />
         <KpiCard label="Resultado do mês" value={formatBRL(metrics.resultadoMes)}
           subtext={metrics.resultadoMes === null ? 'Sem movimento realizado no mês' : 'Receitas e despesas realizadas'} />
+        <KpiCard label="Recebido sem nota" value={formatBRL(receivedWithoutInvoice)}
+          subtext="Recebimentos com emissão pendente" />
         <KpiCard label="Obras ativas" value={metrics.obrasAtivasQtd?.toString()}
           subtext={metrics.obrasAtivasQtd === null ? 'Nenhuma obra cadastrada' : 'Obras contratadas ou em execução'} />
       </div>
@@ -184,7 +189,11 @@ export function DashboardView({
               : <ul className="grid gap-1">
                 {alerts.map((alert) => <li key={alert.id}>
                   <button type="button" className={'flex w-full flex-wrap items-start gap-x-2 gap-y-1 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-[#F6F5F2] ' + focus}
-                    onClick={() => onNavigate(alert.modulo, alertDestination(alert))}>
+                    onClick={() => onNavigate(alert.modulo, alertDestination(alert), alert.categoria === 'caixa' && alert.referenciaId
+                      ? { 'financial.caixaMes': alert.referenciaId } : alert.categoria === 'encerramento'
+                      ? { 'conformidade.documentos.obra': alert.obraId || '' } : alert.obraId
+                      ? { 'planning.obra': alert.obraId, registro: alert.referenciaId ?? '' }
+                      : alert.categoria === 'notaFiscal' ? { registro: alert.referenciaId ?? '' } : undefined)}>
                     <StatusBadge label={alert.nivel} /><span className="min-w-0 flex-1 break-words">{alert.mensagem}</span>
                   </button>
                 </li>)}

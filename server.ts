@@ -1,3 +1,7 @@
+import { createPncpRouter } from './src/server/pncpRoutes.ts';
+import { monitoringRouter, reportIncident } from './src/server/monitoring.ts';
+import { getMessaging } from 'firebase-admin/messaging';
+import { createExternalNoticeRouter } from './src/server/externalNotices.ts';
 import dotenv from 'dotenv';
 import express, { type NextFunction, type Request, type Response, type Router } from 'express';
 import fs from 'fs';
@@ -6,6 +10,14 @@ import { randomUUID } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { GoogleGenAI } from '@google/genai';
 import { deleteApp, getApp, getApps, initializeApp } from 'firebase-admin/app';
+import { getFirestore } from 'firebase-admin/firestore';
+import { getStorage } from 'firebase-admin/storage';
+import { createComplianceAttachmentRouter } from './src/server/complianceAttachmentRoutes.ts';
+import { ComplianceFileError, createComplianceAttachmentStore } from './src/server/complianceAttachmentStore.ts';
+import { createWorkReportRouter, showSharedWorkReport } from './src/server/workReportRoutes.ts';
+import { createWorkReportStore } from './src/server/workReportStore.ts';
+import { REPORT_SOURCE_PHOTO_BYTES } from './src/server/workReportPdf.ts';
+import { createRecordDeletionRouter } from './src/server/recordDeletion.ts';
 import { getAuth, type DecodedIdToken, type UserRecord } from 'firebase-admin/auth';
 import {
   classifyAiQuestionTopics, CONSULTANT_ACTIONS, readAiFacts, renderAiAnswer, suggestedActions, WEEKLY_QUESTION, type AiTurn,
@@ -27,10 +39,10 @@ export const AI_RATE_LIMIT_WINDOW_MS = 60_000;
 
 function loadFirebaseTarget() {
   const raw = fs.readFileSync(path.resolve(__dirname, 'firebase-applet-config.json'), 'utf8');
-  const config = JSON.parse(raw) as { projectId?: string; firestoreDatabaseId?: string };
+  const config = JSON.parse(raw) as { projectId?: string; firestoreDatabaseId?: string; storageBucket?: string };
   const projectId = config.projectId?.trim();
   if (!projectId || projectId === 'remixed-project-id') throw new Error('Projeto Firebase não provisionado.');
-  return { projectId, databaseId: config.firestoreDatabaseId?.trim() || '(default)' };
+  return { projectId, databaseId: config.firestoreDatabaseId?.trim() || '(default)', storageBucket: config.storageBucket?.trim() };
 }
 
 function adminApp() {
@@ -276,9 +288,93 @@ export function createAiChatRouter(options: AiChatRouterOptions = {}): Router {
 export function createApiApp(options: AiChatRouterOptions = {}): express.Express {
   const app = express();
   app.disable('x-powered-by');
-  app.get('/healthz', (_req, res) => { res.setHeader('Cache-Control', 'no-store'); res.json({ status: 'ok' }); });
+  app.get(['/health', '/healthz'], (_req, res) => { res.setHeader('Cache-Control', 'no-store'); res.json({ status: 'ok' }); });
+  app.use('/api/incidents', monitoringRouter());
+  app.post('/api/support/test-error', async (req, res) => {
+    const token = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization ?? '')?.[1];
+    try {
+      const user = token && await (options.verifyIdToken ?? ((value) => getAuth(adminApp()).verifyIdToken(value)))(token);
+      if (!user || user.email_verified !== true || user.email?.toLowerCase() !== getAuthorizedCompanyEmail(options.authorizedCompanyEmail)) {
+        res.sendStatus(401); return;
+      }
+      const code = reportIncident('forced');
+      res.status(500).json({ error: 'Erro de teste registrado. Informe o código ao suporte.', code });
+    } catch { res.sendStatus(401); }
+  });
+  app.use((_req, res, next) => {
+    const json = res.json.bind(res);
+    res.json = (body) => {
+      if (res.statusCode >= 500) {
+        const code = res.locals.incidentCode ?? reportIncident('server');
+        res.locals.incidentCode = code;
+        return json({ error: 'Não foi possível concluir. Código para suporte · ' + code, code });
+      }
+      return json(body);
+    };
+    res.on('finish', () => {
+      if (res.statusCode >= 500 && !res.locals.incidentCode) reportIncident('server');
+    });
+    next();
+  });
   app.use('/api/ai/chat', createAiChatRouter(options));
+  app.use('/api/pncp', createPncpRouter({
+    authorizedEmail: getAuthorizedCompanyEmail(options.authorizedCompanyEmail),
+    verifyToken: options.verifyIdToken ?? ((token) => getAuth(adminApp()).verifyIdToken(token)),
+  }));
+  app.use('/api/records', createRecordDeletionRouter({
+    database: () => getFirestore(adminApp(), loadFirebaseTarget().databaseId),
+    verifyToken: options.verifyIdToken ?? ((token) => getAuth(adminApp()).verifyIdToken(token)),
+    authorizedEmail: getAuthorizedCompanyEmail(options.authorizedCompanyEmail),
+  }));
+  app.use('/api/compliance-attachments', createComplianceAttachmentRouter({
+    authorizedEmail: getAuthorizedCompanyEmail(options.authorizedCompanyEmail),
+    verifyToken: options.verifyIdToken ?? ((token) => getAuth(adminApp()).verifyIdToken(token)),
+    store: () => {
+      const firebase = loadFirebaseTarget();
+      if (!firebase.storageBucket) throw new ComplianceFileError(503, 'Configure o bucket do Firebase Storage.');
+      const admin = adminApp();
+      return createComplianceAttachmentStore(getFirestore(admin, firebase.databaseId), getStorage(admin).bucket(firebase.storageBucket));
+    },
+  }));
+  app.get('/relatorio', showSharedWorkReport);
+  app.use('/api/work-reports', createWorkReportRouter({
+    authorizedEmail: getAuthorizedCompanyEmail(options.authorizedCompanyEmail),
+    verifyToken: options.verifyIdToken ?? ((token) => getAuth(adminApp()).verifyIdToken(token)),
+    store: () => {
+      const firebase = loadFirebaseTarget();
+      const admin = adminApp();
+      return createWorkReportStore(getFirestore(admin, firebase.databaseId), async (object) => {
+        if (!firebase.storageBucket) throw Error('Firebase Storage indisponível.');
+        const file = getStorage(admin).bucket(firebase.storageBucket).file(object);
+        const [metadata] = await file.getMetadata();
+        if (!Number.isFinite(Number(metadata.size)) || Number(metadata.size) > REPORT_SOURCE_PHOTO_BYTES) throw Error('Foto muito grande.');
+        const [content] = await file.download();
+        return content;
+      });
+    },
+  }));
+  app.use('/api/notifications', createExternalNoticeRouter({
+    database: () => getFirestore(adminApp(), loadFirebaseTarget().databaseId),
+    authorizedEmail: getAuthorizedCompanyEmail(options.authorizedCompanyEmail),
+    verifyToken: options.verifyIdToken ?? ((token) => getAuth(adminApp()).verifyIdToken(token)),
+    companyUser: async () => {
+      const user = await getAuth(adminApp()).getUserByEmail(getAuthorizedCompanyEmail(options.authorizedCompanyEmail));
+      return { uid: user.uid, email: user.email, email_verified: user.emailVerified && !user.disabled };
+    },
+    push: (token, notice) => getMessaging(adminApp()).send({
+      token, data: { pilotisNotice: '1', title: notice.title, path: notice.path, key: notice.key },
+      webpush: { headers: { TTL: '3600', Urgency: 'high' } },
+    }),
+    settings: () => ({ secret: process.env.PILOTIS_NOTICE_SECRET, origin: process.env.PILOTIS_PUBLIC_URL,
+      vapidKey: process.env.PILOTIS_FCM_VAPID_KEY }),
+  }));
   app.use('/api', (_req, res) => { res.status(404).json({ error: 'Rota da API indisponível.' }); });
+  app.use((error: unknown, _req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) { next(error); return; }
+    const code = reportIncident('server');
+    res.locals.incidentCode = code;
+    res.status(500).json({ error: 'Não foi possível concluir. Informe o código ao suporte.', code });
+  });
   return app;
 }
 
@@ -331,7 +427,7 @@ if (isDirectExecution) {
   }) : startServer();
   task.catch((err) => {
     if (weekly) console.error('Não foi possível gerar o resumo semanal.', err instanceof Error ? err.name : '');
-    else console.error('Failed to start Pilotis server:', err);
+    else reportIncident('server');
     process.exitCode = 1;
   });
 }

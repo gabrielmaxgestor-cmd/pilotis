@@ -395,8 +395,8 @@ export function LoginView({
             </Button>
 
             <p className="text-xs text-[#5B6472] leading-relaxed">
-              Um único login em nome da empresa, com acesso total a todos os módulos. Todo registro exige o campo{' '}
-              <strong className="text-[#14181F]">Registrado por</strong> (Sócio ou Responsável administrativo) para auditoria.
+              Um único login em nome da empresa, com acesso total a todos os módulos. Após entrar, confirme{' '}
+              <strong className="text-[#14181F]">Quem está usando</strong> para identificar a autoria dos registros.
             </p>
           </form>
         )}

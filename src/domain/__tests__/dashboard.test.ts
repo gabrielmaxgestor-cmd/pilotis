@@ -1,3 +1,6 @@
+import { buildTodayList } from '../today';
+import { weekStartingOn } from '../teamPlanning';
+import type { CompanySettings, Employee, WarrantyCall } from '../../types/pilotis';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { calcularPainelDashboard } from '../dashboard';
@@ -129,4 +132,64 @@ test('atrasos do cronograma e alertas de tributos, certidões e garantia usam se
   for (const [categoria, referenciaId] of [['tributo', 'guia'], ['certidao', 'certidão'], ['garantia', 'chamado']]) {
     assert.ok(panel.alerts.some((alert) => alert.categoria === categoria && alert.referenciaId === referenciaId));
   }
+});
+
+test('Hoje e Dashboard usam o mesmo limite e a mesma janela de caixa', () => {
+  const settings = { cashMinimum: 500, cashWarningMonths: 2 } as CompanySettings;
+  const snapshot = data({
+    settings,
+    transactions: [transaction('recebido'), transaction('conta', {
+      entryKind: 'expense', amount: 750, isForecast: true, status: 'A vencer', dueDate: '2027-01-10',
+    })],
+  });
+  const dashboard = (value: PilotisDataState) => calcularPainelDashboard(value, today).alerts.filter((row) => row.categoria === 'caixa');
+  const todayCash = (value: PilotisDataState) => buildTodayList(value, today).filter((row) => row.category === 'Caixa projetado');
+  assert.deepEqual(todayCash(snapshot).map((item) => item.id), ['caixa-abaixo-minimo-2027-01']);
+  assert.deepEqual(dashboard(snapshot).map((item) => item.id), todayCash(snapshot).map((item) => item.id));
+  assert.match(todayCash(snapshot)[0].title, /jan.*2027/i);
+  for (const revised of [{ cashMinimum: 250 }, { cashWarningMonths: 1 }]) {
+    const updated = { ...snapshot, settings: { ...settings, ...revised } };
+    assert.deepEqual(todayCash(updated), []);
+    assert.deepEqual(dashboard(updated), []);
+  }
+  assert.deepEqual(todayCash(data({ settings })), []);
+});
+
+test('Hoje reúne pendências por urgência e retira itens resolvidos e vencimentos fora de sete dias', () => {
+  const work = project('obra', { startDate: '2026-11-01' });
+  const stage = {
+    ...audit, id: 'etapa', projectId: work.id, name: 'Fundação', status: 'Aguardando material',
+    startWeek: 0, durationWeeks: 1, baselineStartWeek: 0, baselineDurationWeeks: 1, dependsOn: [], progressPct: 0,
+  } as ProjectStage;
+  const employee = { ...audit, id: 'colab', name: 'Colaborador', startDate: '2026-10-01', asoExpiry: today, onboardingStatus: 'Pendente' } as Employee;
+  const warranty = { ...audit, id: 'chamado', projectId: work.id, deadlineDate: '', description: 'Garantia', status: 'Aberto' } as WarrantyCall;
+  const bill = transaction('conta', { entryKind: 'expense', status: 'A vencer', isForecast: true, dueDate: today });
+  const guide = { ...audit, id: 'guia', kind: 'Obrigação', title: 'Guia', dueDate: '2026-11-30', status: 'Pendente' } as ComplianceItem;
+  const certificate = { ...audit, id: 'certidao', kind: 'Certidão', title: 'Certidão', dueDate: '2026-12-02', status: 'Válida' } as ComplianceItem;
+  const base = data({
+    projects: [work], stages: [stage], employees: [employee], warrantyCalls: [warranty],
+    installments: [installment('parcela', '2026-11-24', 1000), installment('fora do prazo', '2026-12-03', 200)],
+    transactions: [bill], complianceItems: [guide, certificate],
+  });
+  const operations = (value: PilotisDataState) => buildTodayList(value, today).filter((row) => row.category !== 'Caixa projetado');
+  const list = operations(base);
+  assert.deepEqual(list.map(({ id }) => id), [
+    'training-onboarding-colab', 'stage-etapa', 'installment-parcela', 'training-aso-colab', 'bill-conta', 'call-chamado',
+    'compliance-guia', 'compliance-certidao', 'unassigned-colab',
+  ]);
+  assert.equal(list.find((item) => item.id === 'unassigned-colab')?.target.params.registro, employee.id);
+  const assignedStage = { ...stage, id: 'nova-etapa', startWeek: 5, status: 'A fazer' as const };
+  assert.deepEqual(operations({
+    ...base,
+    stages: [{ ...stage, status: 'Concluída' }, assignedStage],
+    allocations: [{
+      ...audit, id: 'alocacao', employeeId: employee.id, employeeName: employee.name,
+      projectId: work.id, projectName: work.name, stageId: assignedStage.id, status: 'Obra', weekStart: weekStartingOn(today),
+    }],
+    employees: [{ ...employee, asoExpiry: '2027-06-01', onboardingStatus: 'Concluída' }],
+    warrantyCalls: [{ ...warranty, status: 'Resolvido' }],
+    installments: [{ ...base.installments[0], status: 'Recebida' }],
+    transactions: [{ ...bill, status: 'Pago', isForecast: false }],
+    complianceItems: [{ ...guide, status: 'Em dia' }, { ...certificate, dueDate: '2027-03-30' }],
+  }), []);
 });

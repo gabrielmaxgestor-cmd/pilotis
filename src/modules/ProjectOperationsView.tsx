@@ -1,5 +1,7 @@
+import { useActor } from '../hooks/useActor';
+import { weeksToCalendarDays } from '../domain/customerMaterials';
 import { useState } from 'react';
-import { AlertNote, Modal, ProgressBar, RegisteredBySelect, StatusBadge } from '../components/ui/PilotisUI';
+import { AlertNote, Modal, ProgressBar, ActingAs, StatusBadge } from '../components/ui/PilotisUI';
 import {
   addDaysISO, DEFAULT_WORK_IN_PROGRESS_LIMIT, DELAY_CATEGORIES, formatDateBR, formatPercentBR,
   getProjectSchedule, MAX_WORK_IN_PROGRESS_LIMIT, plannedWeeks, planningTodayISO, resolveTeamWeek,
@@ -7,7 +9,7 @@ import {
 } from '../domain';
 import { createRecord, saveProjectStage, saveWeeklyAllocation, saveWorkInProgressLimit, updateRecord } from '../services/pilotisService';
 import type {
-  ActorRole, PilotisDataState, Project, ProjectRisk, ProjectRiskCategory, ProjectRiskImpact,
+  PilotisDataState, Project, ProjectRisk, ProjectRiskCategory, ProjectRiskImpact,
   ProjectRiskStatus, ProjectStage, StageStatus,
 } from '../types/pilotis';
 
@@ -20,23 +22,21 @@ type Schedule = ReturnType<typeof getProjectSchedule>;
 type ProjectStagesProps = { uid: string; project: Project; stages: ProjectStage[] };
 type OperationProps = ProjectStagesProps & { data: PilotisDataState };
 
-export function ProjectKanban({ uid, project, stages, schedule, data, onEdit }: OperationProps & {
-  schedule: Schedule; onEdit: (stage: ProjectStage) => void;
+export function ProjectKanban({ uid, project, stages, visibleStages = stages, schedule, data, onEdit }: OperationProps & {
+  visibleStages?: ProjectStage[]; schedule: Schedule; onEdit: (stage: ProjectStage) => void;
 }) {
-  const [phase, setPhase] = useState('');
   const [dragging, setDragging] = useState<string | null>(null);
   const [destination, setDestination] = useState<StageStatus | null>(null);
   const [action, setAction] = useState<{ stageId: string; status: StageStatus } | 'limit' | null>(null);
   const [revision, setRevision] = useState<number | undefined>();
   const [limitInput, setLimitInput] = useState('');
-  const [actor, setActor] = useState<ActorRole>('Sócio');
+  const actor = useActor();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState('');
   const limit = project.workInProgressLimit ?? DEFAULT_WORK_IN_PROGRESS_LIMIT;
   const ongoing = stages.filter((stage) => stage.status === 'Em andamento').length;
   const moving = typeof action === 'object' && action ? stages.find((stage) => stage.id === action.stageId) : undefined;
-  const phases = [...new Set(stages.map((stage) => stage.phase))];
   const currentWeek = plannedWeeks(planningTodayISO())[0];
 
   function openMove(stage: ProjectStage, status = stage.status) {
@@ -49,12 +49,6 @@ export function ProjectKanban({ uid, project, stages, schedule, data, onEdit }: 
   return (
     <section className="grid min-w-0 gap-4" aria-label="Kanban da obra">
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <label className="grid gap-1 text-sm font-semibold">Fase
-          <select className={field} value={phase} onChange={(event) => setPhase(event.target.value)}>
-            <option value="">Todas as fases</option>
-            {phases.map((item) => <option key={item}>{item}</option>)}
-          </select>
-        </label>
         <div className="flex flex-wrap items-center gap-3">
           {stages.length > 0 && <span className="text-sm text-[#5B6472]">{ongoing} de {limit} em andamento</span>}
           <button type="button" className={button} onClick={() => {
@@ -66,7 +60,7 @@ export function ProjectKanban({ uid, project, stages, schedule, data, onEdit }: 
       {stages.length === 0 ? <p className={panel}>Sem etapas no quadro.</p> : (
         <div className="grid min-w-0 grid-cols-1 gap-3 md:grid-flow-col md:grid-cols-[repeat(5,minmax(12rem,1fr))] md:overflow-x-auto">
           {WORKFLOW_COLUMNS.map(({ status, label }) => {
-            const cards = stages.filter((stage) => stage.status === status && (!phase || stage.phase === phase));
+            const cards = visibleStages.filter((stage) => stage.status === status);
             return (
               <section key={status} aria-label={label}
                 onDragOver={(event) => { if (dragging) { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; setDestination(status); } }}
@@ -83,7 +77,7 @@ export function ProjectKanban({ uid, project, stages, schedule, data, onEdit }: 
                 {cards.length === 0 && <p className="text-xs text-[#5B6472]">Sem etapas nesta coluna.</p>}
                 {cards.map((stage) => {
                   const detail = schedule.details.get(stage.id);
-                  const deadline = detail && schedule.forecastEndDate ? addDaysISO(project.startDate, Math.ceil(detail.terminoMaisCedo * 7)) : null;
+                  const deadline = detail && schedule.forecastEndDate ? addDaysISO(project.startDate, weeksToCalendarDays(detail.terminoMaisCedo)) : null;
                   const people = data.employees.filter((employee) => {
                     const cell = resolveTeamWeek(employee, currentWeek, data);
                     return cell.allocation?.stageId === stage.id && !cell.vacation && !cell.conflict && cell.started;
@@ -120,7 +114,7 @@ export function ProjectKanban({ uid, project, stages, schedule, data, onEdit }: 
           })}
         </div>
       )}
-      <Modal open={Boolean(action)} onClose={() => { if (!saving) setAction(null); }}
+      <Modal open={Boolean(action)} onClose={() => setAction(null)}
         title={action === 'limit' ? 'Limite de etapas em andamento' : 'Mover etapa'} maxWidth="max-w-lg">
         <form className="grid gap-4" onSubmit={async (event) => {
           event.preventDefault();
@@ -150,7 +144,7 @@ export function ProjectKanban({ uid, project, stages, schedule, data, onEdit }: 
               </select>
             </label>
           )}
-          <RegisteredBySelect id="kanban-actor" value={actor} onChange={setActor} />
+          <ActingAs />
           {error && <p role="alert" className="text-sm text-[#B42318]">{error}</p>}
           {error && moving && <button type="button" className={button} onClick={() => { setAction(null); onEdit(moving); }}>Abrir detalhe da etapa</button>}
           <div className="flex justify-end gap-2">
@@ -170,7 +164,7 @@ export function ProjectResources({ uid, project, stages, data }: OperationProps)
   const [employeeId, setEmployeeId] = useState('');
   const [stageId, setStageId] = useState('');
   const [week, setWeek] = useState(weeks[0]);
-  const [actor, setActor] = useState<ActorRole>('Sócio');
+  const actor = useActor();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState('');
@@ -234,7 +228,7 @@ export function ProjectResources({ uid, project, stages, data }: OperationProps)
           ))}</ul>
         </>
       )}
-      <Modal open={open} onClose={() => { if (!saving) setOpen(false); }} title="Atribuir colaborador a uma etapa" maxWidth="max-w-lg">
+      <Modal open={open} onClose={() => setOpen(false)} title="Atribuir colaborador a uma etapa" maxWidth="max-w-lg">
         <form className="grid gap-3" onSubmit={async (event) => {
           event.preventDefault();
           const employee = data.employees.find((item) => item.id === employeeId);
@@ -259,7 +253,7 @@ export function ProjectResources({ uid, project, stages, data }: OperationProps)
           <label className="grid gap-1 text-sm font-semibold">Segunda-feira da semana
             <input className={field} required type="date" value={week} onChange={(event) => setWeek(event.target.value)} />
           </label>
-          <RegisteredBySelect value={actor} onChange={setActor} id="resource-actor" />
+          <ActingAs />
           {error && <p role="alert" className="text-sm text-[#B42318]">{error}</p>}
           <button className={primary + ' justify-self-end'} type="submit" disabled={saving}>{saving ? 'Salvando...' : 'Salvar atribuição'}</button>
         </form>
@@ -281,7 +275,7 @@ export function ProjectRisks({ uid, project, stages, data, schedule, onEdit, onS
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<ProjectRisk | null>(null);
   const [draft, setDraft] = useState(initialRisk);
-  const [actor, setActor] = useState<ActorRole>('Sócio');
+  const actor = useActor();
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState('');
@@ -342,7 +336,7 @@ export function ProjectRisks({ uid, project, stages, data, schedule, onEdit, onS
         </dl>
         <button type="button" className={button} onClick={onSchedule}>Ver histórico no Cronograma</button>
       </section>
-      <Modal open={open} onClose={() => { if (!saving) setOpen(false); }} title={editing ? 'Editar risco' : 'Registrar risco'} maxWidth="max-w-lg">
+      <Modal open={open} onClose={() => setOpen(false)} title={editing ? 'Editar risco' : 'Registrar risco'} maxWidth="max-w-lg">
         <form className="grid gap-3" onSubmit={async (event) => {
           event.preventDefault();
           const description = draft.description.trim();
@@ -375,7 +369,7 @@ export function ProjectRisks({ uid, project, stages, data, schedule, onEdit, onS
               <select className={field} value={draft.status} onChange={(event) => setDraft({ ...draft, status: event.target.value as ProjectRiskStatus })}>{riskStatuses.map((item) => <option key={item}>{item}</option>)}</select>
             </label>
           </div>
-          <RegisteredBySelect value={actor} onChange={setActor} id="risk-actor" />
+          <ActingAs />
           {error && <p role="alert" className="text-sm text-[#B42318]">{error}</p>}
           <button className={primary + ' justify-self-end'} type="submit" disabled={saving}>{saving ? 'Salvando...' : 'Salvar risco'}</button>
         </form>

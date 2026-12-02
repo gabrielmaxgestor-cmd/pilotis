@@ -1,6 +1,6 @@
 import {
   Component,
-  useEffect,
+  useEffect, useLayoutEffect,
   useId,
   useRef,
   type ButtonHTMLAttributes,
@@ -17,7 +17,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import type { ActorRole } from '../../types/pilotis';
+import { useActorSession } from '../../hooks/useActor';
 
 /* ---------------- Button ---------------- */
 
@@ -787,6 +787,7 @@ export function Modal({
   children,
   footer,
   maxWidth = 'max-w-xl',
+  initialFocusRef,
 }: {
   open: boolean;
   onClose: () => void;
@@ -795,28 +796,49 @@ export function Modal({
   children: ReactNode;
   footer?: ReactNode;
   maxWidth?: string;
+  initialFocusRef?: { readonly current: HTMLElement | null };
 }) {
   const titleId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = dialogRef.current;
     if (!open || !dialog) return;
     const trigger = document.activeElement;
     if (!dialog.open) dialog.showModal();
-    titleRef.current?.focus();
+    (initialFocusRef?.current ?? titleRef.current)?.focus();
     return () => {
       if (dialog.open) dialog.close();
       if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus();
     };
-  }, [open]);
+  }, [open, initialFocusRef]);
 
   if (!open) return null;
 
   return (
     <dialog ref={dialogRef} aria-labelledby={titleId}
-      onCancel={(event) => { event.preventDefault(); onClose(); }}
+      onKeyDown={(event) => {
+        if (event.key !== 'Tab' || (event.target instanceof Element &&
+          event.target.closest('dialog') !== event.currentTarget)) return;
+        const dialog = event.currentTarget;
+        const stops = [...dialog.querySelectorAll<HTMLElement>(
+          'a[href], button, input, select, textarea, summary, [tabindex], [contenteditable="true"]',
+        )].filter((element) => element.tabIndex >= 0 && !element.matches(':disabled, [type="hidden"]') &&
+          element.getClientRects().length > 0 && getComputedStyle(element).visibility === 'visible');
+        const first = stops[0];
+        const last = stops.at(-1);
+        const current = document.activeElement as HTMLElement | null;
+        if (!first || (event.shiftKey ? current === first : current === last) || !current || !stops.includes(current)) {
+          event.preventDefault();
+          (event.shiftKey ? last ?? titleRef.current : first ?? titleRef.current)?.focus();
+        }
+      }}
+      onCancel={(event) => {
+        if (event.target !== event.currentTarget) return;
+        event.preventDefault();
+        onClose();
+      }}
       className="fixed inset-0 m-0 h-full max-h-none w-full max-w-none bg-transparent p-0 backdrop:bg-[#101828]/55">
       <div className="flex min-h-full items-end justify-center md:items-center md:p-4"
         onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
@@ -860,29 +882,14 @@ export function Modal({
   );
 }
 
-/* ---------------- RegisteredBySelect (Legacy / Shared Form Field) ---------------- */
+/* ---------------- ActingAs ---------------- */
 
-export function RegisteredBySelect({
-  value,
-  onChange,
-  id = 'registered-by',
-}: {
-  value: ActorRole;
-  onChange: (val: ActorRole) => void;
-  id?: string;
-}) {
-  return (
-    <Select
-      id={id}
-      label="Registrado por"
-      value={value}
-      onChange={(e) => onChange(e.target.value as ActorRole)}
-      help="Identifica o responsável pelo lançamento no acesso único da empresa."
-    >
-      <option value="Sócio">Sócio</option>
-      <option value="Responsável administrativo">Responsável administrativo</option>
-    </Select>
-  );
+export function ActingAs() {
+  const { actor, requestChange } = useActorSession();
+  return <p className="text-xs text-[#5B6472]">
+    Registrando como: {actor}{' '}
+    <button type="button" onClick={requestChange} className="font-semibold text-[#1F3A5F] underline">Trocar</button>
+  </p>;
 }
 
 /* ---------------- ErrorBoundary ---------------- */
@@ -901,11 +908,18 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     this.state = { hasError: false, message: '' };
   }
 
-  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+  static getDerivedStateFromError(): ErrorBoundaryState {
     return {
       hasError: true,
-      message: error.message || 'Erro inesperado no aplicativo.',
+      message: crypto.randomUUID(),
     };
+  }
+
+  componentDidCatch() {
+    void fetch('/api/incidents', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind: 'render', code: this.state.message }), keepalive: true,
+    }).catch(() => undefined);
   }
 
   render() {
@@ -920,7 +934,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
               Recarregue a página para restaurar a visualização.
             </p>
             <pre className="text-xs bg-[#F0EEE9] p-3 rounded-[8px] overflow-x-auto text-[#B42318]">
-              {this.state.message}
+              Código para suporte · {this.state.message}
             </pre>
             <div className="self-start">
               <Button variant="primary" onClick={() => window.location.reload()}>

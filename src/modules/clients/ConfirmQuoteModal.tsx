@@ -1,298 +1,112 @@
-import { useEffect, useMemo, useState } from 'react';
-import {
-  Button,
-  Input,
-  Modal,
-  Note,
-  RegisteredBySelect,
-  Select,
-  StatusBadge,
-} from '../../components/ui/PilotisUI';
-import {
-  gerarParcelas,
-  validarDadosConfirmacaoOrcamento,
-} from '../../domain/orcamentos';
-import {
-  confirmQuoteAndGenerateProject,
-  type ConfirmQuoteResult,
-} from '../../services/pilotisService';
-import type {
-  ActorRole,
-  Client,
-  ProjectContractKind,
-  Quote,
-} from '../../types/pilotis';
-import { formatBRL, formatDateBR as domainFormatDateBR } from '../../domain';
+import { useActor } from '../../hooks/useActor';
+import { useEffect, useState } from 'react';
+import { Button, Input, Modal, Note, ActingAs, Select } from '../../components/ui/PilotisUI';
+import { gerarParcelas, validarDadosConfirmacaoOrcamento } from '../../domain/orcamentos';
+import { missingQuoteConditions, quoteMargin, suggestedQuoteStart } from '../../domain/quoteWorkflow';
+import { formatBRL, planningTodayISO } from '../../domain';
+import { confirmQuoteAndGenerateProject, type ConfirmQuoteResult } from '../../services/pilotisService';
+import type { Client, ProjectContractKind, Quote } from '../../types/pilotis';
 
-const formatDateBR = (val: string | null | undefined) => domainFormatDateBR(val, '—');
-
-export function ConfirmQuoteModal({
-  open,
-  onClose,
-  quote,
-  clients,
-  uid,
-  onConfirmed,
-}: {
-  open: boolean;
-  onClose: () => void;
-  quote: Quote | null;
-  clients: Client[];
-  uid: string;
+export function ConfirmQuoteModal({ open, onClose, quote, clients, uid, onConfirmed }: {
+  open: boolean; onClose: () => void; quote: Quote | null; clients: Client[]; uid: string;
   onConfirmed: (quoteId: string, result: ConfirmQuoteResult) => void;
 }) {
+  const actor = useActor();
   const [clientId, setClientId] = useState('');
   const [contractKind, setContractKind] = useState<ProjectContractKind>('Principal');
-  const [downPctStr, setDownPctStr] = useState('');
-  const [installmentsStr, setInstallmentsStr] = useState('');
+  const [total, setTotal] = useState('');
+  const [expectedTotal, setExpectedTotal] = useState(0);
+  const [down, setDown] = useState('');
+  const [count, setCount] = useState('');
   const [startDate, setStartDate] = useState('');
-  const [actor, setActor] = useState<ActorRole>('Sócio');
+  const [adjusting, setAdjusting] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [error, setError] = useState('');
 
   useEffect(() => {
     if (!open || !quote) return;
     setClientId(quote.clientId || '');
     setContractKind(quote.type === 'Obra satélite' ? 'Satélite' : 'Principal');
-    setDownPctStr(String(quote.downPaymentPct ?? ''));
-    setInstallmentsStr(String(quote.installmentsCount ?? ''));
-    setStartDate('');
-    setActor('Sócio');
-    setSubmitError(null);
+    setTotal(String(quote.totalValue ?? ''));
+    setExpectedTotal(quote.totalValue);
+    setDown(String(quote.downPaymentPct ?? ''));
+    setCount(String(quote.installmentsCount ?? ''));
+    setStartDate(suggestedQuoteStart(quote, planningTodayISO()));
+    setAdjusting(false);
+    setError('');
   }, [open, quote]);
 
-  const numericTotal = quote?.totalValue ?? 0;
-  const numericDownPct = downPctStr.trim() ? Number(downPctStr.replace(',', '.')) : NaN;
-  const isApproved = quote?.status === 'Ganho';
-  const numericInstallments = Number(installmentsStr);
+  const amount = Number(total);
+  const downPct = down.trim() ? Number(down) : null;
+  const installments = count.trim() ? Number(count) : null;
+  const margin = quote ? quoteMargin({ ...quote, totalValue: amount }) : null;
+  const candidate = quote ? { ...quote, clientId, totalValue: amount, downPaymentPct: downPct,
+    installmentsCount: installments, pricingMarginPct: amount !== expectedTotal ? margin : quote.pricingMarginPct } : {};
+  const pending = missingQuoteConditions(candidate);
+  const validation = validarDadosConfirmacaoOrcamento({ clienteId: clientId, valorTotal: amount,
+    entradaPct: downPct ?? NaN, nParcelas: installments ?? NaN, dataInicio: startDate,
+    status: quote?.status || '', projectId: quote?.projectId });
+  const issues = pending.length ? pending : validation.erros;
+  const approved = quote?.status === 'Ganho';
+  const clientName = clients.find((client) => client.id === clientId)?.name || quote?.clientName || 'Não informado';
+  let payments: ReturnType<typeof gerarParcelas> = [];
+  if (validation.valido) {
+    try { payments = gerarParcelas(amount, downPct!, installments!, startDate).filter((item) => item.numero > 0); }
+    catch { /* Validation below keeps invalid conditions from being submitted. */ }
+  }
+  const monthly = payments[0]?.valor;
+  const last = payments.at(-1)?.valor;
 
-  const validation = useMemo(() => {
-    if (!quote) return { valido: false, erros: ['Selecione um orçamento.'], dataInicioISO: null };
-    return validarDadosConfirmacaoOrcamento({
-      clienteId: clientId,
-      valorTotal: numericTotal,
-      entradaPct: numericDownPct,
-      nParcelas: numericInstallments,
-      dataInicio: startDate,
-      status: quote.status,
-      projectId: quote.projectId,
-    });
-  }, [quote, clientId, numericTotal, numericDownPct, numericInstallments, startDate]);
-
-  const previewParcelas = useMemo(() => {
-    if (!validation.valido || !validation.dataInicioISO) return [];
+  async function confirm(event: React.FormEvent) {
+    event.preventDefault();
+    if (!quote || submitting || issues.length) return;
+    setSubmitting(true); setError('');
     try {
-      return gerarParcelas(
-        numericTotal,
-        numericDownPct,
-        numericInstallments,
-        validation.dataInicioISO
-      ).filter((installment) => installment.valor > 0);
-    } catch {
-      return [];
-    }
-  }, [validation, numericTotal, numericDownPct, numericInstallments]);
-
-  async function handleConfirm(e: React.FormEvent) {
-    e.preventDefault();
-    if (!quote) return;
-
-    if (!validation.valido) {
-      setSubmitError(validation.erros.join(' '));
-      return;
-    }
-
-    setSubmitting(true);
-    setSubmitError(null);
-    try {
-      const result = await confirmQuoteAndGenerateProject({
-        uid,
-        actor,
-        quoteId: quote.id,
-        clientId,
-        totalValue: numericTotal,
-        downPaymentPct: numericDownPct,
-        installmentsCount: numericInstallments,
-        startDate: validation.dataInicioISO || startDate,
-        contractKind,
-      });
+      const result = await confirmQuoteAndGenerateProject({ uid, actor, quoteId: quote.id, clientId,
+        totalValue: amount, expectedTotalValue: expectedTotal, downPaymentPct: downPct!,
+        installmentsCount: installments!, startDate: validation.dataInicioISO!, contractKind });
       onConfirmed(quote.id, result);
       onClose();
-    } catch (err) {
-      setSubmitError(
-        err instanceof Error
-          ? err.message
-          : 'Não foi possível confirmar o orçamento. Nenhum dado foi gravado.'
-      );
-    } finally {
-      setSubmitting(false);
-    }
+    } catch (failure) { setError(failure instanceof Error ? failure.message : 'Não foi possível confirmar. Tente novamente.'); }
+    finally { setSubmitting(false); }
   }
 
-  const downItem = previewParcelas.find((p) => p.numero === 0) || null;
-  const monthlyItems = previewParcelas.filter((p) => p.numero > 0);
-  const firstMonthly = monthlyItems[0]?.valor ?? 0;
-  const lastMonthly = monthlyItems[monthlyItems.length - 1]?.valor ?? 0;
-
-  return (
-    <Modal
-      open={open}
-      onClose={() => { if (!submitting) onClose(); }}
-      title={quote ? `Confirmar orçamento · ${quote.code}` : 'Confirmar orçamento'}
-      subtitle="Transação atômica: cria a obra, gera parcelas em /parcelas, contrato em PDF, checklist e envia ao Planejamento"
-      maxWidth="max-w-3xl"
-    >
-      {!quote ? null : (
-        <form onSubmit={handleConfirm} className="flex flex-col gap-4">
-          {submitError && (
-            <Note variant="danger" title="Confirmação não concluída — nada foi gravado">
-              {submitError}
-            </Note>
-          )}
-
-          {quote.status === 'Ganho' && !quote.projectId && (
-            <Note variant="warning" title="Orçamento aprovado com valor congelado">
-              O valor fechado de {formatBRL(quote.totalValue)}, o cliente e as condições de pagamento já aprovadas ficam congelados.
-            </Note>
-          )}
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <Select
-              label="Cliente"
-              required
-              disabled={isApproved}
-              value={clientId}
-              onChange={(e) => setClientId(e.target.value)}
-            >
-              <option value="">Selecione o cliente</option>
-              {clients.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name} ({c.status})
-                </option>
-              ))}
-            </Select>
-
-            <Select
-              label="Tipo de Obra / Contrato"
-              required
-              value={contractKind}
-              onChange={(e) => setContractKind(e.target.value as ProjectContractKind)}
-              help="Obra principal de construção/reforma ou obra satélite vinculada."
-            >
-              <option value="Principal">Obra Principal</option>
-              <option value="Satélite">Obra Satélite</option>
-            </Select>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3.5">
-            <Input
-              label="Valor fechado (R$)"
-              type="number"
-              min={0.01}
-              step="0.01"
-              required
-              readOnly
-              value={quote.totalValue}
-              className="tabular-nums"
-            />
-            <Input
-              label="Entrada (%)"
-              type="number"
-              min={0}
-              max={100}
-              step="0.01"
-              required
-              disabled={isApproved && quote.downPaymentPct != null}
-              value={downPctStr}
-              onChange={(e) => setDownPctStr(e.target.value)}
-              className="tabular-nums"
-            />
-            <Input
-              label="Parcelas (1 a 36)"
-              type="number"
-              min={1}
-              max={36}
-              step={1}
-              required
-              disabled={isApproved && quote.installmentsCount != null}
-              value={installmentsStr}
-              onChange={(e) => setInstallmentsStr(e.target.value)}
-              className="tabular-nums"
-            />
-            <Input
-              label="Data de início"
-              type="date"
-              required
-              value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
-            />
-          </div>
-
-          {previewParcelas.length > 0 && (
-            <div className="bg-[#F6F5F2] border border-[#E4E1DA] rounded-[12px] p-4 flex flex-col gap-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <strong className="text-xs font-bold text-[#14181F]">
-                  Prévia das parcelas a gravar em /parcelas ({previewParcelas.length} lançamento(s))
-                </strong>
-                <StatusBadge label={`Obra ${contractKind} · Contratada`} />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
-                <div className="bg-white border border-[#E4E1DA] rounded-[8px] px-3 py-2">
-                  <span className="block text-[#5B6472]">Entrada ({numericDownPct}%)</span>
-                  <strong className="text-sm text-[#14181F] tabular-nums">
-                    {downItem ? `${formatBRL(downItem.valor)} · ${downItem.vencimentoBR}` : 'Sem entrada'}
-                  </strong>
-                </div>
-                <div className="bg-white border border-[#E4E1DA] rounded-[8px] px-3 py-2">
-                  <span className="block text-[#5B6472]">Parcelas ({monthlyItems.length}x)</span>
-                  <strong className="text-sm text-[#14181F] tabular-nums">
-                    {formatBRL(firstMonthly)}
-                    {lastMonthly !== firstMonthly ? ` (última ${formatBRL(lastMonthly)})` : ''}
-                  </strong>
-                </div>
-                <div className="bg-white border border-[#E4E1DA] rounded-[8px] px-3 py-2">
-                  <span className="block text-[#5B6472]">1ª e última parcela</span>
-                  <strong className="text-sm text-[#14181F] tabular-nums">
-                    {monthlyItems[0]?.vencimentoBR || '—'} →{' '}
-                    {monthlyItems[monthlyItems.length - 1]?.vencimentoBR || '—'}
-                  </strong>
-                </div>
-              </div>
-            </div>
-          )}
-
-          <div className="bg-white border border-[#E4E1DA] rounded-[12px] p-4 flex flex-col gap-1.5 text-xs text-[#5B6472]">
-            <strong className="text-xs font-bold text-[#14181F] mb-0.5">
-              Ao confirmar, em uma única transação atômica, o sistema:
-            </strong>
-            <span>1. Cria a Obra/Contrato ({contractKind}) com status “Contratada” e congela o orçamento como “Ganho”;</span>
-            <span>2. Gera {previewParcelas.length} parcela(s) (entrada + saldo) em /parcelas (lançamento no Financeiro ao receber), iniciando em {startDate ? formatDateBR(startDate) : '—'};</span>
-            <span>3. Gera o contrato em PDF e abre o checklist obrigatório (Contrato assinado, ART/RRT, Matrícula CNO);</span>
-            <span>4. Envia a obra ao Planejamento como “Aguardando modelo de cronograma”;</span>
-            <span>5. Grava o registro completo na trilha de auditoria. Se qualquer passo falhar, nada é gravado.</span>
-          </div>
-
-          <RegisteredBySelect
-            value={actor}
-            onChange={setActor}
-            id="confirm-quote-actor"
-          />
-
-          <div className="flex justify-end gap-2.5 pt-1">
-            <Button variant="secondary" onClick={onClose} disabled={submitting}>
-              Cancelar
-            </Button>
-            <Button
-              type="submit"
-              variant="primary"
-              disabled={submitting || !validation.valido}
-            >
-              {submitting ? 'Confirmando transação...' : 'Confirmar orçamento'}
-            </Button>
-          </div>
-        </form>
-      )}
-    </Modal>
-  );
+  return <Modal open={open} onClose={onClose} title={quote ? 'Confirmar orçamento · ' + quote.code : 'Confirmar orçamento'} maxWidth="max-w-2xl">
+    {quote && <form noValidate onSubmit={confirm} className="grid gap-4">
+      <dl className="grid grid-cols-2 gap-3 rounded-lg bg-[#F6F5F2] p-4 text-sm">
+        <div><dt className="text-[#5B6472]">Cliente</dt><dd className="font-semibold">{clientName}</dd></div>
+        <div><dt className="text-[#5B6472]">Valor</dt><dd className="font-semibold">{formatBRL(amount)}</dd></div>
+        <div><dt className="text-[#5B6472]">Entrada</dt><dd>{downPct == null ? 'Não informada' : downPct + '% · ' + formatBRL(amount * downPct / 100)}</dd></div>
+        <div><dt className="text-[#5B6472]">Parcelas</dt><dd>{installments || 'Não informadas'}</dd></div>
+        <div><dt className="text-[#5B6472]">Parcela mensal</dt><dd>{monthly == null ? 'Sem dados' : formatBRL(monthly)}{last !== monthly && last != null ? ' (última ' + formatBRL(last) + ')' : ''}</dd></div>
+        <div><dt className="text-[#5B6472]">Margem</dt><dd>{margin == null ? 'Não informada' : margin.toFixed(2).replace('.', ',') + '%'}</dd></div>
+      </dl>
+      <Input label="Data de início" type="date" required value={startDate} onChange={(event) => setStartDate(event.target.value)} />
+      <button type="button" className="justify-self-start text-sm font-semibold text-[#1F3A5F] underline"
+        aria-expanded={adjusting} onClick={() => setAdjusting((value) => !value)}>Ajustar condições</button>
+      {adjusting && <fieldset className="grid gap-3 rounded-lg border border-[#E4E1DA] p-3 sm:grid-cols-2">
+        <legend className="px-1 text-sm font-semibold">Condições do orçamento</legend>
+        {approved && <p className="text-sm sm:col-span-2">As condições aprovadas estão congeladas.</p>}
+        <Select label="Cliente" value={clientId} disabled={approved} onChange={(event) => setClientId(event.target.value)}>
+          <option value="">Selecione</option>{clients.map((client) => <option key={client.id} value={client.id}>{client.name}</option>)}
+        </Select>
+        <Select label="Tipo de Obra / Contrato" value={contractKind} onChange={(event) => setContractKind(event.target.value as ProjectContractKind)}>
+          <option value="Principal">Obra Principal</option><option value="Satélite">Obra Satélite</option>
+        </Select>
+        <Input label="Valor fechado (R$)" type="number" min={0.01} step="0.01" disabled={approved} value={total} onChange={(event) => setTotal(event.target.value)} />
+        <Input label="Entrada (%)" type="number" min={0} max={100} step="0.01" disabled={approved && quote.downPaymentPct != null} value={down} onChange={(event) => setDown(event.target.value)} />
+        <Input label="Parcelas (1 a 36)" type="number" min={1} max={36} disabled={approved && quote.installmentsCount != null} value={count} onChange={(event) => setCount(event.target.value)} />
+      </fieldset>}
+      {issues.length > 0 && <Note variant="warning" title="Falta completar o orçamento">
+        <ul className="list-disc pl-5">{issues.map((item) => <li key={item}>{item}</li>)}</ul>
+        <p className="mt-2">Os custos e a margem podem ser completados no editor do orçamento.</p>
+      </Note>}
+      {error && <p role="alert" className="text-sm text-[#B42318]">{error}</p>}
+      <ActingAs />
+      <div className="flex justify-end gap-2">
+        <Button variant="secondary" disabled={submitting} onClick={onClose}>Cancelar</Button>
+        <Button type="submit" disabled={submitting || issues.length > 0}>{submitting ? 'Confirmando…' : 'Confirmar'}</Button>
+      </div>
+    </form>}
+  </Modal>;
 }

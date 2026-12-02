@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { SortHeading, type ColumnSort } from './ListFilters';
 import { EmptyState } from './PilotisUI';
 
 export interface DataListColumn<T> {
@@ -21,6 +22,8 @@ export interface DataListProps<T> {
   emptyActionLabel?: string;
   onEmptyAction?: () => void;
   caption?: string;
+  keyboardScroll?: boolean;
+  sort?: ColumnSort;
 }
 
 export function DataList<T>({
@@ -34,6 +37,8 @@ export function DataList<T>({
   emptyActionLabel,
   onEmptyAction,
   caption,
+  keyboardScroll = false,
+  sort,
 }: DataListProps<T>) {
   if (rows.length === 0) {
     return (
@@ -50,21 +55,20 @@ export function DataList<T>({
     <div>
       {/* Desktop table */}
       <div className="hidden md:block bg-white border border-[#E4E1DA] rounded-[12px] overflow-hidden">
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto focus-visible:outline-offset-[-2px]" tabIndex={keyboardScroll ? 0 : undefined}
+          role={keyboardScroll && caption ? 'region' : undefined} aria-label={keyboardScroll ? caption : undefined}>
           <table className="w-full border-collapse text-left">
             {caption && <caption className="sr-only">{caption}</caption>}
             <thead>
               <tr className="bg-[#F0EEE9] border-b border-[#E4E1DA]">
                 {columns.map((col) => (
-                  <th
+                  <SortHeading
                     key={col.key}
-                    scope="col"
+                    column={col.key} label={col.header} sort={sort}
                     className={`px-4 py-3 text-xs font-semibold text-[#5B6472] whitespace-nowrap ${
                       col.align === 'right' ? 'text-right' : 'text-left'
                     }`}
-                  >
-                    {col.header}
-                  </th>
+                  />
                 ))}
               </tr>
             </thead>

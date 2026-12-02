@@ -1,3 +1,7 @@
+import { useActor } from '../../hooks/useActor';
+import { ComplianceAttachmentsDialog } from '../../components/ui/ComplianceAttachmentsDialog';
+import { PurchasingScheduleButton } from '../../components/ui/PurchasingScheduleButton';
+import { getProjectSchedule, planningTodayISO } from '../../domain/pilotisAdapters';
 import { useEffect, useMemo, useState } from 'react';
 import { CompanyPdfHeader } from '../../components/ui/CompanyPdfHeader';
 import {
@@ -5,17 +9,18 @@ import {
   Input,
   Modal,
   Note,
-  RegisteredBySelect,
+  ActingAs,
   Select,
   StatusBadge,
 } from '../../components/ui/PilotisUI';
 import { simularPagamentoOrcamento } from '../../domain/orcamentos';
-import { updateRecord } from '../../services/pilotisService';
+import { saveContractSignature, updateRecord } from '../../services/pilotisService';
 import type {
-  ActorRole,
   CompanySettings,
   ComplianceItem,
   ContractSignStatus,
+  CustomerMaterial,
+  ProjectStage,
   Project,
   Quote,
 } from '../../types/pilotis';
@@ -46,6 +51,8 @@ export function ContractModal({
   uid,
   projects = [],
   complianceItems = [],
+  customerMaterials = [],
+  stages = [],
   installmentsCountByProject,
   onNavigateToPlanning,
   onNavigateToReceivables,
@@ -59,21 +66,24 @@ export function ContractModal({
   uid: string;
   projects?: Project[];
   complianceItems?: ComplianceItem[];
+  customerMaterials?: CustomerMaterial[];
+  stages?: ProjectStage[];
   installmentsCountByProject?: Map<string, number>;
   onNavigateToPlanning?: (projectId: string) => void;
   onNavigateToReceivables?: () => void;
 }) {
   const [signStatus, setSignStatus] = useState<ContractSignStatus>('Aguardando assinatura');
   const [signedAt, setSignedAt] = useState('');
-  const [signActor, setSignActor] = useState<ActorRole>('Sócio');
+  const signActor = useActor();
   const [savingSign, setSavingSign] = useState(false);
   const [togglingDocId, setTogglingDocId] = useState<string | null>(null);
+  const [attachmentItem, setAttachmentItem] = useState<ComplianceItem | null>(null);
 
   // Addendum form
   const [addendumModalOpen, setAddendumModalOpen] = useState(false);
   const [addendumDesc, setAddendumDesc] = useState('');
   const [addendumAmount, setAddendumAmount] = useState('');
-  const [addendumActor, setAddendumActor] = useState<ActorRole>('Sócio');
+  const addendumActor = useActor();
   const [savingAddendum, setSavingAddendum] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 
@@ -117,6 +127,9 @@ export function ContractModal({
     );
   }, [quote, projects]);
 
+  const purchaseRows = open && linkedProject && customerMaterials.some((item) => item.projectId === linkedProject.id)
+    ? getProjectSchedule(linkedProject, stages.filter((stage) => stage.projectId === linkedProject.id),
+      planningTodayISO(), customerMaterials).materials.rows : [];
   const projectChecklist = useMemo(() => {
     if (!linkedProject) return [];
     return complianceItems.filter(
@@ -160,28 +173,7 @@ export function ContractModal({
     try {
       const isSigned =
         signStatus === 'Assinado pelo cliente' || signStatus === 'Assinado pelas partes';
-      const resolvedSignedDate = isSigned ? signedAt || todayISO() : '';
-      await updateRecord(
-        'quotes',
-        quote.id,
-        uid,
-        signActor,
-        {
-          contractSignStatus: signStatus,
-          contractSignedAt: resolvedSignedDate,
-        },
-        `Status do contrato ${quote.code}: ${signStatus}`
-      );
-      if (linkedProject) {
-        await updateRecord(
-          'projects',
-          linkedProject.id,
-          uid,
-          signActor,
-          { contractSigned: isSigned },
-          `Contrato da obra ${linkedProject.name}: ${signStatus}`
-        );
-      }
+      await saveContractSignature(uid, signActor, quote.id, signStatus, isSigned ? signedAt || todayISO() : '');
       setFeedback(`Status de assinatura salvo: ${signStatus}.`);
     } finally {
       setSavingSign(false);
@@ -486,6 +478,9 @@ export function ContractModal({
                               </div>
                               <div className="flex items-center gap-1.5 shrink-0">
                                 <StatusBadge label={docItem.status} />
+                                {docItem.attachmentId && <button type="button"
+                                  className="rounded-md border border-[#E4E1DA] bg-white px-2 py-1 text-[11px] font-semibold text-[#1F3A5F]"
+                                  onClick={() => setAttachmentItem(docItem)} aria-label={'Anexos de ' + docItem.title}>Anexos</button>}
                                 <button
                                   type="button"
                                   disabled={togglingDocId === docItem.id}
@@ -527,6 +522,9 @@ export function ContractModal({
                     Imprimir / Salvar PDF
                   </Button>
 
+                  {linkedProject && purchaseRows.length > 0 && <PurchasingScheduleButton rows={purchaseRows}
+                    projectId={linkedProject.id} projectName={linkedProject.name} companyName={settings?.companyName} contractCode={quote.code} />}
+
                   <form onSubmit={handleSaveSignStatus} className="flex flex-col gap-3 pt-2 border-t border-[#F0EEE9]">
                     <Select
                       label="Status da assinatura"
@@ -548,11 +546,7 @@ export function ContractModal({
                         onChange={(e) => setSignedAt(e.target.value)}
                       />
                     )}
-                    <RegisteredBySelect
-                      value={signActor}
-                      onChange={setSignActor}
-                      id="contract-sign-actor"
-                    />
+                    <ActingAs />
                     <Button type="submit" variant="secondary" fullWidth disabled={savingSign}>
                       {savingSign ? 'Salvando...' : 'Atualizar status de assinatura'}
                     </Button>
@@ -608,11 +602,7 @@ export function ContractModal({
             onChange={(e) => setAddendumAmount(e.target.value)}
             className="tabular-nums"
           />
-          <RegisteredBySelect
-            value={addendumActor}
-            onChange={setAddendumActor}
-            id="addendum-actor"
-          />
+          <ActingAs />
           <div className="flex justify-end gap-2.5">
             <Button variant="secondary" onClick={() => setAddendumModalOpen(false)}>
               Cancelar
@@ -622,7 +612,9 @@ export function ContractModal({
             </Button>
           </div>
         </form>
-      </Modal>
+        {open && attachmentItem && <ComplianceAttachmentsDialog key={attachmentItem.id} item={attachmentItem}
+        onClose={() => setAttachmentItem(null)} />}
+    </Modal>
     </>
   );
 }

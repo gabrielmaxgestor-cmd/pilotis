@@ -1,3 +1,9 @@
+import { useActor } from '../hooks/useActor';
+import type { GettingStartedStep } from '../domain/gettingStarted';
+import { cashWarningPolicy, MAX_CASH_MINIMUM, MAX_CASH_WARNING_MONTHS, validCashMinimum, validCashWarningMonths } from '../domain/cashWarnings';
+import { NoticeSettings } from './NoticeSettings';
+import { invoiceAlertDays, safeInvoiceUrl } from '../domain/receiptInvoices';
+import { whatsappTemplates, WHATSAPP_MODELS, WHATSAPP_MODEL_KEYS, WHATSAPP_TEMPLATE_LIMIT } from '../domain/whatsapp';
 import { useEffect, useMemo, useState } from 'react';
 import {
   EmailAuthProvider,
@@ -21,7 +27,7 @@ import {
   Card,
   Modal,
   PageHeader,
-  RegisteredBySelect,
+  ActingAs,
   ScrollableChips,
   Select,
   StatusBadge,
@@ -34,7 +40,6 @@ import {
   upsertCompanySettings,
 } from '../services/pilotisService';
 import type {
-  ActorRole,
   AuditLog,
   CompanySettings,
   FinancialTransaction,
@@ -65,6 +70,10 @@ import {
 
 const SETTINGS_TABS = [
   'Dados da empresa',
+  'WhatsApp',
+  'Notas fiscais',
+  'Avisos externos',
+  'Caixa mínimo',
   'Encargos e meta',
   'Importar dados',
   'Segurança e auditoria',
@@ -82,16 +91,42 @@ export function SettingsView({
   data,
   companyEmail,
   initialTab,
+  guidedStep,
+  onGuidedSave,
+  onGuidedBusy,
+  onOpenGettingStarted,
 }: {
   uid: string;
   data: PilotisDataState;
   companyEmail?: string | null;
   initialTab?: string;
+  guidedStep?: GettingStartedStep;
+  onGuidedSave?: () => void;
+  onGuidedBusy?: (busy: boolean) => void;
+  onOpenGettingStarted?: () => void;
 }) {
   const [tab, setTab] = useState(
-    initialTab && SETTINGS_TABS.includes(initialTab) ? initialTab : 'Dados da empresa'
+    initialTab && (guidedStep || SETTINGS_TABS.includes(initialTab)) ? initialTab : 'Dados da empresa'
   );
   const [saving, setSaving] = useState(false);
+  const { minimum, monthsAhead } = cashWarningPolicy(data.settings);
+  const [cashMinimum, setCashMinimum] = useState(String(minimum));
+  const [cashWarningMonths, setCashWarningMonths] = useState(String(monthsAhead));
+  const cashActor = useActor();
+  useEffect(() => {
+    setCashMinimum(String(minimum));
+    setCashWarningMonths(String(monthsAhead));
+  }, [minimum, monthsAhead]);
+  const [issuerUrl, setIssuerUrl] = useState(data.settings?.invoiceIssuerUrl ?? '');
+  const [invoiceDays, setInvoiceDays] = useState(String(invoiceAlertDays(data.settings)));
+  const invoiceActor = useActor();
+  const configuredIssuer = data.settings?.invoiceIssuerUrl ?? '';
+  const configuredInvoiceDays = invoiceAlertDays(data.settings);
+  useEffect(() => { setIssuerUrl(configuredIssuer); setInvoiceDays(String(configuredInvoiceDays)); }, [configuredIssuer, configuredInvoiceDays]);
+  const savedWhatsApp = data.settings?.whatsappTemplates;
+  const [messages, setMessages] = useState(() => whatsappTemplates(savedWhatsApp));
+  const messageActor = useActor();
+  useEffect(() => setMessages(whatsappTemplates(savedWhatsApp)), [savedWhatsApp]);
   const [feedback, setFeedback] = useState<{
     tone: 'ok' | 'bad' | 'info' | 'warn';
     title: string;
@@ -106,11 +141,11 @@ export function SettingsView({
 
   // Company identity & branding form
   const [companyName, setCompanyName] = useState(
-    data.settings?.companyName || 'Pilotis Soluções Construtivas'
+    data.settings?.companyName || (guidedStep ? '' : 'Pilotis Soluções Construtivas')
   );
   const [cnpj, setCnpj] = useState(data.settings?.cnpj || '');
   const [fiscalAddress, setFiscalAddress] = useState(data.settings?.fiscalAddress || '');
-  const [city, setCity] = useState(data.settings?.city || 'Valença · RJ');
+  const [city, setCity] = useState(data.settings?.city || (guidedStep ? '' : 'Valença · RJ'));
   const [email, setEmail] = useState(data.settings?.email || companyEmail || '');
   const [phone, setPhone] = useState(data.settings?.phone || '');
   const [accentColor, setAccentColor] = useState(
@@ -120,7 +155,7 @@ export function SettingsView({
   const [pdfShowLogo, setPdfShowLogo] = useState(data.settings?.pdfShowLogo ?? true);
   const [popPdfHeader, setPopPdfHeader] = useState(data.settings?.popPdfHeader ?? '');
   const [popPdfFooter, setPopPdfFooter] = useState(data.settings?.popPdfFooter ?? '');
-  const [companyActor, setCompanyActor] = useState<ActorRole>('Sócio');
+  const companyActor = useActor();
 
   // Tax parameters & margin target form
   const [inssRate, setInssRate] = useState(
@@ -140,16 +175,16 @@ export function SettingsView({
   );
   const [taxSource, setTaxSource] = useState(data.settings?.taxParamsSource || '');
   const [targetMarginPct, setTargetMarginPct] = useState(
-    data.settings?.targetMarginPct ? String(data.settings.targetMarginPct) : ''
+    data.settings?.targetMarginPct !== undefined ? String(data.settings.targetMarginPct) : ''
   );
-  const [paramsActor, setParamsActor] = useState<ActorRole>('Sócio');
+  const paramsActor = useActor();
 
   useEffect(() => {
     if (data.settings) {
       setCompanyName(data.settings.companyName || 'Pilotis Soluções Construtivas');
       setCnpj(data.settings.cnpj || '');
       setFiscalAddress(data.settings.fiscalAddress || '');
-      setCity(data.settings.city || 'Valença · RJ');
+      setCity(data.settings.city || (guidedStep ? '' : 'Valença · RJ'));
       setEmail(data.settings.email || companyEmail || '');
       setPhone(data.settings.phone || '');
       setAccentColor(normalizeHexColor(data.settings.accentColor, '#9A6212'));
@@ -167,7 +202,7 @@ export function SettingsView({
       setTaxEffectiveDate(data.settings.taxParamsEffectiveDate || '');
       setTaxSource(data.settings.taxParamsSource || '');
       setTargetMarginPct(
-        data.settings.targetMarginPct ? String(data.settings.targetMarginPct) : ''
+        data.settings.targetMarginPct !== undefined ? String(data.settings.targetMarginPct) : ''
       );
     }
   }, [data.settings, companyEmail]);
@@ -186,7 +221,7 @@ export function SettingsView({
   });
   const [previewRows, setPreviewRows] = useState<ImportPreviewRow[]>([]);
   const [skippedRowsCount, setSkippedRowsCount] = useState(0);
-  const [importActor, setImportActor] = useState<ActorRole>('Responsável administrativo');
+  const importActor = useActor();
   const [importError, setImportError] = useState<string | null>(null);
 
   // Password change modal state
@@ -194,9 +229,10 @@ export function SettingsView({
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
-  const [passwordActor, setPasswordActor] = useState<ActorRole>('Sócio');
+  const passwordActor = useActor();
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [passwordBusy, setPasswordBusy] = useState(false);
+  useEffect(() => { onGuidedBusy?.(saving || passwordBusy); return () => onGuidedBusy?.(false); }, [saving, passwordBusy, onGuidedBusy]);
 
   const previewSettings: CompanySettings = useMemo(
     () => ({
@@ -300,6 +336,7 @@ export function SettingsView({
         title: 'Dados da empresa salvos',
         text: 'Nome, logo e cor de destaque atualizados para contratos, POPs e relatórios em PDF.',
       });
+      onGuidedSave?.();
     } finally {
       setSaving(false);
     }
@@ -307,6 +344,10 @@ export function SettingsView({
 
   async function handleSaveParameters(e: React.FormEvent) {
     e.preventDefault();
+    if (guidedStep === 'charges' && (![inssRate, fgtsRate, vacationRate, thirteenthRate].every((value) => value.trim() && Number.isFinite(Number(value))) || !/^\d{4}-\d{2}-\d{2}$/.test(taxEffectiveDate))) {
+      setFeedback({ tone: 'bad', title: 'Informe os parâmetros', text: 'Preencha as quatro alíquotas (inclusive zero, quando aplicável) e a data de vigência, ou pule por enquanto.' });
+      return;
+    }
     const parsedInss = Number(inssRate) || 0;
     const parsedFgts = Number(fgtsRate) || 0;
     const parsedVac = Number(vacationRate) || 0;
@@ -332,12 +373,12 @@ export function SettingsView({
     setSaving(true);
     try {
       await upsertCompanySettings(uid, paramsActor, data.settings, {
-        companyName: clampStr(companyName || 'Pilotis Soluções Construtivas', 120),
+        ...(!guidedStep ? { companyName: clampStr(companyName || 'Pilotis Soluções Construtivas', 120) } : {}),
         inssRate: parsedInss,
         fgtsRate: parsedFgts,
         vacationRate: parsedVac,
         thirteenthRate: parsed13,
-        targetMarginPct: parsedMargin,
+        ...(!guidedStep ? { targetMarginPct: parsedMargin } : {}),
         taxParamsEffectiveDate: clampStr(taxEffectiveDate, 20),
         taxParamsSource: clampStr(taxSource, 120),
       });
@@ -346,6 +387,7 @@ export function SettingsView({
         title: 'Parâmetros de encargos e meta salvos',
         text: 'Alterações gravadas com histórico de antes/depois na trilha de auditoria.',
       });
+      onGuidedSave?.();
     } finally {
       setSaving(false);
     }
@@ -461,6 +503,7 @@ export function SettingsView({
       });
 
       await importTransactionsBatch(uid, importActor, payloadRows, 'planilha');
+      onGuidedSave?.();
       setFeedback({
         tone: 'ok',
         title: 'Importação confirmada e salva',
@@ -607,11 +650,12 @@ export function SettingsView({
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader
+      {!guidedStep && <PageHeader
         title="Configurações"
         subtitle="Identidade da empresa, encargos, importação de planilhas, segurança e backup"
         companyEmail={companyEmail}
-      />
+      />}
+      {!guidedStep && onOpenGettingStarted && <Button type="button" variant="secondary" onClick={onOpenGettingStarted} className="self-start">Abrir assistente de primeiros passos</Button>}
 
       {feedback && (
         <AlertNote tone={feedback.tone} title={feedback.title}>
@@ -620,7 +664,7 @@ export function SettingsView({
       )}
 
       {/* Desktop Tabs + Mobile ScrollableChips */}
-      <div className="hidden md:block">
+      {!guidedStep && <><div className="hidden md:block">
         <Tabs items={SETTINGS_TABS} active={tab} onChange={setTab} />
       </div>
       <div className="md:hidden">
@@ -630,9 +674,31 @@ export function SettingsView({
           onChange={setTab}
           ariaLabel="Seções de configurações"
         />
-      </div>
+      </div></>}
 
       {/* 1. Dados da empresa e identidade visual */}
+      {guidedStep === 'access' && <Card title="E-mail e senha do acesso">
+        <p className="text-sm mb-3">E-mail de acesso: <strong>{companyEmail || auth.currentUser?.email}</strong>. O e-mail de contato da empresa pode ser alterado no passo Empresa e logo.</p>
+        <Button type="button" variant="secondary" onClick={() => { setPasswordError(null); setPasswordModalOpen(true); }}>Trocar senha</Button>
+        <Button type="button" className="ml-2" onClick={onGuidedSave}>Confirmar acesso e continuar</Button>
+      </Card>}
+      {guidedStep === 'goals' && <Card title="Margem e caixa mínimo"><form className="grid gap-4 max-w-xl" onSubmit={async (event) => {
+        event.preventDefault();
+        const margin = Number(targetMarginPct), cash = Number(cashMinimum);
+        if (!targetMarginPct.trim() || !Number.isFinite(margin) || margin < 0 || margin > 100 || !cashMinimum.trim() || !validCashMinimum(cash)) {
+          setFeedback({ tone: 'bad', title: 'Verifique as metas', text: 'Informe margem entre 0 e 100% e um caixa mínimo válido.' }); return;
+        }
+        setSaving(true);
+        try {
+          await upsertCompanySettings(uid, cashActor, data.settings, { targetMarginPct: margin, cashMinimum: cash, cashWarningMonths: Number(cashWarningMonths) });
+          onGuidedSave?.();
+        } catch (error) { setFeedback({ tone: 'bad', title: 'Não foi possível salvar', text: error instanceof Error ? error.message : 'Tente novamente.' }); }
+        finally { setSaving(false); }
+      }}>
+        <label className="grid gap-1 text-sm font-semibold">Meta de margem (%)<input required type="number" min="0" max="100" step="0.1" className="border rounded-lg p-3" value={targetMarginPct} onChange={(event) => setTargetMarginPct(event.target.value)} /></label>
+        <label className="grid gap-1 text-sm font-semibold">Caixa mínimo (R$)<input required type="number" min="0" max={MAX_CASH_MINIMUM} step="0.01" className="border rounded-lg p-3" value={cashMinimum} onChange={(event) => setCashMinimum(event.target.value)} /></label>
+        <ActingAs /><Button type="submit" disabled={saving}>{saving ? 'Salvando…' : 'Salvar metas e continuar'}</Button>
+      </form></Card>}
       {tab === 'Dados da empresa' && (
         <form
           onSubmit={handleSaveCompany}
@@ -724,11 +790,7 @@ export function SettingsView({
               </div>
             </div>
 
-            <RegisteredBySelect
-              value={companyActor}
-              onChange={setCompanyActor}
-              id="set-company-actor"
-            />
+            <ActingAs />
 
             <div className="flex justify-end pt-2">
               <Button type="submit" variant="primary" disabled={saving}>
@@ -836,7 +898,7 @@ export function SettingsView({
               />
               Incluir logo ou emblema no cabeçalho de contratos, POPs e relatórios
             </label>
-            <label className="grid gap-1 text-sm font-semibold">
+            {!guidedStep && <><label className="grid gap-1 text-sm font-semibold">
               Cabeçalho do PDF dos POPs
               <input className="rounded-lg border border-[#E4E1DA] px-3 py-2 text-sm font-normal focus-visible:ring-2 focus-visible:ring-[#1F3A5F]"
                 value={popPdfHeader} maxLength={120} onChange={(event) => setPopPdfHeader(event.target.value)}
@@ -846,12 +908,111 @@ export function SettingsView({
               Rodapé do PDF dos POPs
               <input className="rounded-lg border border-[#E4E1DA] px-3 py-2 text-sm font-normal focus-visible:ring-2 focus-visible:ring-[#1F3A5F]"
                 value={popPdfFooter} maxLength={120} onChange={(event) => setPopPdfFooter(event.target.value)} />
-            </label>
+            </label></>}
           </section>
         </form>
       )}
 
       {/* 2. Parâmetros de encargos e meta de margem */}
+      {tab === 'WhatsApp' && <Card title="Modelos de WhatsApp">
+        <form className="grid gap-4" onSubmit={async (event) => {
+          event.preventDefault();
+          if (saving) return;
+          setSaving(true);
+          setFeedback(null);
+          try {
+            await upsertCompanySettings(uid, messageActor, data.settings, { whatsappTemplates: messages });
+            setFeedback({ tone: 'ok', title: 'Modelos salvos', text: 'Os atalhos do WhatsApp já usam os novos textos.' });
+          } catch (error) {
+            setFeedback({ tone: 'bad', title: 'Verifique os modelos', text: error instanceof Error ? error.message : 'Não foi possível salvar os modelos.' });
+          } finally { setSaving(false); }
+        }}>
+          <p className="text-sm text-[#424D5D]">Use as variáveis indicadas em cada modelo. {'{cliente}'} usa o primeiro nome. {'{vencimento}'} usa a data da parcela, do marco ou da necessidade do material.</p>
+          {WHATSAPP_MODEL_KEYS.map((model) => <label key={model} className="grid gap-1.5 text-sm font-semibold">
+            {WHATSAPP_MODELS[model].label}
+            <textarea className="min-w-0 rounded-lg border border-[#E4E1DA] p-2 text-sm font-normal focus-visible:ring-2 focus-visible:ring-[#1F3A5F]"
+              rows={3} required maxLength={WHATSAPP_TEMPLATE_LIMIT} value={messages[model]}
+              aria-describedby={'whatsapp-variables-' + model}
+              onChange={(event) => setMessages((current) => ({ ...current, [model]: event.target.value }))} />
+            <span id={'whatsapp-variables-' + model} className="text-xs font-normal text-[#424D5D]">
+              {WHATSAPP_MODELS[model].variables.map((variable) => '{' + variable + '}').join(' · ')}
+            </span>
+          </label>)}
+          <ActingAs />
+          <Button type="submit" disabled={saving} className="justify-self-start">{saving ? 'Salvando…' : 'Salvar modelos'}</Button>
+        </form>
+      </Card>}
+
+      {tab === 'Avisos externos' && <NoticeSettings uid={uid} settings={data.settings} />}
+
+      {tab === 'Notas fiscais' && <Card title="Emissor e alerta de nota fiscal">
+        <form className="grid max-w-xl gap-4" onSubmit={async (event) => {
+          event.preventDefault();
+          if (saving) return;
+          setSaving(true); setFeedback(null);
+          try {
+            const normalized = safeInvoiceUrl(issuerUrl);
+            if (issuerUrl.trim() && !normalized) throw new Error('Informe uma URL HTTPS válida para o emissor.');
+            if (invoiceDays.trim() === '') throw new Error('Informe o prazo do alerta.');
+            await upsertCompanySettings(uid, invoiceActor, data.settings, {
+              invoiceIssuerUrl: normalized, invoiceAlertDays: Number(invoiceDays),
+            });
+            setFeedback({ tone: 'ok', title: 'Configurações salvas', text: 'O emissor e o prazo do alerta foram atualizados.' });
+          } catch (error) {
+            setFeedback({ tone: 'bad', title: 'Verifique os dados', text: error instanceof Error ? error.message : 'Não foi possível salvar as configurações.' });
+          } finally { setSaving(false); }
+        }}>
+          <label className="grid gap-1.5 text-sm font-semibold">URL do emissor da prefeitura
+            <input className="min-w-0 rounded-lg border border-[#E4E1DA] p-2 text-sm font-normal focus-visible:ring-2 focus-visible:ring-[#1F3A5F]"
+              type="url" maxLength={500} value={issuerUrl} onChange={(event) => setIssuerUrl(event.target.value)} />
+          </label>
+          <label className="grid gap-1.5 text-sm font-semibold">Dias para alertar sobre parcela recebida sem nota
+            <input className="w-28 rounded-lg border border-[#E4E1DA] p-2 text-sm font-normal focus-visible:ring-2 focus-visible:ring-[#1F3A5F]"
+              type="number" min={0} max={365} step={1} required value={invoiceDays} onChange={(event) => setInvoiceDays(event.target.value)} />
+            <span className="text-xs font-normal text-[#424D5D]">Use 0 para alertar no dia do recebimento.</span>
+          </label>
+          <ActingAs />
+          <Button type="submit" disabled={saving} className="justify-self-start">{saving ? 'Salvando…' : 'Salvar configurações de notas'}</Button>
+        </form>
+      </Card>}
+
+      {tab === 'Caixa mínimo' && <Card title="Alertas de caixa projetado">
+        <form className="grid max-w-xl gap-4" onSubmit={async (event) => {
+          event.preventDefault();
+          if (saving) return;
+          const minimum = Number(cashMinimum);
+          const months = Number(cashWarningMonths);
+          if (!cashMinimum.trim() || !validCashMinimum(minimum) || !validCashWarningMonths(months)) {
+            setFeedback({ tone: 'bad', title: 'Verifique os dados', text: 'Informe um caixa mínimo válido e de 1 a 12 meses de antecedência.' });
+            return;
+          }
+          setSaving(true);
+          setFeedback(null);
+          try {
+            await upsertCompanySettings(uid, cashActor, data.settings, { cashMinimum: minimum, cashWarningMonths: months });
+            setFeedback({ tone: 'ok', title: 'Configurações salvas', text: 'Hoje e Dashboard usam os novos limites na projeção.' });
+          } catch (error) {
+            setFeedback({ tone: 'bad', title: 'Não foi possível salvar', text: error instanceof Error ? error.message : 'Tente novamente.' });
+          } finally {
+            setSaving(false);
+          }
+        }}>
+          <p className="text-sm text-[#424D5D]">Hoje e Dashboard comparam o saldo projetado sem o funil desde o mês atual.</p>
+          <label className="grid gap-1.5 text-sm font-semibold">Caixa mínimo (R$)
+            <input className="w-full max-w-56 rounded-lg border border-[#767D87] p-2 font-normal focus-visible:ring-2 focus-visible:ring-[#1F3A5F]"
+              type="number" inputMode="decimal" min={0} max={MAX_CASH_MINIMUM} step={0.01} required value={cashMinimum} onChange={(event) => setCashMinimum(event.target.value)} />
+            <span className="text-xs font-normal text-[#424D5D]">Use 0 para alertar apenas quando o saldo ficar negativo.</span>
+          </label>
+          <label className="grid gap-1.5 text-sm font-semibold">Meses de antecedência
+            <input className="w-28 rounded-lg border border-[#767D87] p-2 font-normal focus-visible:ring-2 focus-visible:ring-[#1F3A5F]"
+              type="number" min={1} max={MAX_CASH_WARNING_MONTHS} step={1} required value={cashWarningMonths} onChange={(event) => setCashWarningMonths(event.target.value)} />
+            <span className="text-xs font-normal text-[#424D5D]">Informe quantos meses futuros acompanhar além do mês atual.</span>
+          </label>
+          <ActingAs />
+          <Button type="submit" disabled={saving} className="justify-self-start">{saving ? 'Salvando…' : 'Salvar limites de caixa'}</Button>
+        </form>
+      </Card>}
+
       {tab === 'Encargos e meta' && (
         <form
           onSubmit={handleSaveParameters}
@@ -974,7 +1135,7 @@ export function SettingsView({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-[#E4E1DA]">
+            {guidedStep !== 'charges' && <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-[#E4E1DA]">
               <div className="flex flex-col gap-1.5">
                 <label htmlFor="param-margin" className="text-[13px] font-semibold text-[#14181F]">
                   Meta de margem líquida das obras (%)
@@ -994,12 +1155,8 @@ export function SettingsView({
                   Usada como referência em Orçamentos e DRE por obra.
                 </span>
               </div>
-              <RegisteredBySelect
-                value={paramsActor}
-                onChange={setParamsActor}
-                id="set-params-actor"
-              />
-            </div>
+              <ActingAs />
+            </div>}
 
             <div className="flex justify-end pt-2">
               <Button type="submit" variant="primary" disabled={saving}>
@@ -1466,11 +1623,7 @@ export function SettingsView({
                   ))}
                 </div>
 
-                <RegisteredBySelect
-                  value={importActor}
-                  onChange={setImportActor}
-                  id="imp-actor"
-                />
+                <ActingAs />
 
                 <div className="flex flex-wrap justify-end gap-2">
                   <Button
@@ -1502,7 +1655,7 @@ export function SettingsView({
       )}
 
       {/* 4. Segurança, backup e auditoria */}
-      {tab === 'Segurança e auditoria' && (
+      {tab === 'Segurança e auditoria' && !guidedStep && (
         <div className="flex flex-col gap-4">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <section className="bg-white border border-[#E4E1DA] rounded-[12px] p-5 flex flex-col justify-between gap-4">
@@ -1517,7 +1670,7 @@ export function SettingsView({
                   </strong>
                 </div>
                 <AlertNote tone="soft" title="Quem registrou cada ação">
-                  Como o login é único em nome da empresa, cada formulário exige o campo “Registrado por” para diferenciar Sócio e Responsável administrativo.
+                  O seletor “Quem está usando” identifica a autoria dos próximos registros. A escolha fica lembrada neste aparelho e pode ser alterada pelo link “Trocar” nos formulários.
                 </AlertNote>
               </div>
               <div className="flex justify-start">
@@ -1676,11 +1829,7 @@ export function SettingsView({
             />
           </div>
 
-          <RegisteredBySelect
-            value={passwordActor}
-            onChange={setPasswordActor}
-            id="pwd-actor"
-          />
+          <ActingAs />
 
           <div className="flex justify-end gap-2 pt-2">
             <Button
