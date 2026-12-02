@@ -66,7 +66,7 @@ test('empresa nova configura dados reais, pula, retoma e chega ao Dashboard', as
     await dialog.getByLabel('Especialidade / cargo').fill('Engenheira');
     await dialog.locator('#emp-sal').fill('2500');
     await dialog.locator('#emp-start').fill(today);
-    await dialog.getByLabel('Forma de pagamento').selectOption('Pix');
+    await dialog.getByLabel('Forma de pagamento').selectOption('PIX');
     await dialog.getByRole('button', { name: 'Salvar colaborador', exact: true }).click();
     await expect(dialog).toHaveCount(0);
     await button('Equipe cadastrada, continuar').click();
