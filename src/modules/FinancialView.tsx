@@ -221,7 +221,7 @@ export function FinancialView({
   const invoiceByParcel = new Map(invoices.flatMap((row) => row.target.installmentId ? [[row.target.installmentId, row] as const] : []));
   const invoiceByTransaction = new Map(invoices.flatMap((row) => row.target.transactionId ? [[row.target.transactionId, row] as const] : []));
   const receivedWithoutInvoice = invoices.length ? sumPendingInvoices(pendingInvoiceReceipts(invoices)) : null;
-  const invoiceActions = (receipt?: InvoiceReceipt) => receipt && receipt.invoiceStatus !== 'Não se aplica' && <InvoiceReceiptActions receipt={receipt}
+  const invoiceActions = (receipt?: InvoiceReceipt) => receipt && <InvoiceReceiptActions uid={uid} receipt={receipt}
     issuer={data.settings?.invoiceIssuerUrl} onEdit={() => setReceiptInvoice(receipt)} />;
   const [reversalTarget, setReversalTarget] = useState<ReversalTarget | null>(null);
   const [visibleTransactions, setVisibleTransactions] = useState(15);
@@ -314,6 +314,7 @@ export function FinancialView({
   const [receivingInstallment, setReceivingInstallment] = useState<Installment | null>(null);
   const [receivingDate, setReceivingDate] = useState(todayISO());
   const [receivingMethod, setReceivingMethod] = useState('');
+  const [receivingAmount, setReceivingAmount] = useState('');
   const receivingActor = useActor();
   const [receivingSaving, setReceivingSaving] = useState(false);
   const [receivingError, setReceivingError] = useState<string | null>(null);
@@ -739,6 +740,7 @@ export function FinancialView({
 
   function openInstallmentReceipt(row: Installment) {
     setReceivingInstallment(row);
+    setReceivingAmount(String(row.amount));
     setReceivingDate(row.status === 'Recebida' ? row.receivedDate || todayStr : todayStr);
     setReceivingMethod(data.transactions.find((item) => item.id === row.transactionId)?.paymentMethod || defaults.paymentMethod || '');
 
@@ -2329,7 +2331,7 @@ export function FinancialView({
               setReceivingSaving(true);
               setReceivingError(null);
               try {
-                if (receivingInstallment.status === 'Recebida') await correctInstallmentReceipt(uid, receivingActor, receivingInstallment.id, receivingDate, receivingMethod);
+                if (receivingInstallment.status === 'Recebida') await correctInstallmentReceipt(uid, receivingActor, receivingInstallment.id, receivingDate, receivingMethod, Number(receivingAmount));
                 else await markInstallmentReceived(uid, receivingActor, receivingInstallment, receivingDate, receivingMethod);
                 remember({ paymentMethod: receivingMethod });
                 setReceivingInstallment(null);
@@ -2375,6 +2377,9 @@ export function FinancialView({
               <input type="date" required max={todayStr} value={receivingDate}
                 onChange={(e) => setReceivingDate(e.target.value)} className="rounded-lg border border-[#E4E1DA] p-2" />
             </label>
+            {receivingInstallment.status === 'Recebida' && <label className="grid gap-1 text-sm">Valor recebido (R$)
+              <input type="number" required min="0.01" step="0.01" value={receivingAmount} onChange={(event) => setReceivingAmount(event.target.value)} className="rounded-lg border p-2" />
+            </label>}
             <label className="flex flex-col gap-1 text-sm">
               Forma do recebimento
               <input required maxLength={60} value={receivingMethod}

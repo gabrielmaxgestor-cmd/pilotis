@@ -103,7 +103,7 @@ test('a confirmação grava obra, PDF, parcelas e checklist no banco nomeado', {
 
   try {
     const { confirmQuoteAndGenerateProject, createProjectFromTemplate, recordFinancialTransaction, updateRecord, followPncpNotice, createRecord,
-      markInstallmentReceived, settleFinancialBatch, correctInstallmentReceipt, closeProject, getActiveClosurePendencies,
+      markInstallmentReceived, settleFinancialBatch, correctInstallmentReceipt, correctReceipt, markReceiptInvoiceIssued, closeProject, getActiveClosurePendencies,
       regularizeClosedStageChecklist, reverseFinancialMovement, undoInstallmentReceipt, setRecordArchived,
       prepareEditUndo, permanentRecordDeletion, saveCustomerMaterials, saveProjectStage, linkProjectClient,
       recordWhatsAppSend, upsertCompanySettings, whatsappTemplates, createWorkReportStore, createWorkReportRouter,
@@ -719,6 +719,28 @@ test('a confirmação grava obra, PDF, parcelas e checklist no banco nomeado', {
       quickStage = await getDocFromServer(quickStage.ref);
       assert.equal(quickStage.data().status, 'Concluída'); assert.equal(quickStage.data().popReview, null);
       assert.deepEqual(quickStage.data().standardChecklist, ['Acabamento aprovado', 'Local limpo']);
+      const synchronizedId = batchParcels[1].id;
+      let synchronized = (await getDocFromServer(doc(db, 'parcelas', synchronizedId))).data();
+      let synchronizedMovementId = synchronized.transactionId;
+      await adminDb.doc('transactions/' + synchronizedMovementId).update({ installmentId: '' });
+      await correctReceipt(uid, actor, { transactionId: synchronizedMovementId }, { date: '2026-01-19', amount: 147.32, dueDate: '2026-01-25' });
+      synchronized = (await getDocFromServer(doc(db, 'parcelas', synchronizedId))).data();
+      assert.equal(synchronized.amount, 147.32); assert.equal(synchronized.receivedDate, '2026-01-19');
+      await assert.rejects(updateDoc(doc(db, 'transactions', synchronizedMovementId), { amount: 199, updatedAt: serverTimestamp() }), denial);
+      await markReceiptInvoiceIssued(uid, actor, { installmentId: synchronizedId });
+      for (const [name, id] of [['parcelas', synchronizedId], ['transactions', synchronizedMovementId]]) {
+        const result = (await getDocFromServer(doc(db, name, id))).data();
+        assert.equal(result.invoiceStatus, 'Emitida'); assert.equal(result.amount, 147.32);
+      }
+      const legacyInvoice = { number: 'LEG-17', issuedDate: '2026-01-19', url: '' };
+      await adminDb.doc('parcelas/' + synchronizedId).update({ invoiceDetails: legacyInvoice });
+      await adminDb.doc('transactions/' + synchronizedMovementId).delete();
+      await markReceiptInvoiceIssued(uid, actor, { installmentId: synchronizedId });
+      synchronized = (await getDocFromServer(doc(db, 'parcelas', synchronizedId))).data();
+      synchronizedMovementId = synchronized.transactionId;
+      assert.deepEqual((await getDocFromServer(doc(db, 'transactions', synchronizedMovementId))).data().invoiceDetails, legacyInvoice);
+      await updateRecord('parcelas', synchronizedId, uid, actor, { amount: 151 }, 'Correção pelo cadastro da parcela');
+      assert.equal((await getDocFromServer(doc(db, 'transactions', synchronizedMovementId))).data().amount, 151);
     } finally {
       await deleteAdmin(admin);
     }

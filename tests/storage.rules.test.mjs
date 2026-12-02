@@ -137,9 +137,9 @@ test('anexos de conformidade usam Storage privado com versões e migração veri
     const parcelId = 'fiscal-parcel';
     const receiptRef = db.doc('transactions/' + receiptId);
     const parcelRef = db.doc('parcelas/' + parcelId);
-    await receiptRef.set({ ...meta, projectId: project, amount: 120, entryKind: 'income',
+    await receiptRef.set({ ...meta, projectId: project, amount: 120, entryKind: 'income', date: '2026-01-02', dueDate: '2026-01-02', isForecast: false,
       status: 'Recebido', installmentId: parcelId, invoiceStatus: 'A emitir' });
-    await parcelRef.set({ ...meta, projectId: project, amount: 120, status: 'Recebida', transactionId: receiptId, invoiceStatus: 'A emitir' });
+    await parcelRef.set({ ...meta, projectId: project, amount: 120, dueDate: '2026-01-02', receivedDate: '2026-01-02', status: 'Recebida', transactionId: receiptId, invoiceStatus: 'A emitir' });
     const invoicePath = 'invoice/parcelas/' + parcelId;
     const fields = { actor, number: '000033', issuedDate: '2026-01-02', url: 'https://example.invalid/nota/33',
       file: { name: 'Nota de emissão.pdf', base64: legacy.toString('base64') } };
@@ -162,6 +162,21 @@ test('anexos de conformidade usam Storage privado com versões e migração veri
       assert.deepEqual(Buffer.from(await note.arrayBuffer()), legacy);
     }
     assert.equal((await request(invoicePath, undefined, 'isolated')).status, 409);
+    await receiptRef.update({ installmentId: '' });
+    const revised = await request('invoice/recebimentos/' + receiptId, { actor, number: '000034', issuedDate: '2026-01-03', url: fields.url });
+    assert.equal(revised.status, 200, await revised.clone().text());
+    assert.equal((await receiptRef.get()).get('installmentId'), parcelId);
+    assert.deepEqual((await receiptRef.get()).get('invoiceDetails'), (await parcelRef.get()).get('invoiceDetails'));
+    await receiptRef.delete();
+    const repair = await request(invoicePath, { actor, number: '000035', issuedDate: '2026-01-04', url: fields.url });
+    assert.equal(repair.status, 200, await repair.clone().text());
+    const repairedId = (await parcelRef.get()).get('transactionId');
+    const repairedMovement = await db.doc('transactions/' + repairedId).get();
+    assert.equal(repairedMovement.get('amount'), 120); assert.equal(repairedMovement.get('status'), 'Recebido');
+    assert.deepEqual(repairedMovement.get('invoiceDetails'), (await parcelRef.get()).get('invoiceDetails'));
+    const repairedDownload = await request(invoicePath);
+    assert.equal(repairedDownload.status, 200);
+    assert.deepEqual(Buffer.from(await repairedDownload.arrayBuffer()), legacy);
 
     const dryRun = await store.migrate(uid, actor, false);
     assert.equal(dryRun.totals.ready, 1);

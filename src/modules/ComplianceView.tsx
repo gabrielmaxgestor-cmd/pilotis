@@ -199,7 +199,7 @@ export function ComplianceView({ uid, data, companyEmail, initialTab }: {
     ],
   });
   const invoicePlace = (row: InvoiceReceipt) => row.projectName || invoiceOptions.find(([id]) => id === row.projectId)?.[1] || 'Empresa';
-  const invoiceList = useListFilters('conformidade.notas', pendingInvoiceReceipts(receipts, '', invoiceMonth), {
+  const invoiceList = useListFilters('conformidade.notas', receipts.filter((row) => row.invoiceStatus !== 'Não se aplica' && (!invoiceMonth || row.date.slice(0, 7) === invoiceMonth)), {
     text: (row) => [row.key, row.description, invoicePlace(row)],
     status: (row) => row.invoiceStatus,
     projects: (row) => row.projectId,
@@ -238,7 +238,7 @@ export function ComplianceView({ uid, data, companyEmail, initialTab }: {
 
   const records = (rows: ComplianceItem[], kind: ComplianceKind) =>
     <Records rows={visibleRecords(rows)} kind={kind} today={today} sort={recordList.sort} onEdit={openEdit} onFile={(row) => setAttachmentItemId(row.id)} />;
-  const invoiceActions = (row: InvoiceReceipt) => <InvoiceReceiptActions receipt={row} issuer={data.settings?.invoiceIssuerUrl}
+  const invoiceActions = (row: InvoiceReceipt) => <InvoiceReceiptActions uid={uid} receipt={row} issuer={data.settings?.invoiceIssuerUrl}
     onEdit={() => setInvoice(row)} />;
   const invoiceColumns: DataListColumn<InvoiceReceipt>[] = [
     { key: 'name', header: 'Recebimento', render: (row) => <strong className="break-words">{row.description}</strong> },
@@ -268,7 +268,7 @@ export function ComplianceView({ uid, data, companyEmail, initialTab }: {
       </section>}
       <Tabs items={tabs} active={tab} onChange={setTab} />
       {tab === 'Notas fiscais'
-        ? <ListToolbar key={tab} label="recebimentos sem nota" list={invoiceList}
+        ? <ListToolbar key={tab} label="recebimentos e notas" list={invoiceList}
             projects={invoiceOptions.map(([id, name]) => ({ id, name }))}
             month={{ label: 'Mês de recebimento', value: invoiceMonth, change: setInvoiceMonth }} />
         : <ListToolbar key={tab} label={tab.toLocaleLowerCase('pt-BR')} list={recordList}
@@ -333,8 +333,8 @@ export function ComplianceView({ uid, data, companyEmail, initialTab }: {
 
       {tab === 'Notas fiscais' && <>
         <section className={panel}>
-          <h2 className="text-base font-semibold">Recebimentos sem nota emitida</h2>
-          <p className="text-sm">Total pendente no recorte · <strong>{formatBRL(invoiceList.rows.length ? sumPendingInvoices(invoiceList.rows) : null)}</strong></p>
+          <h2 className="text-base font-semibold">Recebimentos e notas fiscais</h2>
+          <p className="text-sm">Total pendente no recorte · <strong>{formatBRL(invoiceList.rows.length ? sumPendingInvoices(pendingInvoiceReceipts(invoiceList.rows)) ?? 0 : null)}</strong></p>
         </section>
         <DataList rows={invoiceList.rows} columns={invoiceColumns} sort={invoiceList.sort} keyExtractor={(row) => row.key}
           emptyTitle="Sem recebimentos pendentes de nota no recorte" emptyDescription="Os registros vêm dos recebimentos realizados no Financeiro."

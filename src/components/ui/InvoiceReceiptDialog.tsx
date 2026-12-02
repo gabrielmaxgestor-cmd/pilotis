@@ -1,4 +1,5 @@
 import { useActor } from '../../hooks/useActor';
+import { ReceiptCorrectionDialog } from './ReceiptCorrectionDialog';
 import { useState } from 'react';
 import { AlertNote, Button, Modal, ActingAs, StatusBadge } from './PilotisUI';
 import { COMPLIANCE_FILE_ACCEPT } from '../../domain/complianceAttachments';
@@ -12,14 +13,19 @@ const linkStyle = 'justify-self-start text-sm font-semibold text-[#1F3A5F] under
 const field = 'min-w-0 w-full rounded-lg border border-[#E4E1DA] bg-white p-2.5 text-sm font-normal focus-visible:ring-2 focus-visible:ring-[#1F3A5F]';
 const label = 'grid min-w-0 gap-1 text-sm font-semibold';
 
-export function InvoiceReceiptActions({ receipt, issuer, onEdit }: { receipt?: InvoiceReceipt; issuer?: string; onEdit: () => void }) {
-  if (!receipt || receipt.invoiceStatus === 'Não se aplica') return null;
+export function InvoiceReceiptActions({ receipt, issuer, onEdit, uid }: { receipt?: InvoiceReceipt; issuer?: string; onEdit: () => void; uid?: string }) {
+  const [correcting, setCorrecting] = useState(false);
+  if (!receipt) return null;
   const url = safeInvoiceUrl(issuer);
   return <div className="grid justify-items-start gap-1">
     <StatusBadge label={receipt.invoiceStatus} />
     {receipt.invoiceDetails?.number && <span className="break-all text-xs">Nº {receipt.invoiceDetails.number}</span>}
-    {receipt.invoiceStatus !== 'Emitida' && url && <a href={url} target="_blank" rel="noopener noreferrer" className={linkStyle}>Emitir nota</a>}
-    <button type="button" className={linkStyle} onClick={onEdit}>{receipt.invoiceStatus === 'Emitida' ? 'Ver nota fiscal' : 'Registrar nota fiscal'}</button>
+    {receipt.invoiceStatus !== 'Não se aplica' && <>
+      {receipt.invoiceStatus !== 'Emitida' && url && <a href={url} target="_blank" rel="noopener noreferrer" className={linkStyle}>Emitir nota</a>}
+      <button type="button" className={linkStyle} onClick={onEdit}>{receipt.invoiceStatus === 'Emitida' ? 'Ver nota fiscal' : 'Registrar nota fiscal'}</button>
+    </>}
+    {uid && <button type="button" className={linkStyle} onClick={() => setCorrecting(true)}>Corrigir recebimento</button>}
+    {uid && correcting && <ReceiptCorrectionDialog uid={uid} receipt={receipt} onClose={() => setCorrecting(false)} />}
   </div>;
 }
 

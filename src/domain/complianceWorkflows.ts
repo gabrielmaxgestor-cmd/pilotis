@@ -1,4 +1,5 @@
 import { isValidISODate, roundCents } from './formatters';
+import { synchronizeReceiptView } from './receiptState';
 import type { ComplianceItem, FinancialTransaction, Installment, InvoiceStatus, ReceiptInvoice } from '../types/pilotis';
 
 export const OBLIGATION_TYPES = ['Simples Nacional', 'ISS', 'INSS', 'FGTS', 'eSocial', 'DCTFWeb', 'EFD-Reinf'] as const;
@@ -53,6 +54,8 @@ export interface InvoiceReceipt {
   description: string;
   date: string;
   amount: number;
+  dueDate?: string;
+  paymentMethod?: string;
   invoiceStatus: InvoiceStatus;
   invoiceDetails?: ReceiptInvoice;
   target: InvoiceReceiptTarget;
@@ -67,6 +70,7 @@ function receiptDate(date: string | undefined) {
 }
 
 export function getInvoiceReceipts(transactions: FinancialTransaction[], installments: Installment[]): InvoiceReceipt[] {
+  ({ transactions, installments } = synchronizeReceiptView({ transactions, installments }));
   const installmentsById = new Map(installments.map((item) => [item.id, item]));
   const installmentsByTransaction = new Map(installments.filter((item) => item.transactionId).map((item) => [item.transactionId, item]));
   const receipts = new Map<string, { row: InvoiceReceipt; priority: number }>();
@@ -82,7 +86,8 @@ export function getInvoiceReceipts(transactions: FinancialTransaction[], install
       key, projectId: transaction.projectId || installment?.projectId || 'Empresa',
       projectName: transaction.projectName || installment?.projectName || '',
       description: transaction.description, date,
-      amount: transaction.amount, invoiceStatus: transaction.invoiceStatus || installment?.invoiceStatus || 'A emitir',
+      amount: transaction.amount, dueDate: transaction.dueDate, paymentMethod: transaction.paymentMethod,
+      invoiceStatus: transaction.invoiceStatus || installment?.invoiceStatus || 'A emitir',
       invoiceDetails: installment?.invoiceDetails ?? transaction.invoiceDetails,
       target: { transactionId: transaction.id, ...(installmentId ? { installmentId } : {}) },
     } });
@@ -93,7 +98,7 @@ export function getInvoiceReceipts(transactions: FinancialTransaction[], install
     receipts.set(key, { priority: 0, row: {
       key, projectId: installment.projectId, projectName: installment.projectName,
       description: (installment.number === 0 ? 'Entrada' : 'Parcela ' + installment.label) + (installment.clientName ? ' · ' + installment.clientName : ''),
-      date: receiptDate(installment.receivedDate), amount: installment.amount, invoiceDetails: installment.invoiceDetails,
+      date: receiptDate(installment.receivedDate), amount: installment.amount, dueDate: installment.dueDate, invoiceDetails: installment.invoiceDetails,
       invoiceStatus: installment.invoiceStatus || 'A emitir', target: { installmentId: installment.id },
     } });
   }

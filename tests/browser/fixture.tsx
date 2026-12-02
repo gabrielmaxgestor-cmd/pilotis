@@ -2,7 +2,8 @@ import { TodayView } from '../../src/modules/TodayView';
 import { TeamView } from '../../src/modules/TeamView';
 import { HistoryReportsView } from '../../src/modules/HistoryReportsView';
 import { ClientsQuotesView } from '../../src/modules/ClientsQuotesView';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { synchronizeReceiptView } from '../../src/domain/receiptState';
 import { ActorProvider } from '../../src/hooks/useActor';
 import { ActorGate, ActorSelector } from '../../src/components/ui/ActorControls';
 import { createRoot } from 'react-dom/client';
@@ -40,6 +41,12 @@ function Fixture() {
   const showSearch = () => setSearchOpen(true);
   useGlobalSearchShortcut(searchOpen, showSearch);
   const [newExpense, setNewExpense] = useState(false);
+  const [receiptMutation, setReceiptMutation] = useState<{ patch: Partial<FinancialTransaction>; revision: number }>({ patch: {}, revision: 0 });
+  useEffect(() => {
+    const receive = (event: Event) => setReceiptMutation((before) => ({ patch: { ...before.patch, ...(event as CustomEvent).detail }, revision: before.revision + 1 }));
+    window.addEventListener('test-receipt-mutation', receive);
+    return () => window.removeEventListener('test-receipt-mutation', receive);
+  }, []);
   const quoteData: PilotisDataState = {
     ...data,
     clients: [{
@@ -222,6 +229,16 @@ function Fixture() {
     settings: { invoiceIssuerUrl: 'https://example.invalid/emissor', invoiceAlertDays: 2 } as PilotisDataState['settings'],
     installments: [{ ...agendaData.installments[0], status: 'Recebida', receivedDate: '2026-11-20' }],
   } : data;
+  const receiptData = synchronizeReceiptView({ ...planningData,
+    transactions: [{ ...financeData.transactions[0], id: 'sync-tx', projectId: 'construction', projectName: 'Obra contratada',
+      amount: 100, entryKind: 'income' as const, category: 'Receita de obra', description: 'Recebimento sincronizado',
+      status: 'Recebido' as const, isForecast: false, date: '2026-11-20', dueDate: '2026-11-27', installmentId: 'sync-parcel',
+      invoiceStatus: 'A emitir' as const, ...receiptMutation.patch, updatedAt: { toMillis: () => receiptMutation.revision + 1 } }],
+    installments: [{ id: 'sync-parcel', ownerUid: 'browser-test', createdBy: 'Sócio' as const, updatedBy: 'Sócio' as const,
+      projectId: 'construction', projectName: 'Obra contratada', clientId: 'client', clientName: 'Cliente', quoteId: 'quote',
+      number: 1, label: '01', amount: 100, dueDate: '2026-11-27', receivedDate: '2026-11-20', status: 'Recebida' as const,
+      invoiceStatus: 'A emitir' as const, transactionId: 'sync-tx' }],
+  });
   const todayData: PilotisDataState = todayScenario ? {
     ...agendaData,
     settings: { cashMinimum: todayScenario === 'reserve' ? 10000 : 0, cashWarningMonths: 1 } as PilotisDataState['settings'],
@@ -234,7 +251,7 @@ function Fixture() {
     }],
     transactions: agendaData.transactions.map((row) => todayScenario === 'paid' ? { ...row, status: 'Pago', isForecast: false } : row),
   } : data;
-  const finance = params.get('finance') === 'quick' ? quickFinanceData : todayScenario ? todayData : fromInvoices ? fiscalData : fromWhatsApp ? whatsappData : fromAgenda ? agendaData : params.get('finance') === 'charts' ? chartData : params.get('finance') === 'empty' ? data : financeData;
+  const finance = params.has('receiptSync') ? receiptData : params.get('finance') === 'quick' ? quickFinanceData : todayScenario ? todayData : fromInvoices ? fiscalData : fromWhatsApp ? whatsappData : fromAgenda ? agendaData : params.get('finance') === 'charts' ? chartData : params.get('finance') === 'empty' ? data : financeData;
   const title = route === 'today' ? 'Hoje' : route === 'financial' ? 'Financeiro' : route === 'planning' ? 'Obras'
      : route === 'settings' ? 'Configurações' : route === 'agenda' ? 'Agenda' : route === 'more' ? 'Mais' : 'Dashboard';
   return (
@@ -249,7 +266,7 @@ function Fixture() {
           onOpenNewQuote={noAction} />}
         {route === 'more' && <MaisView onSelect={navigate} onLogout={noAction} />}
         {route === 'agenda' && <AgendaView data={agendaData} onOpen={(target) => navigate(target.module, target.tab, target.params)} />}
-        {route === 'compliance' && <ComplianceView uid="browser-test" data={closureMode ? closureData : todayScenario ? todayData : fromInvoices ? fiscalData : complianceData} />}
+        {route === 'compliance' && <ComplianceView uid="browser-test" data={params.has('receiptSync') ? receiptData : closureMode ? closureData : todayScenario ? todayData : fromInvoices ? fiscalData : complianceData} />}
         {route === 'team' && <TeamView uid="browser-test" data={todayData} />}
         {route === 'reports' && <HistoryReportsView data={params.get('history') === 'empty' ? data : chartData} />}
         {route === 'clients' && <ClientsQuotesView uid="browser-test" data={params.has('quoteWorkflow') ? quoteData : data} />}

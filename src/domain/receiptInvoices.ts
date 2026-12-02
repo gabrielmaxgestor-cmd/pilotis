@@ -36,15 +36,18 @@ export function daysWithoutInvoice(receivedDate: string, today: string, threshol
 export async function resolveReceiptInvoiceTarget(uid: string, target: InvoiceReceiptTarget, reader: {
   transaction: (id: string) => Promise<FinancialTransaction | undefined>;
   installment: (id: string) => Promise<Installment | undefined>;
+  transactionsForInstallment?: (id: string) => Promise<(FinancialTransaction & { id: string })[]>;
+  installmentsForTransaction?: (id: string) => Promise<(Installment & { id: string })[]>;
 }) {
   const readTransaction = async (id: string) => {
     const row = await reader.transaction(id);
-    if (!row || row.ownerUid !== uid || !isActualReceipt(row)) throw new Error('O lançamento precisa ser um recebimento realizado.');
+    if (!row) return undefined;
+    if (row.ownerUid !== uid || row.entryKind !== 'income' || ['Estorno', 'Estornado'].includes(row.status)) throw new Error('Recebimento indisponível para esta operação.');
     return row;
   };
   const readInstallment = async (id: string) => {
     const row = await reader.installment(id);
-    if (!row || row.ownerUid !== uid || row.status !== 'Recebida') throw new Error('A parcela precisa estar recebida no Financeiro.');
+    if (!row || row.ownerUid !== uid) throw new Error('Parcela indisponível para esta operação.');
     return row;
   };
   let transactionId = target.transactionId ?? '';
@@ -58,14 +61,31 @@ export async function resolveReceiptInvoiceTarget(uid: string, target: InvoiceRe
   if (!transaction && installment?.transactionId) {
     transactionId = installment.transactionId;
     transaction = await readTransaction(transactionId);
+    if (!transaction) installment = { ...installment, transactionId: '' };
+  }
+  if (!transaction && installment && reader.transactionsForInstallment) {
+    const candidates = await reader.transactionsForInstallment(installmentId);
+    const actual = candidates.filter(isActualReceipt);
+    const usable = actual.length ? actual : candidates;
+    if (usable.length > 1) throw new Error('Existem recebimentos duplicados para esta parcela. A operação foi preservada para evitar uma baixa incorreta.');
+    if (usable.length) { transactionId = usable[0].id; transaction = await readTransaction(transactionId); }
+  }
+  if (!installment && transaction && reader.installmentsForTransaction) {
+    const candidates = await reader.installmentsForTransaction(transactionId);
+    if (candidates.length > 1) throw new Error('Existem parcelas duplicadas para este recebimento.');
+    if (candidates.length) { installmentId = candidates[0].id; installment = await readInstallment(installmentId); }
   }
   if (!transaction && !installment) throw new Error('Selecione um recebimento válido.');
+  if (transaction && installment?.transactionId && installment.transactionId !== transactionId && !await reader.transaction(installment.transactionId)) {
+    installment = { ...installment, transactionId: '' };
+  }
   if (transaction && installment && (
     transaction.projectId !== installment.projectId ||
     (transaction.installmentId && transaction.installmentId !== installmentId) ||
     (installment.transactionId && installment.transactionId !== transactionId) ||
     (transaction.installmentId !== installmentId && installment.transactionId !== transactionId)
-  )) throw new Error('Confira o vínculo entre a parcela e o lançamento no Financeiro.');
+  )) throw new Error('O vínculo aponta para outro recebimento. Nenhum registro foi alterado.');
+  if (installment?.status !== 'Recebida' && (!transaction || !isActualReceipt(transaction))) throw new Error('Selecione um recebimento realizado.');
   return { transaction, installment, transactionId, installmentId,
     projectId: installment?.projectId || transaction?.projectId || 'Empresa' };
 }

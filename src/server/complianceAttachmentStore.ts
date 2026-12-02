@@ -1,6 +1,8 @@
 import type { InvoiceReceiptTarget } from '../domain/complianceWorkflows.ts';
 import { planningTodayISO } from '../domain/pilotisAdapters.ts';
 import { resolveReceiptInvoiceTarget, validateReceiptInvoice } from '../domain/receiptInvoices.ts';
+import { receiptState } from '../domain/receiptState.ts';
+import { receiptSynchronization } from '../domain/receiptSynchronization.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { FieldPath, FieldValue, type Firestore, type Timestamp } from 'firebase-admin/firestore';
 import type { getStorage } from 'firebase-admin/storage';
@@ -88,8 +90,18 @@ export function createComplianceAttachmentStore(db: Firestore, bucket: Bucket) {
       const row = await resolveReceiptInvoiceTarget(uid, target, {
         transaction: async (id) => (await read('transactions/' + id)).data() as FinancialTransaction | undefined,
         installment: async (id) => (await read('parcelas/' + id)).data() as Installment | undefined,
+        transactionsForInstallment: async (id) => {
+          const query = db.collection('transactions').where('ownerUid', '==', uid).where('installmentId', '==', id);
+          const rows = tx ? await tx.get(query) : await query.get();
+          return rows.docs.map((row) => ({ ...row.data(), id: row.id } as FinancialTransaction));
+        },
+        installmentsForTransaction: async (id) => {
+          const query = db.collection('parcelas').where('ownerUid', '==', uid).where('transactionId', '==', id);
+          const rows = tx ? await tx.get(query) : await query.get();
+          return rows.docs.map((row) => ({ ...row.data(), id: row.id } as Installment));
+        },
       });
-      if ((row.transaction?.invoiceStatus ?? row.installment?.invoiceStatus) === 'Não se aplica') {
+      if (receiptState(row.transaction, row.installment).invoiceStatus === 'Não se aplica') {
         throw new Error('Este recebimento está registrado como “Não se aplica”.');
       }
       return row;
@@ -126,17 +138,21 @@ export function createComplianceAttachmentStore(db: Firestore, bucket: Bucket) {
           if (uploaded && uploaded.storagePath !== complianceStoragePath(uid, path.project, path.id, uploadedId, uploaded.name)) {
             throw new ComplianceFileError(409, 'O vínculo do recebimento mudou. Reabra a nota antes de salvar.');
           }
-          const previous = row.installment?.invoiceDetails ?? row.transaction?.invoiceDetails;
+          const previous = receiptState(row.transaction, row.installment).invoiceDetails;
           const file = uploaded ? { id: uploadedId, name: uploaded.name, mimeType: uploaded.mimeType,
             sizeBytes: uploaded.sizeBytes, sha256: uploaded.sha256 } : previous?.file;
           const invoiceDetails = { ...fields, ...(file ? { file } : {}) };
-          const patch = { invoiceDetails, invoiceStatus: 'Emitida', updatedBy: actor, updatedAt: serverTime() };
-          if (row.transaction) tx.update(db.doc('transactions/' + row.transactionId), patch);
-          if (row.installment) tx.update(db.doc('parcelas/' + row.installmentId), patch);
+          const plan = receiptSynchronization(row, db.collection('transactions').doc().id, { invoiceDetails, invoiceStatus: 'Emitida' });
+          const updated = { updatedBy: actor, updatedAt: serverTime() };
+          if (row.transaction) tx.update(db.doc('transactions/' + plan.transactionId), { ...plan.transactionPatch, ...updated });
+          else tx.create(db.doc('transactions/' + plan.transactionId), { ...plan.newTransaction, ...updated,
+            ownerUid: uid, createdBy: actor, createdAt: serverTime() });
+          if (plan.installmentPatch) tx.update(db.doc('parcelas/' + row.installmentId), { ...plan.installmentPatch, ...updated });
           tx.create(db.collection('auditLogs').doc(), {
             ownerUid: uid, registeredBy: actor, action: 'Atualização',
             entityType: row.installment ? 'parcelas' : 'transactions', entityId: path.id,
-            summary: 'Nota fiscal registrada', beforeValue: previous?.number ?? 'Sem número', afterValue: fields.number, createdAt: serverTime(),
+            summary: 'Nota fiscal registrada', beforeValue: previous ? [previous.number, previous.issuedDate, previous.url].join(' · ') : 'Sem número',
+            afterValue: [fields.number, fields.issuedDate, fields.url].join(' · '), createdAt: serverTime(),
           });
           return invoiceDetails;
         });
@@ -148,13 +164,17 @@ export function createComplianceAttachmentStore(db: Firestore, bucket: Bucket) {
 
     async downloadInvoice(uid: string, target: InvoiceReceiptTarget) {
       const row = await resolveInvoice(uid, target);
-      const file = (row.installment?.invoiceDetails ?? row.transaction?.invoiceDetails)?.file;
+      const file = receiptState(row.transaction, row.installment).invoiceDetails?.file;
       if (!file || !COMPLIANCE_ID.test(file.id) || !isComplianceMime(file.mimeType) ||
         file.name !== sanitizeComplianceFilename(file.name, file.mimeType)) throw new ComplianceFileError(404, 'Arquivo da nota indisponível.');
       const path = invoicePath(row);
       let bytes: Buffer;
       try { [bytes] = await bucket.file(complianceStoragePath(uid, path.project, path.id, file.id, file.name)).download(); }
-      catch { throw new ComplianceFileError(503, 'Não foi possível ler o arquivo da nota no Storage.'); }
+      catch {
+        if (!row.transactionId || row.transactionId === path.id) throw new ComplianceFileError(503, 'Não foi possível ler o arquivo da nota no Storage.');
+        try { [bytes] = await bucket.file(complianceStoragePath(uid, path.project, row.transactionId, file.id, file.name)).download(); }
+        catch { throw new ComplianceFileError(503, 'Não foi possível ler o arquivo da nota no Storage.'); }
+      }
       if (bytes.length !== file.sizeBytes || bytes.length > COMPLIANCE_MAX_BYTES || digest(bytes) !== file.sha256) {
         throw new ComplianceFileError(422, 'Não foi possível validar a integridade do arquivo da nota.');
       }

@@ -236,6 +236,45 @@ test('recebimento alimenta parcela, caixa, DRE, Dashboard e pendências de notas
   assert.equal(row('transactions', current.transactionId).invoiceStatus, 'Emitida');
 });
 
+test('nota, parcela e recebimento se recompõem e correções feitas nos dois lados permanecem sincronizadas', async () => {
+  db.clear();
+  const { projectId } = await service.confirmQuoteAndGenerateProject(prepareQuote(100));
+  let parcel = rows('parcelas')[0];
+  const invoiceDetails = { number: '0023', issuedDate: today, url: '' };
+  db.set('transactions/forecast-linked', { ...audit, projectId, projectName: 'Obra', amount: parcel.amount,
+    date: today, dueDate: parcel.dueDate, entryKind: 'income', status: 'A vencer', isForecast: true,
+    installmentId: parcel.id, description: 'Recebimento previsto', paymentMethod: 'Pix', invoiceStatus: 'Emitida', invoiceDetails });
+  db.set('parcelas/' + parcel.id, { ...db.get('parcelas/' + parcel.id), transactionId: 'forecast-linked' });
+  parcel = row('parcelas', parcel.id);
+  await service.markInstallmentReceived(uid, actor, parcel, today, 'Pix');
+  parcel = row('parcelas', parcel.id);
+  assert.deepEqual(parcel.invoiceDetails, invoiceDetails);
+  assert.equal(parcel.invoiceStatus, 'Emitida');
+  const movementId = parcel.transactionId;
+  db.set('transactions/' + movementId, { ...db.get('transactions/' + movementId), installmentId: '' });
+  await service.correctReceipt(uid, 'Responsável administrativo', { transactionId: movementId }, { date: domain.addDaysISO(today, -1), amount: 875.25, dueDate: today });
+  assert.equal(row('transactions', movementId).installmentId, parcel.id);
+  assert.equal(row('transactions', movementId).amount, 875.25);
+  assert.equal(row('parcelas', parcel.id).amount, 875.25);
+  assert.equal(row('parcelas', parcel.id).receivedDate, domain.addDaysISO(today, -1));
+  assert.equal(row('parcelas', parcel.id).createdBy, actor);
+  assert.equal(row('parcelas', parcel.id).updatedBy, 'Responsável administrativo');
+  await service.updateRecord('parcelas', parcel.id, uid, actor, { amount: 920 }, 'Valor corrigido');
+  assert.equal(row('transactions', movementId).amount, 920);
+  db.set('parcelas/' + parcel.id, { ...db.get('parcelas/' + parcel.id), transactionId: '' });
+  await service.markReceiptInvoiceIssued(uid, actor, { installmentId: parcel.id });
+  assert.equal(row('parcelas', parcel.id).transactionId, movementId);
+  assert.equal(rows('transactions').filter((item) => item.status === 'Recebido').length, 1);
+  db.delete('transactions/' + movementId);
+  await service.markReceiptInvoiceIssued(uid, actor, { installmentId: parcel.id });
+  const repaired = row('parcelas', parcel.id);
+  assert.equal(row('transactions', repaired.transactionId).amount, 920);
+  assert.deepEqual(row('transactions', repaired.transactionId).invoiceDetails, invoiceDetails);
+  assert.equal(domain.getInvoiceReceipts(state().transactions, state().installments)[0].invoiceStatus, 'Emitida');
+  assert.equal(rows('transactions').filter((item) => item.status === 'Recebido').length, 1);
+  assert.ok(rows('auditLogs').some((item) => item.summary === 'Recebimento sincronizado' && item.beforeValue.includes('875')));
+});
+
 test('a alocação semanal alimenta o centro de custo e o envio da folha gera uma única despesa prevista por linha', async () => {
   db.clear();
   const month = '2026-11';

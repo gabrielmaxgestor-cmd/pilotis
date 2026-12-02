@@ -1,6 +1,8 @@
 import { EMPTY_TENDER_CHECKLIST, pncpNoticeParts, pncpTenderId, type PncpNotice } from '../domain/pncp';
 import { quickStageDefaults, standardStageChecklist, validateStandardChecklist } from '../domain/stageQuick';
 import { stageDelayReason } from '../domain/projectOperations';
+import { receiptState } from '../domain/receiptState';
+import { receiptSynchronization, type ReceiptCorrection } from '../domain/receiptSynchronization';
 import { validCashMinimum, validCashWarningMonths } from '../domain/cashWarnings';
 import { validNoticePreferences } from '../domain/externalNotices';
 import { resolveReceiptInvoiceTarget, safeInvoiceUrl } from '../domain/receiptInvoices';
@@ -386,6 +388,18 @@ export async function updateRecord<T extends Record<string, unknown>>(
   beforeValue = '',
   afterValue = ''
 ): Promise<void> {
+  const receiptFields = ['date', 'receivedDate', 'amount', 'dueDate', 'paymentMethod', 'invoiceStatus'];
+  if (['transactions', 'parcelas'].includes(collectionName) && Object.keys(payload).some((key) => receiptFields.includes(key))) {
+    const current = (await getDoc(doc(db, collectionName, id))).data();
+    const received = collectionName === 'parcelas' ? current?.status === 'Recebida'
+      : current?.entryKind === 'income' && current.status === 'Recebido' && !current.isForecast;
+    if (received && current?.ownerUid === uid) {
+      if (Object.keys(payload).some((key) => !receiptFields.includes(key))) throw new Error('Use a correção de recebimento para alterar os dados financeiros vinculados.');
+      const { receivedDate, ...fields } = payload;
+      return correctReceipt(uid, actor, collectionName === 'parcelas' ? { installmentId: id } : { transactionId: id },
+        { ...fields, ...(receivedDate !== undefined ? { date: receivedDate } : {}) } as ReceiptCorrection);
+    }
+  }
   const ref = doc(db, collectionName, id);
   const auditRef = doc(db, 'auditLogs', generateId('aud'));
   try {
@@ -1597,14 +1611,20 @@ async function readInstallmentForReceipt(tx: Transaction, uid: string, installme
     throw new InstallmentValidationError('A parcela já foi recebida ou não pertence à empresa.');
   }
 
-  const previousRef = installment.transactionId ? doc(db, 'transactions', installment.transactionId) : null;
-  const previous = previousRef ? (await tx.get(previousRef)).data() as FinancialTransaction | undefined : undefined;
+  let previousRef = installment.transactionId ? doc(db, 'transactions', installment.transactionId) : null;
+  let previous = previousRef ? (await tx.get(previousRef)).data() as FinancialTransaction | undefined : undefined;
+  if (!previous) {
+    const matches = await receiptLookup<FinancialTransaction>(tx, uid, 'transactions', 'installmentId', installmentId);
+    const usable = matches.filter((row) => row.entryKind === 'income' && !isReversalStatus(row.status));
+    if (usable.length > 1) throw new InstallmentValidationError('Há recebimentos duplicados para a parcela. Nenhum valor foi alterado.');
+    if (usable.length) { previous = usable[0]; previousRef = doc(db, 'transactions', usable[0].id); }
+  }
   if (previous && (
     previous.ownerUid !== uid || previous.entryKind !== 'income' || isReversalStatus(previous.status) ||
     previous.projectId !== installment.projectId ||
     (previous.installmentId && previous.installmentId !== installmentId)
   )) {
-    throw new InstallmentValidationError('O lançamento associado à parcela precisa ser revisado.');
+    throw new InstallmentValidationError('O recebimento aponta para outro registro. Nenhum valor foi alterado.');
   }
   return { ref, installment, previousRef, previous };
 }
@@ -1620,6 +1640,7 @@ function stageInstallmentReceipt(
 ) {
   const { ref, installment, previousRef, previous } = context;
   const txRef = previous && previousRef ? previousRef : doc(db, 'transactions', newTransactionId);
+  const invoice = receiptState(previous, installment);
   const movement = {
     date: receipt.date,
     dueDate: installment.dueDate,
@@ -1627,7 +1648,8 @@ function stageInstallmentReceipt(
     installmentId,
     isForecast: false,
     status: 'Recebido',
-    invoiceStatus: installment.invoiceStatus || 'A emitir',
+    invoiceStatus: invoice.invoiceStatus,
+    ...(invoice.invoiceDetails ? { invoiceDetails: invoice.invoiceDetails } : {}),
     paymentMethod: receipt.paymentMethod,
     ...(receipt.statementKey ? { statementKey: receipt.statementKey } : {}),
     updatedBy: actor,
@@ -1650,6 +1672,7 @@ function stageInstallmentReceipt(
   }
   tx.update(ref, {
     status: 'Recebida', receivedDate: receipt.date, transactionId: txRef.id,
+    invoiceStatus: invoice.invoiceStatus, ...(invoice.invoiceDetails ? { invoiceDetails: invoice.invoiceDetails } : {}),
     updatedBy: actor, updatedAt: serverTimestamp(),
   });
   tx.set(doc(db, 'auditLogs', generateId('aud')), {
@@ -1825,38 +1848,57 @@ export async function settleFinancialBatch(uid: string, actor: ActorRole, target
   });
 }
 
-export async function correctInstallmentReceipt(uid: string, actor: ActorRole, id: string, date: string, paymentMethod: string) {
-  if (!isValidISODate(date) || date > planningTodayISO() || !paymentMethod.trim()) throw new Error('Informe a data efetiva e a forma de recebimento.');
-  await runTransaction(db, async (tx) => {
-    const ref = doc(db, 'parcelas', id);
-    const parcel = (await tx.get(ref)).data() as Installment | undefined;
-    if (!parcel || parcel.ownerUid !== uid || parcel.status !== 'Recebida' || !parcel.transactionId) throw new Error('Recebimento indisponível para edição.');
-    const movementRef = doc(db, 'transactions', parcel.transactionId);
-    const movement = (await tx.get(movementRef)).data() as FinancialTransaction | undefined;
-    if (!movement || movement.ownerUid !== uid || movement.status !== 'Recebido' || movement.installmentId !== id) throw new Error('Revise o lançamento vinculado.');
-    tx.update(ref, { receivedDate: date, updatedBy: actor, updatedAt: serverTimestamp() });
-    tx.update(movementRef, { date, paymentMethod: clampStr(paymentMethod, 60), updatedBy: actor, updatedAt: serverTimestamp() });
-    tx.set(doc(db, 'auditLogs', generateId('aud')), { ownerUid: uid, registeredBy: actor, action: 'Atualização', entityType: 'parcelas', entityId: id,
-      summary: clampStr('Recebimento corrigido: ' + parcel.label, 240), beforeValue: parcel.receivedDate + ' · ' + movement.paymentMethod,
-      afterValue: date + ' · ' + clampStr(paymentMethod, 60), createdAt: serverTimestamp() });
+async function receiptLookup<T>(tx: Transaction, uid: string, name: string, field: string, value: string): Promise<(T & { id: string })[]> {
+  const snapshots = await readAllPages(query(collection(db, name), where('ownerUid', '==', uid), where(field, '==', value)));
+  const current = await Promise.all(snapshots.map((row) => tx.get(row.ref)));
+  return current.filter((row) => row.exists()).map((row) => ({ ...row.data(), id: row.id } as T & { id: string }));
+}
+async function resolveReceipt(tx: Transaction, uid: string, target: InvoiceReceiptTarget) {
+  return resolveReceiptInvoiceTarget(uid, target, {
+    transaction: async (id) => (await tx.get(doc(db, 'transactions', id))).data() as FinancialTransaction | undefined,
+    installment: async (id) => (await tx.get(doc(db, 'parcelas', id))).data() as Installment | undefined,
+    transactionsForInstallment: (id) => receiptLookup<FinancialTransaction>(tx, uid, 'transactions', 'installmentId', id),
+    installmentsForTransaction: (id) => receiptLookup<Installment>(tx, uid, 'parcelas', 'transactionId', id),
   });
+}
+function writeReceiptSynchronization(tx: Transaction, uid: string, actor: ActorRole, row: Awaited<ReturnType<typeof resolveReceipt>>, correction: ReceiptCorrection) {
+  const plan = receiptSynchronization(row, generateId('tx'), correction);
+  const audit = { updatedBy: actor, updatedAt: serverTimestamp() };
+  if (row.transaction) tx.update(doc(db, 'transactions', plan.transactionId), { ...plan.transactionPatch, ...audit });
+  else tx.set(doc(db, 'transactions', plan.transactionId), { ...plan.newTransaction!, ...auditFields(uid, actor) });
+  if (plan.installmentPatch) tx.update(doc(db, 'parcelas', row.installmentId), { ...plan.installmentPatch, ...audit });
+  return plan;
+}
+export async function correctReceipt(uid: string, actor: ActorRole, target: InvoiceReceiptTarget, correction: ReceiptCorrection) {
+  if (correction.date !== undefined && (!isValidISODate(correction.date) || correction.date > planningTodayISO()) ||
+    correction.amount !== undefined && (!Number.isFinite(correction.amount) || roundCents(correction.amount) <= 0) ||
+    correction.dueDate !== undefined && !isValidISODate(correction.dueDate) ||
+    correction.paymentMethod !== undefined && !correction.paymentMethod.trim()) throw new Error('Confira data, valor, vencimento e forma do recebimento.');
+  if (correction.invoiceDetails) throw new Error('Registre a nota fiscal pela ação de nota fiscal.');
+  await runTransaction(db, async (tx) => {
+    const row = await resolveReceipt(tx, uid, target);
+    const before = receiptState(row.transaction, row.installment);
+    const changes = { ...correction, ...(correction.amount !== undefined ? { amount: roundCents(correction.amount) } : {}),
+      ...(correction.paymentMethod !== undefined ? { paymentMethod: clampStr(correction.paymentMethod.trim(), 60) } : {}) };
+    const plan = writeReceiptSynchronization(tx, uid, actor, row, changes);
+    tx.set(doc(db, 'auditLogs', generateId('aud')), { ownerUid: uid, registeredBy: actor, action: 'Atualização',
+      entityType: row.installment ? 'parcelas' : 'transactions', entityId: row.installmentId || row.transactionId,
+      summary: 'Recebimento sincronizado', beforeValue: [before.date, formatBRL(before.amount), before.dueDate, before.paymentMethod, before.invoiceStatus].join(' · '),
+      afterValue: [plan.state.date, formatBRL(plan.state.amount), plan.state.dueDate, plan.state.paymentMethod, plan.state.invoiceStatus].join(' · '), createdAt: serverTimestamp() });
+  });
+}
+export async function correctInstallmentReceipt(uid: string, actor: ActorRole, id: string, date: string, paymentMethod: string, amount?: number) {
+  return correctReceipt(uid, actor, { installmentId: id }, { date, paymentMethod, ...(amount !== undefined ? { amount } : {}) });
 }
 
 export async function markReceiptInvoiceIssued(uid: string, actor: ActorRole, target: InvoiceReceiptTarget): Promise<void> {
   await runTransaction(db, async (tx) => {
-    const { transaction, installment, transactionId, installmentId } = await resolveReceiptInvoiceTarget(uid, target, {
-      transaction: async (id) => (await tx.get(doc(db, 'transactions', id))).data() as FinancialTransaction | undefined,
-      installment: async (id) => (await tx.get(doc(db, 'parcelas', id))).data() as Installment | undefined,
-    });
+    const row = await resolveReceipt(tx, uid, target);
+    const { transaction, installment, transactionId, installmentId } = row;
 
-    const previous = transaction?.invoiceStatus ?? installment?.invoiceStatus;
+    const previous = receiptState(transaction, installment).invoiceStatus;
     if (previous === 'Não se aplica') throw new Error('A nota está registrada como “Não se aplica” no Financeiro.');
-    const patch = { invoiceStatus: 'Emitida', updatedBy: actor, updatedAt: serverTimestamp() };
-    const changeTransaction = transaction && transaction.invoiceStatus !== 'Emitida';
-    const changeInstallment = installment && installment.invoiceStatus !== 'Emitida';
-    if (!changeTransaction && !changeInstallment) return;
-    if (changeTransaction) tx.update(doc(db, 'transactions', transactionId), patch);
-    if (changeInstallment) tx.update(doc(db, 'parcelas', installmentId), patch);
+    writeReceiptSynchronization(tx, uid, actor, row, { invoiceStatus: 'Emitida' });
     tx.set(doc(db, 'auditLogs', generateId('aud')), {
       ownerUid: uid, registeredBy: actor, action: 'Atualização', entityType: installment ? 'parcelas' : 'transactions',
       summary: clampStr('Nota fiscal emitida · ' + (transaction?.description || installment?.label || 'Recebimento'), 240),

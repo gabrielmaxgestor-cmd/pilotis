@@ -899,7 +899,7 @@ service cloud.firestore {
     }
 
     match /parcelas/{installmentId} {
-      allow get: if isValidId(installmentId) && isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow get: if isValidId(installmentId) && isSignedIn() && (resource == null || existing().ownerUid == request.auth.uid);
       allow list: if isBoundedList() && isSignedIn() && existing().ownerUid == request.auth.uid;
       allow create: if isValidId(installmentId) && isSignedIn() && isValidInstallment(incoming())
         && validNewReference(incoming(), 'clients', 'clientId')
@@ -917,11 +917,10 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (existing().status == 'Recebida' && incoming().status == 'A vencer'
           ? receiptRestoration(installmentId)
-          : !incoming().diff(existing()).affectedKeys().hasAny(['reminderMessageId', 'reminderSentAt', 'invoiceDetails'])
+          : !incoming().diff(existing()).affectedKeys().hasAny(['reminderMessageId', 'reminderSentAt'])
             && isValidInstallment(incoming()) && incoming().get('receiptReversalAuditId', '') == existing().get('receiptReversalAuditId', '')
-            && (existing().status != 'Recebida' || incoming().diff(existing()).affectedKeys().hasOnly([
-              'invoiceStatus', 'updatedBy', 'updatedAt'
-            ]) || validReceiptDateCorrection(installmentId, incoming())));
+            && (incoming().status == 'Recebida' ? validReceiptDateCorrection(installmentId, incoming())
+              : existing().status != 'Recebida' && !incoming().diff(existing()).affectedKeys().hasAny(['invoiceDetails'])));
       allow update: if isValidId(installmentId) && isOwner(existing().ownerUid)
         && incoming().get('reminderSentAt', null) == request.time
         && validInstallmentReminder(installmentId, existing(), incoming());
@@ -1204,30 +1203,56 @@ service cloud.firestore {
         && data.invoiceStatus == 'Não se aplica';
     }
 
+    function invoiceMayBeCopied(before, after, source) {
+      return after.get('invoiceDetails', null) == before.get('invoiceDetails', null)
+        || (exists(source) && get(source).data.get('invoiceDetails', null) != null
+          && after.get('invoiceDetails', null) == get(source).data.invoiceDetails);
+    }
     function validReceiptDateCorrection(id, after) {
       let movement = getAfter(/databases/$(database)/documents/transactions/$(after.transactionId)).data;
-      return existing().status == 'Recebida' && after.status == 'Recebida'
-        && after.diff(existing()).affectedKeys().hasOnly(['receivedDate', 'updatedBy', 'updatedAt'])
+      return after.status == 'Recebida'
+        && after.diff(existing()).affectedKeys().hasOnly(['status', 'receivedDate', 'amount', 'dueDate', 'transactionId', 'invoiceStatus', 'invoiceDetails', 'updatedBy', 'updatedAt'])
         && validMaterialDate(after.receivedDate) && after.receivedDate.size() == 10
         && movement.ownerUid == request.auth.uid && movement.installmentId == id
-        && movement.status == 'Recebido' && movement.date == after.receivedDate;
+        && movement.projectId == after.projectId && movement.entryKind == 'income'
+        && movement.status == 'Recebido' && !movement.isForecast && movement.date == after.receivedDate
+        && movement.amount == after.amount && movement.dueDate == after.dueDate
+        && movement.get('invoiceStatus', 'A emitir') == after.get('invoiceStatus', 'A emitir')
+        && movement.get('invoiceDetails', null) == after.get('invoiceDetails', null)
+        && invoiceMayBeCopied(existing(), after, /databases/$(database)/documents/transactions/$(after.transactionId))
+        && (after.transactionId == existing().get('transactionId', '') || existing().get('transactionId', '') == ''
+          || !exists(/databases/$(database)/documents/transactions/$(existing().transactionId)));
+    }
+    function validPairedReceiptTransaction(id, after) {
+      let parcel = getAfter(/databases/$(database)/documents/parcelas/$(after.installmentId)).data;
+      return after.entryKind == 'income' && after.status == 'Recebido' && !after.isForecast
+        && parcel.ownerUid == request.auth.uid && parcel.status == 'Recebida' && parcel.projectId == after.projectId
+        && parcel.transactionId == id && parcel.receivedDate == after.date && parcel.amount == after.amount && parcel.dueDate == after.dueDate
+        && parcel.get('invoiceStatus', 'A emitir') == after.get('invoiceStatus', 'A emitir')
+        && parcel.get('invoiceDetails', null) == after.get('invoiceDetails', null);
     }
     function validReceiptMovementCorrection(id, before, after) {
-      let parcel = getAfter(/databases/$(database)/documents/parcelas/$(after.installmentId)).data;
-      return before.status == 'Recebido' && after.status == 'Recebido'
-        && after.diff(before).affectedKeys().hasOnly(['date', 'paymentMethod', 'updatedBy', 'updatedAt'])
-        && isValidNonEmptyStr(after.paymentMethod, 60)
-        && parcel.ownerUid == request.auth.uid && parcel.status == 'Recebida'
-        && parcel.transactionId == id && parcel.receivedDate == after.date;
+      return before.entryKind == 'income'
+        && after.diff(before).affectedKeys().hasOnly(['date', 'amount', 'dueDate', 'installmentId', 'status', 'isForecast', 'invoiceStatus', 'invoiceDetails', 'paymentMethod', 'updatedBy', 'updatedAt'])
+        && validPairedReceiptTransaction(id, after)
+        && invoiceMayBeCopied(before, after, /databases/$(database)/documents/parcelas/$(after.installmentId));
+    }
+    function validStandaloneReceiptCorrection(before, after) {
+      return before.entryKind == 'income' && before.status == 'Recebido' && !before.isForecast && before.get('installmentId', '') == ''
+        && after.diff(before).affectedKeys().hasOnly(['date', 'amount', 'dueDate', 'invoiceStatus', 'paymentMethod', 'updatedBy', 'updatedAt']);
     }
     match /transactions/{txId} {
-      allow get: if isValidId(txId) && isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow get: if isValidId(txId) && isSignedIn() && (resource == null || existing().ownerUid == request.auth.uid);
       allow list: if isBoundedList() && isSignedIn() && existing().ownerUid == request.auth.uid;
       allow create: if isValidId(txId) && isSignedIn()
         && incoming().createdAt == request.time && incoming().updatedAt == request.time
         && (incoming().status == 'Estorno'
           ? validInverse(txId, incoming())
-          : !('invoiceDetails' in incoming()) && isValidTransaction(incoming()) && !hasReversalFields(incoming())
+          : (!('invoiceDetails' in incoming()) || (isValidId(incoming().get('installmentId', ''))
+              && invoiceMayBeCopied({}, incoming(), /databases/$(database)/documents/parcelas/$(incoming().installmentId))))
+            && isValidTransaction(incoming()) && !hasReversalFields(incoming())
+            && (!(incoming().entryKind == 'income' && incoming().status == 'Recebido' && isValidId(incoming().get('installmentId', '')))
+              || validPairedReceiptTransaction(txId, incoming()))
             && validNewReference(incoming(), 'projects', 'projectId')
             && validNewReference(incoming(), 'quotes', 'quoteId')
             && validNewReference(incoming(), 'employees', 'payrollEmployeeId'));
@@ -1240,7 +1265,8 @@ service cloud.firestore {
           ? validReversalUpdate(txId, existing(), incoming())
           : !hasReversalFields(existing()) && !hasReversalFields(incoming())
             && ((existing().isForecast && !('invoiceDetails' in incoming()))
-              || incoming().diff(existing()).affectedKeys().hasOnly(['invoiceStatus', 'updatedBy', 'updatedAt'])
+              || (existing().get('installmentId', '') == '' && incoming().diff(existing()).affectedKeys().hasOnly(['invoiceStatus', 'updatedBy', 'updatedAt']))
+              || validStandaloneReceiptCorrection(existing(), incoming())
               || ('installmentId' in incoming() && validReceiptMovementCorrection(txId, existing(), incoming())))
             && isValidTransaction(incoming())
             && validChangedReference('projects', 'projectId')

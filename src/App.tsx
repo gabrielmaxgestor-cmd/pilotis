@@ -19,6 +19,7 @@ import { ToastProvider } from './components/ui/Toast';
 import { useCurrentUser } from './hooks/useCurrentUser';
 import { importLegacyDailyQueue, startFieldSync } from './services/fieldQueue';
 import { subscribePilotisCollections } from './services/pilotisService';
+import { synchronizeReceiptView } from './domain/receiptState';
 import { readEmailAction } from './services/emailActions';
 import type { ModuleKey, PilotisDataState } from './types/pilotis';
 
@@ -200,7 +201,7 @@ function AuthenticatedShell({
   });
 
   const [records, setData] = useState<PilotisDataState>(INITIAL_DATA_STATE);
-  const data = useMemo(() => activePilotisData(records), [records]);
+  const data = useMemo(() => synchronizeReceiptView(activePilotisData(records)), [records]);
   const [dashboardReady, setDashboardReady] = useState(false);
   const [historyLoadState, setHistoryLoadState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [dashboardLoadFailed, setDashboardLoadFailed] = useState(false);
