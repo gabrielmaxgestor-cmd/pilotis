@@ -103,15 +103,26 @@ service cloud.firestore {
         && n.types.due is bool && n.types.overdue is bool && n.types.certificates is bool && n.types.cash is bool;
     }
 
+    function validGettingStarted(value) {
+      let steps = ['company', 'access', 'charges', 'goals', 'import', 'team'];
+      return value is map && value.keys().hasAll(['completed', 'skipped', 'current', 'finished'])
+        && value.keys().hasOnly(['completed', 'skipped', 'current', 'finished'])
+        && value.completed is list && value.skipped is list && value.finished is bool
+        && value.current in steps && value.completed.size() <= 6 && value.skipped.size() <= 6
+        && value.completed.hasOnly(steps) && value.skipped.hasOnly(steps)
+        && value.completed.toSet().size() == value.completed.size() && value.skipped.toSet().size() == value.skipped.size()
+        && !value.completed.hasAny(value.skipped);
+    }
     function isValidCompanySettings(data) {
       return data.keys().hasAll(['ownerUid', 'companyName', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt'])
         && data.keys().hasOnly([
           'ownerUid', 'companyName', 'cnpj', 'fiscalAddress', 'city', 'email', 'phone',
           'accentColor', 'logoDataUrl', 'pdfShowLogo', 'popPdfHeader', 'popPdfFooter', 'whatsappTemplates', 'invoiceIssuerUrl', 'invoiceAlertDays', 'noticePreferences', 'inssRate', 'fgtsRate', 'vacationRate',
-          'cashMinimum', 'cashWarningMonths', 'thirteenthRate', 'targetMarginPct', 'taxParamsEffectiveDate', 'taxParamsSource',
+          'gettingStarted', 'cashMinimum', 'cashWarningMonths', 'thirteenthRate', 'targetMarginPct', 'taxParamsEffectiveDate', 'taxParamsSource',
           'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
         ])
         && hasAuditFields(data)
+        && (!('gettingStarted' in data) || validGettingStarted(data.gettingStarted))
         && isValidNonEmptyStr(data.companyName, 120)
         && (!('cnpj' in data) || isValidStr(data.cnpj, 24))
         && (!('fiscalAddress' in data) || isValidStr(data.fiscalAddress, 240))

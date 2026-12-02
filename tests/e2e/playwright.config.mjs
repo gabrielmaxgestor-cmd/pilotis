@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 
 export default defineConfig({
   testDir: '.',
-  testMatch: 'lifecycle.spec.mjs',
+  testMatch: '*.spec.mjs',
   workers: 1,
   timeout: 240_000,
   expect: { timeout: 15_000 },

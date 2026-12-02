@@ -58,6 +58,7 @@ const HistoryReportsView = lazy(() => import('./modules/HistoryReportsView').the
 const SettingsView = lazy(() =>
   import('./modules/SettingsView').then((m) => ({ default: m.SettingsView }))
 );
+const GettingStartedView = lazy(() => import('./modules/GettingStartedView').then((m) => ({ default: m.GettingStartedView })));
 const TeamView = lazy(() =>
   import('./modules/TeamView').then((m) => ({ default: m.TeamView }))
 );
@@ -203,11 +204,17 @@ function AuthenticatedShell({
   const [records, setData] = useState<PilotisDataState>(INITIAL_DATA_STATE);
   const data = useMemo(() => synchronizeReceiptView(activePilotisData(records)), [records]);
   const [dashboardReady, setDashboardReady] = useState(false);
+  const [settingsReady, setSettingsReady] = useState(false);
   const [historyLoadState, setHistoryLoadState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [dashboardLoadFailed, setDashboardLoadFailed] = useState(false);
   const [accountingLoadState, setAccountingLoadState] = useState<'loading' | 'failed' | 'ready'>('loading');
   const [selectedProjectId, setSelectedProjectId] = useViewParam('planning.obra');
   const query = useViewSearch();
+  const [gettingStartedOpen, setGettingStartedOpen] = useState(false);
+  const [gettingStartedDismissed, setGettingStartedDismissed] = useState(false);
+  const requestedGettingStarted = query.get('primeirosPassos');
+  const showGettingStarted = dashboardReady && settingsReady && !dashboardLoadFailed && (!!requestedGettingStarted || gettingStartedOpen ||
+    (!gettingStartedDismissed && !data.settings?.gettingStarted?.finished));
   const archiveEntities: readonly ArchivableCollection[] | undefined = route === 'clients' ? ['clients', 'quotes']
     : route === 'planning' ? ['projects'] : route === 'team' ? ['employees'] : undefined;
   const archiveParam = route + '.arquivados';
@@ -262,7 +269,7 @@ function AuthenticatedShell({
       }
       if (DASHBOARD_COLLECTIONS.has(key)) setDashboardLoadFailed(true);
       else console.error('Falha ao sincronizar os registros de ' + key);
-    });
+    }, () => setSettingsReady(true));
     return () => {
       unsub();
     };
@@ -319,7 +326,10 @@ function AuthenticatedShell({
             {showArchived ? 'Voltar aos ativos' : 'Arquivados'}
           </Button>
         </div>}
-        {showArchived && archiveEntities ? <ArchivedRecords uid={uid} data={records} entities={archiveEntities} scope={route} /> :
+        {showGettingStarted ? <Suspense fallback={<ModuleLoadingFallback />}><GettingStartedView uid={uid} data={data} companyEmail={companyEmail} initialStep={requestedGettingStarted ?? undefined} onExit={() => {
+          setGettingStartedOpen(false); setGettingStartedDismissed(true);
+          updateViewUrl({ primeirosPassos: undefined }); navigateTo('dashboard');
+        }} /></Suspense> : showArchived && archiveEntities ? <ArchivedRecords uid={uid} data={records} entities={archiveEntities} scope={route} /> :
         <Suspense fallback={<ModuleLoadingFallback />}>
 
           {route === 'more' && (
@@ -429,6 +439,7 @@ function AuthenticatedShell({
               data={data}
               companyEmail={companyEmail}
               initialTab={query.get('settings.aba') ?? undefined}
+              onOpenGettingStarted={() => setGettingStartedOpen(true)}
             />
           )}
         </Suspense>}

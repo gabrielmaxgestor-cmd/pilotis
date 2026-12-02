@@ -380,6 +380,12 @@ test('a confirmação grava obra, PDF, parcelas e checklist no banco nomeado', {
     const cashSettings = (await getDocFromServer(settingsRef)).data();
     assert.equal(cashSettings.cashMinimum, 1250.35);
     assert.equal(cashSettings.cashWarningMonths, 7);
+    const gettingStarted = { completed: ['company', 'access'], skipped: ['charges'], current: 'goals', finished: false };
+    await upsertCompanySettings(uid, actor, cashSettings, { gettingStarted });
+    assert.deepEqual((await getDocFromServer(settingsRef)).data().gettingStarted, gettingStarted);
+    for (const invalid of [{ ...gettingStarted, skipped: ['company'] }, { ...gettingStarted, current: 'unknown' }, { ...gettingStarted, completed: ['company', 'company'] }]) {
+      await assert.rejects(updateDoc(settingsRef, { gettingStarted: invalid, updatedAt: serverTimestamp() }), denial);
+    }
     for (const invalid of [{ cashMinimum: -1 }, { cashWarningMonths: 2.5 }, { cashWarningMonths: 13 }]) {
       await assert.rejects(updateDoc(settingsRef, { ...invalid, updatedAt: serverTimestamp() }), denial);
     }

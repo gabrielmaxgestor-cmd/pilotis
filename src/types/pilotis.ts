@@ -37,6 +37,7 @@ export interface WhatsAppSend extends AuditMeta {
 }
 
 export interface CompanySettings extends AuditMeta {
+  gettingStarted?: import('../domain/gettingStarted').GettingStartedProgress;
   id: string;
   companyName: string;
   cnpj: string;

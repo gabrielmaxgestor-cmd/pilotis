@@ -1326,6 +1326,7 @@ export function FinancialView({
             <AlertNote tone="warn" title="Encargos trabalhistas não configurados">
               A projeção considera apenas o salário-base da equipe até que INSS, FGTS, férias e 13º
               sejam configurados em Configurações.
+              {' '}<a className="underline font-semibold" href="/configuracoes?primeirosPassos=charges">Configurar encargos no assistente</a>
             </AlertNote>
           )}
 

@@ -34,13 +34,14 @@ registerHooks({
 
 const db = new Map();
 const listeners = new Set();
+let mockSettingsFromCache = false;
 let rejectCommit = false;
 const makeRef = (...parts) => {
   const path = parts.join('/');
   return { path, id: path.split('/').at(-1) };
 };
 function snapshot(ref) {
-  return { id: ref.id, ref, exists: () => db.has(ref.path), data: () => db.get(ref.path) };
+  return { id: ref.id, ref, metadata: { fromCache: mockSettingsFromCache }, exists: () => db.has(ref.path), data: () => db.get(ref.path) };
 }
 const byCollection = (path) => [...db.keys()].filter((key) => key.startsWith(path + '/') && !key.slice(path.length + 1).includes('/'));
 function readQuery(source) {
@@ -104,9 +105,10 @@ globalThis.__pilotisTestFirestore = {
     await writer.commit();
     return result;
   },
-  onSnapshot: (source, publish) => {
+  onSnapshot: (source, optionsOrPublish, maybePublish) => {
+    const publish = typeof optionsOrPublish === 'function' ? optionsOrPublish : maybePublish;
     const notify = () => {
-      if (listeners.has(notify)) publish(readQuery(source));
+      if (listeners.has(notify)) publish(source.path.split('/').length % 2 === 0 ? snapshot(source) : readQuery(source));
     };
     listeners.add(notify);
     queueMicrotask(notify);
@@ -119,6 +121,20 @@ const domain = await import('../src/domain/index.ts');
 const paging = await import('../src/lib/firestorePages.ts');
 const uid = 'company';
 const actor = 'Sócio';
+test('primeiros passos aguarda o progresso do servidor antes de retomar uma etapa do cache', async () => {
+  let ready = 0, settings;
+  mockSettingsFromCache = true;
+  const stop = service.subscribePilotisCollections(uid, (partial) => { if ('settings' in partial) settings = partial.settings; }, () => assert.fail('Erro na assinatura'), () => ready++);
+  try {
+    await new Promise(setImmediate);
+    assert.equal(ready, 0);
+    db.set('companySettings/' + uid, { ownerUid: uid, companyName: 'Empresa', gettingStarted: { current: 'goals', completed: ['company', 'access'], skipped: ['charges'], finished: false } });
+    mockSettingsFromCache = false;
+    for (const notify of listeners) notify();
+    assert.equal(ready, 1);
+    assert.equal(settings.gettingStarted.current, 'goals');
+  } finally { stop(); mockSettingsFromCache = false; db.delete('companySettings/' + uid); }
+});
 const today = domain.planningTodayISO();
 const audit = { ownerUid: uid, createdBy: actor, updatedBy: actor };
 const row = (collection, id) => ({ ...db.get(collection + '/' + id), id });

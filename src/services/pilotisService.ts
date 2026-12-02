@@ -2,6 +2,7 @@ import { EMPTY_TENDER_CHECKLIST, pncpNoticeParts, pncpTenderId, type PncpNotice 
 import { quickStageDefaults, standardStageChecklist, validateStandardChecklist } from '../domain/stageQuick';
 import { stageDelayReason } from '../domain/projectOperations';
 import { receiptState } from '../domain/receiptState';
+import { validGettingStarted } from '../domain/gettingStarted';
 import { receiptSynchronization, type ReceiptCorrection } from '../domain/receiptSynchronization';
 import { validCashMinimum, validCashWarningMonths } from '../domain/cashWarnings';
 import { validNoticePreferences } from '../domain/externalNotices';
@@ -241,6 +242,7 @@ export function subscribePilotisCollections(
   uid: string,
   onUpdate: (partial: Partial<PilotisDataState>) => void,
   onError: (key: keyof PilotisDataState) => void,
+  onSettingsReady?: () => void,
 ): () => void {
   const unsubs: Unsubscribe[] = [];
 
@@ -248,12 +250,14 @@ export function subscribePilotisCollections(
   unsubs.push(
     onSnapshot(
       settingsRef,
+      { includeMetadataChanges: true },
       (snap) => {
         onUpdate({
           settings: snap.exists()
             ? ({ id: snap.id, ...snap.data() } as CompanySettings)
             : null,
         });
+        if (!snap.metadata.fromCache) onSettingsReady?.();
       },
       () => onError('settings')
     )
@@ -498,6 +502,7 @@ export async function upsertCompanySettings(
 ): Promise<void> {
   const ref = doc(db, 'companySettings', uid);
   const auditRef = doc(db, 'auditLogs', generateId('aud'));
+  if (data.gettingStarted !== undefined && !validGettingStarted(data.gettingStarted)) throw new Error('Progresso de primeiros passos inválido.');
   if ((data.cashMinimum !== undefined && !validCashMinimum(data.cashMinimum)) ||
     (data.cashWarningMonths !== undefined && !validCashWarningMonths(data.cashWarningMonths))) {
     throw new Error('Confira o valor do caixa mínimo e os meses de antecedência.');
@@ -526,7 +531,7 @@ export async function upsertCompanySettings(
         companyName: clampStr(data.companyName || 'Pilotis Soluções Construtivas', 120),
         cnpj: clampStr(data.cnpj || '', 24),
         fiscalAddress: clampStr(data.fiscalAddress || '', 240),
-        city: clampStr(data.city || 'Valença · RJ', 80),
+        city: clampStr(data.city ?? '', 80),
         email: clampStr(data.email || '', 120),
         phone: clampStr(data.phone || '', 40),
         accentColor: clampStr(data.accentColor || '#9A6212', 20),
@@ -539,6 +544,7 @@ export async function upsertCompanySettings(
         ...(data.invoiceIssuerUrl !== undefined ? { invoiceIssuerUrl: data.invoiceIssuerUrl } : {}),
         ...(data.invoiceAlertDays !== undefined ? { invoiceAlertDays: data.invoiceAlertDays } : {}),
         ...(data.cashMinimum !== undefined ? { cashMinimum: data.cashMinimum } : {}),
+        ...(data.gettingStarted !== undefined ? { gettingStarted: data.gettingStarted } : {}),
         ...(data.cashWarningMonths !== undefined ? { cashWarningMonths: data.cashWarningMonths } : {}),
         inssRate: data.inssRate ?? 0,
         fgtsRate: data.fgtsRate ?? 0,

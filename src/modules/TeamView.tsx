@@ -77,13 +77,18 @@ export function TeamView({
   data,
   companyEmail,
   initialTab,
+  guided = false,
+  onGuidedBusy,
 }: {
   uid: string;
   data: PilotisDataState;
   companyEmail?: string | null;
   initialTab?: string;
+  guided?: boolean;
+  onGuidedBusy?: (busy: boolean) => void;
 }) {
-  const [tab, setTab] = useViewTab('team', TEAM_TABS, initialTab);
+  const [selectedTab, setTab] = useViewTab('team', TEAM_TABS, initialTab);
+  const tab = guided ? 'Cadastro' : selectedTab;
   const [selectedEmployeeId, setSelectedEmployeeId] = useViewParam('team.colaborador');
   const [recordId, setRecordId] = useViewParam('registro');
 
@@ -98,6 +103,7 @@ export function TeamView({
   const [payrollModalOpen, setPayrollModalOpen] = useState(false);
 
   const [saving, setSaving] = useState(false);
+  useEffect(() => { onGuidedBusy?.(saving); return () => onGuidedBusy?.(false); }, [saving, onGuidedBusy]);
   const [feedback, setFeedback] = useState<{ tone: 'ok' | 'bad' | 'info'; title: string; text: string } | null>(null);
 
   // Employee form
@@ -1172,7 +1178,7 @@ export function TeamView({
         </AlertNote>
       )}
 
-      <Tabs items={TEAM_TABS} active={tab} onChange={setTab} />
+      {!guided && <Tabs items={TEAM_TABS} active={tab} onChange={setTab} />}
       {tab === 'Folha e encargos'
         ? <ListToolbar key="folha" label="lançamentos da folha" list={payrollList} projects={[{ id: 'Empresa', name: 'Empresa' }, ...data.projects]} />
         : <ListToolbar key={tab} label="colaboradores" list={roster} projects={data.projects} />}
@@ -1645,6 +1651,7 @@ export function TeamView({
               {!monthlyPayroll.configured && (
                 <AlertNote tone="warn" title="Encargos não configurados">
                   Os valores-base permanecem visíveis. Informe as alíquotas da empresa e a vigência para enviar a folha.
+                  {' '}<a className="underline font-semibold" href="/configuracoes?primeirosPassos=charges">Configurar encargos no assistente</a>
                 </AlertNote>
               )}
               {monthlyPayroll.conflicts.length > 0 && (
