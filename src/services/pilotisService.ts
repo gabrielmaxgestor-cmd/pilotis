@@ -1101,7 +1101,10 @@ export async function applyScheduleTemplateToProject(params: {
   estimatedMonths?: number;
   pops: Pop[];
 }): Promise<void> {
-  const { uid, actor, project, templateType, startDate, estimatedMonths, pops } = params;
+  const { uid, actor, project, templateType, startDate, estimatedMonths } = params;
+  // A navegação pode ocorrer antes da primeira assinatura de POPs responder.
+  const pops = (await readAllPages(query(collection(db, 'pops'), where('ownerUid', '==', uid))))
+    .map((snapshot) => ({ ...snapshot.data(), id: snapshot.id } as Pop));
   const projectRef = doc(db, 'projects', project.id);
   await runTransaction(db, async (tx) => {
     const snapshot = await tx.get(projectRef);

@@ -141,8 +141,10 @@ test('do login ao encerramento da obra e garantia', async ({ page, context }, in
     await test.step('Concluir os pacotes do cronograma com o checklist de qualidade', async () => {
       for (const name of stageNames) {
         await page.getByRole('button', { name: new RegExp(name) }).click();
-        if (name === stageNames[0]) await dialog.getByLabel(criterion).check();
-        await dialog.getByLabel('Situação', { exact: true }).selectOption('Concluída');
+        const checklist = dialog.getByRole('group', { name: /Checklist (de qualidade do POP|padrão da etapa)/ });
+        await expect(checklist).toBeVisible();
+        for (const item of await checklist.getByRole('checkbox').all()) await item.check();
+        await dialog.locator('#stage-status').selectOption('Concluída');
         await dialog.getByRole('button', { name: 'Salvar etapa' }).click();
         await expect(dialog).toHaveCount(0);
       }
