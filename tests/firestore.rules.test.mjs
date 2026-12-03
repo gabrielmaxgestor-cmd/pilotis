@@ -86,6 +86,42 @@ async function loadConfirmationService(db) {
   }));
 }
 
+test('orçamento completo e auditoria cabem nas regras; tipos e IDs inválidos continuam bloqueados', { skip: !process.env.FIRESTORE_EMULATOR_HOST }, async () => {
+  const { initializeApp, deleteApp } = await import('firebase/app');
+  const { connectFirestoreEmulator, doc, getFirestore, serverTimestamp, setDoc, terminate, updateDoc, writeBatch } = await import('firebase/firestore');
+  const [host, port] = process.env.FIRESTORE_EMULATOR_HOST.split(':');
+  assert.ok(['127.0.0.1', 'localhost'].includes(host));
+  const uid = 'quote-budget-' + randomUUID();
+  const config = JSON.parse(await readFile(new URL('../firebase.json', import.meta.url), 'utf8'));
+  const app = initializeApp({ projectId: 'demo-pilotis' }, uid);
+  const db = getFirestore(app, config.firestore[0].database);
+  const actor = 'Responsável administrativo';
+  connectFirestoreEmulator(db, host, Number(port), { mockUserToken: { sub: uid, email: 'gabrielmaxgestor@gmail.com', email_verified: true } });
+  const meta = { ownerUid: uid, createdBy: actor, updatedBy: actor, createdAt: serverTimestamp(), updatedAt: serverTimestamp() };
+  const client = { ...meta, name: 'Cliente do orçamento completo', origin: 'Google', referredBy: '', city: '', phone: '', email: '', notes: '', status: 'Potencial', referralsCount: 0, testimonialStatus: 'Aguardando conclusão' };
+  const clientRef = doc(db, 'clients', 'client-' + uid);
+  const quoteRef = doc(db, 'quotes', 'quote-' + uid);
+  async function audited(ref, payload, type) {
+    const batch = writeBatch(db);
+    batch.set(ref, payload);
+    batch.set(doc(db, 'auditLogs', type + '-' + uid), { ownerUid: uid, registeredBy: actor, action: 'Criação', entityType: type, summary: 'Cadastro completo', beforeValue: '', afterValue: 'Cadastro completo', createdAt: serverTimestamp() });
+    await batch.commit();
+  }
+  try {
+    await audited(clientRef, client, 'clients');
+    await audited(quoteRef, { ...meta, code: 'Orç. completo', clientId: clientRef.id, clientName: client.name,
+      title: 'Obra com todos os campos do editor', type: 'Obra satélite', city: 'Valença', areaM2: 40, estimatedMonths: 1, validityDays: 30,
+      description: '', origin: '', laborCost: 900, subcontractCost: 0, equipmentCost: 0, bdiCost: 0, taxCost: 0,
+      pricingMarginPct: 10, totalValue: 1000, downPaymentPct: 0, installmentsCount: 1, probabilityPct: 80, status: 'Em negociação',
+      discardReason: '', lossReason: '', version: 'v1.0', versionHistory: ['v1.0|2026-01-01|1000.00|900.00|10.0|' + actor + '|Versão inicial'],
+      contractSignStatus: 'Não gerado', contractSignedAt: '', contractAddenda: [], addendaTotalValue: 0, projectId: '', promisedStartDate: '',
+    }, 'quotes');
+    await assert.rejects(updateDoc(quoteRef, { totalValue: -1, updatedAt: serverTimestamp() }), { code: 'permission-denied' });
+    await assert.rejects(updateDoc(quoteRef, { laborCost: '900', updatedAt: serverTimestamp() }), { code: 'permission-denied' });
+    for (const id of ['x'.repeat(129), 'ID com espaço']) await assert.rejects(setDoc(doc(db, 'clients', id), client), { code: 'permission-denied' });
+  } finally { await terminate(db); await deleteApp(app); }
+});
+
 test('a confirmação grava obra, PDF, parcelas e checklist no banco nomeado', { skip: !process.env.FIRESTORE_EMULATOR_HOST }, async () => {
   const { initializeApp, deleteApp } = await import('firebase/app');
   const { Bytes, deleteDoc, collection, connectFirestoreEmulator, doc, getDocFromServer, getDocsFromServer, getFirestore,

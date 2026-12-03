@@ -20,6 +20,8 @@ try {
   dbInstance = initializeFirestore(
     app,
     {
+      // Local emulators can buffer streaming responses on Windows.
+      ...(emulated ? { experimentalForceLongPolling: true } : {}),
       localCache: persistentLocalCache({
         tabManager: persistentMultipleTabManager(),
       }),
