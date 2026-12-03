@@ -45,6 +45,7 @@ test('do login ao encerramento da obra e garantia', async ({ page, context }, in
       await expect(page.getByRole('heading', { name: 'Primeiros passos', exact: true })).toBeVisible({ timeout: 90_000 });
       await button('Continuar depois no Dashboard').click();
       await expect(page.getByRole('region', { name: 'Assistente de primeiros passos' })).toHaveCount(0);
+      await expect(page).toHaveURL(/\/dashboard/);
       await page.goto('/clientes?clients.aba=Clientes');
       await expect(button('Novo cliente').first()).toBeVisible();
     });

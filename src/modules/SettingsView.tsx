@@ -1158,6 +1158,7 @@ export function SettingsView({
               <ActingAs />
             </div>}
 
+            {guidedStep === 'charges' && <ActingAs />}
             <div className="flex justify-end pt-2">
               <Button type="submit" variant="primary" disabled={saving}>
                 {saving ? 'Salvando...' : 'Salvar parâmetros'}

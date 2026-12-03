@@ -215,6 +215,9 @@ function AuthenticatedShell({
   const requestedGettingStarted = query.get('primeirosPassos');
   const showGettingStarted = dashboardReady && settingsReady && !dashboardLoadFailed && (!!requestedGettingStarted || gettingStartedOpen ||
     (!gettingStartedDismissed && !data.settings?.gettingStarted?.finished));
+  useEffect(() => {
+    if (showGettingStarted) setGettingStartedOpen(true);
+  }, [showGettingStarted]);
   const archiveEntities: readonly ArchivableCollection[] | undefined = route === 'clients' ? ['clients', 'quotes']
     : route === 'planning' ? ['projects'] : route === 'team' ? ['employees'] : undefined;
   const archiveParam = route + '.arquivados';
