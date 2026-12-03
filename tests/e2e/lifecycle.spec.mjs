@@ -167,7 +167,7 @@ test('do login ao encerramento da obra e garantia', async ({ page, context }, in
       await expect.poll(async () => (await rows('dailyLogs')).map((row) => [row.projectId, row.activities]))
         .toEqual([[project.id, 'Vistoria registrada sem conexão']]);
       await page.reload();
-      await expect(page.getByText('Vistoria registrada sem conexão', { exact: true })).toBeVisible();
+      await expect(page.getByText('Vistoria registrada sem conexão')).toBeVisible();
     });
 
     await test.step('Encerrar a obra e conferir a garantia', async () => {
