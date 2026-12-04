@@ -1357,6 +1357,7 @@ export async function saveWorkInProgressLimit(uid: string, actor: ActorRole, pro
 
 export async function saveProjectStage(params: {
   uid: string; actor: ActorRole; project: Pick<Project, 'id' | 'scheduleRevision'>; knownStages: Pick<ProjectStage, 'id'>[]; restoringEdit?: boolean;
+  onCommitted?: (scheduleRevision: number) => void;
 } & ({ stageId?: string; payload: StagePayload } | { stageId: string; moveTo: StageStatus }
   | { stageId: string; fieldUpdate: FieldStageUpdate; operationId: string })): Promise<void> {
   const { uid, actor, project, knownStages } = params;
@@ -1364,7 +1365,9 @@ export async function saveProjectStage(params: {
   const projectRef = doc(db, 'projects', project.id);
   const stageRef = doc(db, 'stages', stageId);
   const receiptRef = 'operationId' in params ? doc(db, 'fieldSync', params.operationId) : null;
+  let committedRevision: number | undefined;
   const undo = await runTransaction(db, async (tx) => {
+    committedRevision = undefined;
     if (receiptRef && (await tx.get(receiptRef)).exists()) return;
     const projectSnapshot = await tx.get(projectRef);
     const current = { ...projectSnapshot.data(), id: project.id } as Project;
@@ -1494,6 +1497,7 @@ export async function saveProjectStage(params: {
     }
     if (receiptRef) tx.set(receiptRef, { ...auditFields(uid, actor), projectId: project.id, stageId });
     const scheduleRevision = (current.scheduleRevision ?? 0) + 1;
+    committedRevision = scheduleRevision;
     if (!previous || candidate.progressPct !== previous.progressPct || candidate.status !== previous.status) {
       const progress = calcularCurvaSObra(nextStages, schedule.referenceWeek, undefined, false, schedule.criticalPath);
       if (progress.possuiDados) {
@@ -1524,6 +1528,7 @@ export async function saveProjectStage(params: {
     });
   });
   publishEditUndo(undo);
+  if (committedRevision !== undefined) params.onCommitted?.(committedRevision);
 }
 
 type TransactionPayload = Omit<FinancialTransaction, keyof import('../types/pilotis').AuditMeta | 'id'>;

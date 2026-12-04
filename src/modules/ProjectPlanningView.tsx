@@ -189,9 +189,18 @@ export function ProjectPlanningView({
   const stActor = useActor();
   const [stError, setStError] = useState<string | null>(null);
   const [stSaving, setStSaving] = useState(false);
+  const [stageCommit, setStageCommit] = useState<{ projectId: string; revision: number } | null>(null);
 
   const activeProject =
     data.projects.find((p) => p.id === selectedProjectId) ?? null;
+
+  useEffect(() => {
+    if (!stageCommit || activeProject?.id !== stageCommit.projectId ||
+      (activeProject.scheduleRevision ?? 0) < stageCommit.revision) return;
+    setStageModalOpen(false);
+    setStSaving(false);
+    setStageCommit(null);
+  }, [activeProject?.id, activeProject?.scheduleRevision, stageCommit]);
 
   useEffect(() => {
     if (!activeProject) return;
@@ -338,6 +347,7 @@ export function ProjectPlanningView({
     const baseDur = editingStage ? editingStage.baselineDurationWeeks : durNum;
     setStSaving(true);
     setStError(null);
+    let committed = false;
     try {
       const payload = {
         projectId: activeProject.id,
@@ -370,12 +380,16 @@ export function ProjectPlanningView({
       await saveProjectStage({
         uid, actor: stActor, project: { ...activeProject, scheduleRevision: stageRevision },
         knownStages: projectStages, stageId: editingStage?.id, payload,
+        onCommitted: (revision) => {
+          committed = true;
+          setStageCommit({ projectId: activeProject.id, revision });
+        },
       });
-      setStageModalOpen(false);
+      if (!committed) setStageModalOpen(false);
     } catch (err) {
       setStError(err instanceof Error ? err.message : 'Erro ao salvar etapa.');
     } finally {
-      setStSaving(false);
+      if (!committed) setStSaving(false);
     }
   }
 
@@ -1060,7 +1074,7 @@ export function ProjectPlanningView({
       {/* Modal: Nova / Editar Etapa com detecção de ciclo */}
       <Modal
         open={stageModalOpen}
-        onClose={() => setStageModalOpen(false)}
+        onClose={() => { if (!stSaving) setStageModalOpen(false); }}
         title={editingStage ? `Etapa · ${editingStage.name}` : 'Nova etapa'}
         maxWidth="max-w-2xl"
       >
@@ -1162,7 +1176,7 @@ export function ProjectPlanningView({
           <ActingAs />
           {stError && <AlertNote tone="bad" title="Atenção">{stError}</AlertNote>}
           <div className="flex justify-end gap-2.5">
-            <Button type="button" variant="secondary" onClick={() => setStageModalOpen(false)}>Cancelar</Button>
+            <Button type="button" variant="secondary" disabled={stSaving} onClick={() => setStageModalOpen(false)}>Cancelar</Button>
             <Button type="submit" disabled={stSaving || Boolean(cycleError)}>{stSaving ? 'Salvando...' : 'Salvar etapa'}</Button>
           </div>
         </form>

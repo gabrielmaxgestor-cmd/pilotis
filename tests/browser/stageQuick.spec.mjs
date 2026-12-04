@@ -11,7 +11,12 @@ for (const width of [1440, 390]) test.describe('Etapas rápidas · ' + width, ()
       const pattern = /(export\s+)?async function saveProjectStage\b/;
       const match = body.match(pattern); expect(match).toBeTruthy();
       body = body.replace(pattern, 'async function originalSaveProjectStage');
-      body += '\n' + (match[1] ? 'export ' : '') + 'async function saveProjectStage(args){ await fetch("/test/stage-write",{method:"POST",body:JSON.stringify(args)}); }\n';
+      body += '\n' + (match[1] ? 'export ' : '') + `async function saveProjectStage(args){
+        await fetch("/test/stage-write",{method:"POST",body:JSON.stringify(args)});
+        const revision = (args.project.scheduleRevision ?? 0) + 1;
+        args.onCommitted?.(revision);
+        if (!new URLSearchParams(location.search).has('stageSync')) window.dispatchEvent(new CustomEvent('test-stage-revision',{detail:revision}));
+      }\n`;
       await route.fulfill({ response, body, contentType: 'application/javascript' });
     });
     await page.route('**/test/stage-write', async (route) => { writes.push(route.request().postDataJSON()); await route.fulfill({ json: {} }); });
@@ -21,6 +26,22 @@ for (const width of [1440, 390]) test.describe('Etapas rápidas · ' + width, ()
     await page.getByRole('button', { name: /7\.2.*Pintura inicial/ }).click();
     return page.getByRole('dialog', { name: 'Etapa · Pintura inicial', exact: true });
   };
+  test('aguarda a revisão salva antes de fechar e abrir a próxima edição', async ({ page }) => {
+    await page.goto('/tests/browser/index.html?route=planning&planning.aba=EAP&stageQuick=1&stageSync=1');
+    const modal = await edit(page);
+    await modal.getByRole('button', { name: 'Salvar etapa', exact: true }).click();
+    await expect.poll(() => writes.length).toBe(1);
+    await expect(modal.getByRole('button', { name: 'Salvando...', exact: true })).toBeDisabled();
+    await expect(modal.getByRole('button', { name: 'Cancelar', exact: true })).toBeDisabled();
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('test-stage-revision', { detail: 2 })));
+    await expect(modal).toHaveCount(0);
+    const next = await edit(page);
+    await next.getByRole('button', { name: 'Salvar etapa', exact: true }).click();
+    await expect.poll(() => writes.length).toBe(2);
+    expect(writes[1].project.scheduleRevision).toBe(2);
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('test-stage-revision', { detail: 3 })));
+    await expect(next).toHaveCount(0);
+  });
   test('criação mostra três campos, herda fase e não exige entrega', async ({ page }) => {
     await page.getByRole('button', { name: 'Nova etapa', exact: true }).click();
     const modal = page.getByRole('dialog', { name: 'Nova etapa', exact: true });

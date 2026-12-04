@@ -326,7 +326,19 @@ test('atraso exige justificativa, desloca a previsão e gera alerta sem mudar a 
   const args = { uid, actor, project, knownStages: [stage], stageId: stage.id };
   await assert.rejects(service.saveProjectStage({ ...args, payload: replaceStage(stage, { durationWeeks: 2 }) }), /justific|categoria/i);
   assert.equal(row('projects', 'site').forecastEndDate, project.forecastEndDate);
-  await service.saveProjectStage({ ...args, payload: replaceStage(stage, { durationWeeks: 2, delayCategory: 'Chuva', delayJustification: 'Registro de chuva na obra' }) });
+  const committedRevisions = [];
+  const save = { ...args, payload: replaceStage(stage, { durationWeeks: 2, delayCategory: 'Chuva', delayJustification: 'Registro de chuva na obra' }),
+    onCommitted: (revision) => {
+      assert.equal(row('projects', 'site').scheduleRevision, revision);
+      committedRevisions.push(revision);
+    } };
+  rejectCommit = new Error('Commit recusado');
+  await assert.rejects(service.saveProjectStage(save), /Commit recusado/);
+  assert.deepEqual(committedRevisions, []);
+  await service.saveProjectStage(save);
+  assert.deepEqual(committedRevisions, [2]);
+  await assert.rejects(service.saveProjectStage(save), /cronograma foi atualizado/);
+  assert.deepEqual(committedRevisions, [2]);
   assert.equal(row('projects', 'site').forecastEndDate, domain.addDaysISO(startDate, 14));
   assert.equal(row('projects', 'site').baselineEndDate, project.baselineEndDate);
   assert.ok(domain.calcularPainelDashboard(state(), today).alerts.some((alert) => alert.referenciaId === stage.id && /atraso/.test(alert.mensagem)));
