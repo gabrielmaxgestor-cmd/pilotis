@@ -182,7 +182,8 @@ test('confirmação é atômica e cria obra, parcelas, PDF, checklist e entrada 
   assert.equal(rows('complianceItems').length, 3);
   await assert.rejects(service.confirmQuoteAndGenerateProject(params), /confirmado/);
   const pop = { id: 'pop', ...audit, status: 'Vigente', publicationNumber: 1, linkedStagePhase: 'Instalações' };
-  await service.applyScheduleTemplateToProject({ uid, actor, project, templateType: 'Reforma', startDate: today, estimatedMonths: 3, pops: [pop] });
+  db.set('pops/' + pop.id, pop);
+  await service.applyScheduleTemplateToProject({ uid, actor, project, templateType: 'Reforma', startDate: today, estimatedMonths: 3, pops: [] });
   assert.ok(rows('stages').some((stage) => stage.popId === pop.id));
   assert.equal(row('projects', projectId).status, 'Em execução');
   assert.equal(rows('stages').reduce((sum, stage) => sum + stage.budgetedCost, 0), 4000);

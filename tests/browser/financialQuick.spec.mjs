@@ -35,6 +35,7 @@ for (const width of [1440, 390]) {
       expect(writes).toHaveLength(0);
       await modal.getByRole('button', { name: /^Confirmar lançamento/ }).click();
       await expect.poll(() => writes.length).toBe(1);
+      await expect(modal).toHaveCount(0);
       expect(writes[0].args[2]).toMatchObject({ amount: 250, date: '2026-11-28', paymentMethod: 'Pix', projectId: 'construction', category: 'Equipamentos e EPI' });
       await page.keyboard.press('Alt+l');
       await modal.getByRole('button', { name: 'Mais detalhes' }).click();
@@ -43,6 +44,7 @@ for (const width of [1440, 390]) {
       await modal.getByLabel('Descrição').fill('Outra despesa');
       await modal.getByRole('button', { name: /^Confirmar lançamento/ }).click();
       await expect.poll(() => writes.length).toBe(2);
+      await expect(modal).toHaveCount(0);
       await page.reload();
       await page.getByRole('button', { name: 'Lançamento rápido', exact: true }).click();
       await expect(modal.getByText(/Forma: Dinheiro/)).toBeVisible();

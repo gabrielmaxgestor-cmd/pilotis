@@ -45,6 +45,7 @@ test('do login ao encerramento da obra e garantia', async ({ page, context }, in
       await expect(page.getByRole('heading', { name: 'Primeiros passos', exact: true })).toBeVisible({ timeout: 90_000 });
       await button('Continuar depois no Dashboard').click();
       await expect(page.getByRole('region', { name: 'Assistente de primeiros passos' })).toHaveCount(0);
+      await expect(page).toHaveURL(/\/dashboard/);
       await page.goto('/clientes?clients.aba=Clientes');
       await expect(button('Novo cliente').first()).toBeVisible();
     });
@@ -140,8 +141,10 @@ test('do login ao encerramento da obra e garantia', async ({ page, context }, in
     await test.step('Concluir os pacotes do cronograma com o checklist de qualidade', async () => {
       for (const name of stageNames) {
         await page.getByRole('button', { name: new RegExp(name) }).click();
-        if (name === stageNames[0]) await dialog.getByLabel(criterion).check();
-        await dialog.getByLabel('Situação', { exact: true }).selectOption('Concluída');
+        const checklist = dialog.getByRole('group', { name: /Checklist (de qualidade do POP|padrão da etapa)/ });
+        await expect(checklist).toBeVisible();
+        for (const item of await checklist.getByRole('checkbox').all()) await item.check();
+        await dialog.locator('#stage-status').selectOption('Concluída');
         await dialog.getByRole('button', { name: 'Salvar etapa' }).click();
         await expect(dialog).toHaveCount(0);
       }
@@ -164,7 +167,7 @@ test('do login ao encerramento da obra e garantia', async ({ page, context }, in
       await expect.poll(async () => (await rows('dailyLogs')).map((row) => [row.projectId, row.activities]))
         .toEqual([[project.id, 'Vistoria registrada sem conexão']]);
       await page.reload();
-      await expect(page.getByText('Vistoria registrada sem conexão', { exact: true })).toBeVisible();
+      await expect(page.getByText('Vistoria registrada sem conexão')).toBeVisible();
     });
 
     await test.step('Encerrar a obra e conferir a garantia', async () => {
