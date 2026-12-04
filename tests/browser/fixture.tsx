@@ -41,6 +41,12 @@ function Fixture() {
   const showSearch = () => setSearchOpen(true);
   useGlobalSearchShortcut(searchOpen, showSearch);
   const [newExpense, setNewExpense] = useState(false);
+  const [stageRevision, setStageRevision] = useState(1);
+  useEffect(() => {
+    const receive = (event: Event) => setStageRevision((event as CustomEvent<number>).detail);
+    window.addEventListener('test-stage-revision', receive);
+    return () => window.removeEventListener('test-stage-revision', receive);
+  }, []);
   const [receiptMutation, setReceiptMutation] = useState<{ patch: Partial<FinancialTransaction>; revision: number }>({ patch: {}, revision: 0 });
   useEffect(() => {
     const receive = (event: Event) => setReceiptMutation((before) => ({ patch: { ...before.patch, ...(event as CustomEvent).detail }, revision: before.revision + 1 }));
@@ -87,7 +93,7 @@ function Fixture() {
     }],
   };
   const stageQuickData: PilotisDataState = {
-    ...data, projects: [{ ...planningData.projects[0], status: 'Em execução', planningStatus: 'Cronograma criado', scheduleStageIds: ['quick-stage'], scheduleRevision: 1 }],
+    ...data, projects: [{ ...planningData.projects[0], status: 'Em execução', planningStatus: 'Cronograma criado', scheduleStageIds: ['quick-stage'], scheduleRevision: stageRevision }],
     stages: [{ id: 'quick-stage', ownerUid: 'browser-test', createdBy: 'Sócio', updatedBy: 'Sócio', projectId: 'construction',
       wbsCode: '7.2', phase: '7 · Pintura', name: 'Pintura inicial', responsible: '', durationWeeks: 1, startWeek: 0,
       baselineStartWeek: 0, baselineDurationWeeks: 1, progressPct: 20, budgetedCost: 0, popId: params.get('stageQuick') === 'missing-pop' ? 'missing-pop' : '', dependsOn: [], isMilestone: false,
