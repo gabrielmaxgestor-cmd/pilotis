@@ -55,7 +55,7 @@ function CashForecast({ projection }: { projection: MesPrevisaoCaixa[] }) {
   const negative = projection.filter((month) => month.negativo);
   return (
     <section className={panel + ' lg:col-span-2'} aria-labelledby="dashboard-cash-title">
-      <h2 className={heading} id="dashboard-cash-title">Previsão de caixa · próximos 5 meses</h2>
+      <h2 className={heading} id="dashboard-cash-title">Previsão de caixa · próximos 12 meses</h2>
       {!projection.length ? <p className={muted}>Sem dados para projetar o caixa.</p> : <>
         <ul className="hidden flex-wrap gap-x-4 gap-y-2 text-xs text-[#5B6472] md:flex">
           {series.map(({ key, label, color }) => <li key={key} className="flex items-center gap-1.5">
@@ -63,7 +63,7 @@ function CashForecast({ projection }: { projection: MesPrevisaoCaixa[] }) {
           </li>)}
         </ul>
 
-        <div className="hidden grid-cols-5 gap-2 border-b border-[#E4E1DA] pb-2 md:grid" aria-hidden="true">
+        <div className="hidden grid-cols-6 xl:grid-cols-12 gap-2 border-b border-[#E4E1DA] pb-2 md:grid" aria-hidden="true">
           {projection.map((month) => <div key={month.mesKey} className="grid min-w-0 content-end justify-items-center gap-1">
             <div className="flex h-32 w-full max-w-28 items-end justify-center gap-1">
               {series.map(({ key, color }) => <span key={key} className={'w-1/5 rounded-t ' + color}

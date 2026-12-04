@@ -26,7 +26,6 @@ test('empresa nova configura dados reais, pula, retoma e chega ao Dashboard', as
     await page.getByLabel('Usuário da empresa').fill(email);
     await page.locator('#login-password').fill(password);
     await button('Entrar').click();
-    await button('Confirmar perfil').click();
     await expect(heading('Primeiros passos')).toBeVisible({ timeout: 90_000 });
     await page.locator('#set-name').fill(companyName);
     await page.locator('#set-email').fill('contato@empresa.example');
@@ -46,8 +45,6 @@ test('empresa nova configura dados reais, pula, retoma e chega ao Dashboard', as
     await button('Pular por enquanto').click();
     await expect(heading('4. Margem e caixa mínimo')).toBeVisible();
     await page.reload();
-    await expect(heading('4. Margem e caixa mínimo').or(page.getByRole('dialog', { name: 'Quem está usando' }))).toBeVisible();
-    if (await button('Confirmar perfil').isVisible()) await button('Confirmar perfil').click();
     await expect(heading('4. Margem e caixa mínimo')).toBeVisible();
     await page.getByLabel('Meta de margem (%)', { exact: true }).fill('25');
     await page.getByLabel('Caixa mínimo (R$)', { exact: true }).fill('5000');

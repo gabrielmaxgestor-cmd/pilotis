@@ -1,3 +1,4 @@
+import { companyOwner, companyRole } from '../config/companyIdentity.ts';
 import { randomBytes } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { isValidISODate } from '../domain/formatters.ts';
@@ -83,11 +84,12 @@ export function createWorkReportRouter(options: Options) {
     const token = /^Bearer\s+(\S+)$/i.exec(req.get('Authorization')?.trim() ?? '')?.[1];
     const user = token ? await options.verifyToken(token).catch(() => null) : null;
     if (!user?.uid || !reportIdPattern.test(user.uid) || user.email_verified !== true ||
-      user.email?.trim().toLowerCase() !== options.authorizedEmail) {
+      !companyRole(user.email, options.authorizedEmail)) {
       res.status(401).json({ error: 'Conta autorizada obrigatória.' });
       return;
     }
-    res.locals.uid = user.uid;
+    res.locals.uid = companyOwner({ uid: user.uid, email: user.email });
+    res.locals.actor = companyRole(user.email, options.authorizedEmail);
     res.locals.projectId = id(req.params.projectId);
     next();
   })().catch(next));
@@ -98,7 +100,7 @@ export function createWorkReportRouter(options: Options) {
     res.json(await options.store().list(res.locals.uid, res.locals.projectId, cursor));
   }));
   router.post(projectPath + '/approvals', express.json({ limit: '2kb' }), route(async (req, res) => {
-    const actor = registeredBy(req.body?.actor);
+    const actor = registeredBy(res.locals.actor);
     const { title, dueDate, approvedAt, approvalId } = req.body ?? {};
     if (typeof title !== 'string' || !title.trim() || title.trim().length > 160 ||
       typeof dueDate !== 'string' || (dueDate && !isValidISODate(dueDate)) ||
@@ -111,7 +113,7 @@ export function createWorkReportRouter(options: Options) {
   }));
   router.post(projectPath, express.json({ limit: '200kb' }), route(async (req, res) => {
     const { month, photos, logoJpeg = '', photosAuthorized } = req.body ?? {};
-    const actor = registeredBy(req.body?.actor);
+    const actor = registeredBy(res.locals.actor);
     if (typeof month !== 'string' || !/^\d{4}-\d{2}$/.test(month) || !Array.isArray(photos) || photos.length > REPORT_PHOTO_LIMIT ||
       typeof logoJpeg !== 'string' || logoJpeg.length > 170_000 || !/^[A-Za-z0-9+/]*={0,2}$/.test(logoJpeg)) {
       throw new WorkReportError(400, 'Confira o mês, a logo e a seleção de fotos.');
@@ -136,7 +138,7 @@ export function createWorkReportRouter(options: Options) {
   router.post(projectPath + '/:reportId/:action', express.json({ limit: '1kb' }), route(async (req, res) => {
     const action = req.params.action;
     if (action !== 'share' && action !== 'revoke' && action !== 'sent') throw new WorkReportError(404, 'Ação indisponível.');
-    res.json(await options.store().change(res.locals.uid, registeredBy(req.body?.actor), res.locals.projectId,
+    res.json(await options.store().change(res.locals.uid, registeredBy(res.locals.actor), res.locals.projectId,
       id(req.params.reportId), action));
   }));
   router.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {

@@ -5,7 +5,6 @@ import { ClientsQuotesView } from '../../src/modules/ClientsQuotesView';
 import { useEffect, useState } from 'react';
 import { synchronizeReceiptView } from '../../src/domain/receiptState';
 import { ActorProvider } from '../../src/hooks/useActor';
-import { ActorGate, ActorSelector } from '../../src/components/ui/ActorControls';
 import { createRoot } from 'react-dom/client';
 import { Sidebar, type AppRouteKey } from '../../src/components/ui/Sidebar';
 import { MobileNav, MobileTopBar } from '../../src/components/ui/MobileNav';
@@ -293,7 +292,7 @@ function Fixture() {
 
 const actorLogin = new URLSearchParams(location.search).get('actorLogin');
 createRoot(document.getElementById('root')!).render(
-  <ActorProvider uid="browser-test" loginId={actorLogin || 'fixture'} requireConfirmation={Boolean(actorLogin)}>
-    <ActorGate><ToastProvider><ActorSelector /><Fixture /></ToastProvider></ActorGate>
+  <ActorProvider actor={actorLogin === 'admin' ? 'Responsável administrativo' : 'Sócio'}>
+    <ToastProvider><Fixture /></ToastProvider>
   </ActorProvider>,
 );

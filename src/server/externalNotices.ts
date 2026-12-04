@@ -1,3 +1,4 @@
+import { companyOwner, companyRole } from '../config/companyIdentity.ts';
 import { activePilotisData } from '../domain/recordLifecycle.ts';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import express, { type Request, type Response, type NextFunction } from 'express';
@@ -22,7 +23,7 @@ const hash = (key: string) => createHash('sha256').update(key).digest('hex');
 const documentId = /^[A-Za-z0-9_-]{1,128}$/;
 const deviceToken = /^[\w:-]{20,4096}$/;
 const owned = (user: Identity | null, email: string) => Boolean(user?.uid && documentId.test(user.uid) &&
-  user.email_verified === true && user.email?.trim().toLowerCase() === email);
+  user.email_verified === true && companyRole(user.email, email));
 const bearer = (req: Request) => /^Bearer\s+(\S+)$/i.exec(req.get('Authorization') ?? '')?.[1] ?? '';
 const actorOf = (value: unknown): ActorRole | null => value === 'Sócio' || value === 'Responsável administrativo' ? value : null;
 
@@ -117,13 +118,14 @@ export function createExternalNoticeRouter(options: RouterOptions) {
     const token = bearer(req);
     const user = token ? await options.verifyToken(token).catch(() => null) : null;
     if (!owned(user, options.authorizedEmail)) { res.sendStatus(401); return; }
-    res.locals.uid = user!.uid;
+    res.locals.uid = companyOwner({ uid: user!.uid!, email: user!.email });
+    res.locals.actor = companyRole(user!.email, options.authorizedEmail);
     next();
   })().catch(next));
   router.get('/config', (_req, res) => res.json({ vapidKey: options.settings().vapidKey ?? '' }));
   router.post('/device', express.json({ limit: '8kb' }), handle(async (req, res) => {
     const { token, enabled } = req.body ?? {};
-    const actor = actorOf(req.body?.actor);
+    const actor = actorOf(res.locals.actor);
     if (typeof token !== 'string' || !deviceToken.test(token) || typeof enabled !== 'boolean' || !actor) {
       res.status(400).json({ error: 'Confira o dispositivo e o responsável.' }); return;
     }

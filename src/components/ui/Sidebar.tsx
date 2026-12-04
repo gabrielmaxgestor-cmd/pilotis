@@ -1,4 +1,6 @@
+import { useState } from 'react';
 import {
+  PanelLeftClose, PanelLeftOpen,
   Building2,
   ChartNoAxesCombined,
   CalendarDays,
@@ -58,16 +60,28 @@ export function Sidebar({
   accentColor?: string;
   onLogout: () => void;
 }) {
+  const [collapsed, setCollapsed] = useState(() => {
+    try { return localStorage.getItem('pilotis.sidebar.collapsed') === 'true'; } catch { return false; }
+  });
+  const toggle = () => {
+    setCollapsed(!collapsed);
+    try { localStorage.setItem('pilotis.sidebar.collapsed', String(!collapsed)); } catch { /* Optional device preference */ }
+  };
+  const groups = [
+    { title: 'Visão geral', keys: ['today', 'dashboard', 'agenda', 'ai'] },
+    { title: 'Gestão', keys: ['clients', 'financial', 'reports', 'team'] },
+    { title: 'Operacional', keys: ['planning', 'pops', 'compliance'] },
+  ];
   const brandColor = accentColor && /^#[0-9a-fA-F]{6}$/.test(accentColor) ? accentColor : '#9A6212';
   const hasLogo = Boolean(logoDataUrl && logoDataUrl.startsWith('data:image/'));
 
   return (
     <aside
-      className="hidden md:flex flex-col w-[248px] pilotis-dark-focus shrink-0 bg-[#101828] min-h-screen px-4 py-6 justify-between no-print"
+      className={`hidden md:flex sticky top-0 self-start h-dvh flex-col pilotis-dark-focus shrink-0 bg-[#101828] py-4 no-print ${collapsed ? 'w-[68px] px-2' : 'w-[248px] px-4'}`}
       aria-label="Navegação principal"
     >
-      <div>
-        <button
+      <div className="min-h-0 flex flex-1 flex-col">
+        <button aria-label="Ir para Hoje"
           type="button"
           onClick={() => onSelect('today')}
           className="flex items-center gap-3 px-2 mb-6 w-full text-left rounded-[8px] cursor-pointer"
@@ -86,7 +100,7 @@ export function Sidebar({
               {(companyName?.trim().charAt(0) || 'P').toUpperCase()}
             </div>
           )}
-          <div className="min-w-0">
+          <div className={collapsed ? 'sr-only' : 'min-w-0'}>
             <strong className="block text-white text-base font-bold leading-tight truncate">
               {companyName || 'Pilotis'}
             </strong>
@@ -96,13 +110,15 @@ export function Sidebar({
           </div>
         </button>
 
-        <nav className="flex flex-col gap-1" aria-label="Módulos do sistema">
-          {NAV_ITEMS.map((item) => {
+        <nav className="min-h-0 overflow-y-auto" aria-label="Módulos do sistema">
+          {groups.map((group) => <div key={group.title} className="mb-3 grid gap-1">
+            <h2 className={collapsed ? 'sr-only' : 'px-3 text-xs font-semibold text-[#A8B0BF]'}>{group.title}</h2>
+            {group.keys.map((key) => NAV_ITEMS.find((item) => item.key === key)!).map((item) => {
             const Icon = item.icon;
             const isActive = active === item.key;
             return (
               <button
-                key={item.key}
+                title={item.label} aria-label={item.label} key={item.key}
                 type="button"
                 aria-current={isActive ? 'page' : undefined}
                 onClick={() => onSelect(item.key)}
@@ -120,16 +136,20 @@ export function Sidebar({
                   />
                 )}
                 <Icon className="w-5 h-5 shrink-0" strokeWidth={1.85} />
-                <span className="truncate">{item.label}</span>
+                {!collapsed && <span className="truncate">{item.label}</span>}
               </button>
             );
-          })}
+          })}</div>)}
         </nav>
       </div>
 
-      <div className="flex flex-col gap-1 pt-4 border-t border-white/10">
+      <div className="shrink-0 flex flex-col gap-1 pt-2 border-t border-white/10">
+        <button type="button" aria-expanded={!collapsed} aria-label={collapsed ? 'Expandir menu' : 'Recolher menu'} title={collapsed ? 'Expandir menu' : 'Recolher menu'} onClick={toggle} className="flex items-center gap-3 px-3 py-2 text-sm text-[#A8B0BF]">
+          {collapsed ? <PanelLeftOpen size={20} /> : <><PanelLeftClose size={20} />Recolher menu</>}
+        </button>
         <button
           type="button"
+          aria-label="Configurações" title="Configurações"
           aria-current={active === 'settings' ? 'page' : undefined}
           onClick={() => onSelect('settings')}
           className={`relative flex items-center gap-3 px-3 py-2.5 min-h-[42px] rounded-[8px] text-sm font-medium text-left transition-colors cursor-pointer ${
@@ -145,16 +165,16 @@ export function Sidebar({
             />
           )}
           <Settings className="w-5 h-5 shrink-0" strokeWidth={1.85} />
-          <span>Configurações</span>
+          {!collapsed && <span>Configurações</span>}
         </button>
 
         <button
           type="button"
-          onClick={onLogout}
+          aria-label="Sair" title="Sair" onClick={onLogout}
           className="flex items-center gap-3 px-3 py-2.5 min-h-[42px] rounded-[8px] text-sm font-medium text-[#A8B0BF] hover:text-white hover:bg-[#1D2A44]/50 text-left transition-colors cursor-pointer"
         >
           <LogOut className="w-5 h-5 shrink-0" strokeWidth={1.85} />
-          <span>Sair</span>
+          {!collapsed && <span>Sair</span>}
         </button>
       </div>
     </aside>

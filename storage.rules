@@ -2,10 +2,11 @@ rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
     function isCompany(uid) {
-      return request.auth != null && request.auth.uid == uid
+      return request.auth != null
         && request.auth.token.email_verified == true
         && request.auth.token.email is string
-        && request.auth.token.email.lower() == 'gabrielmaxgestor@gmail.com';
+        && ((request.auth.token.email.lower() == 'gabrielmaxgestor@gmail.com' && request.auth.uid == uid)
+          || (request.auth.token.email.lower() == 'pilotissolucoesconstrutivas@gmail.com' && uid == 'cXRaj2P6PGZZ3LrySShiidsZCtw1'));
     }
 
     match /complianceAttachments/{uid}/{projectId}/{itemId}/{versionId}/{fileName} {

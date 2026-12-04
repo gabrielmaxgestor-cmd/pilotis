@@ -29,12 +29,15 @@ async function chatRequest(method: 'GET' | 'POST', signal?: AbortSignal, body?: 
   const user = auth.currentUser;
   if (!user) throw new Error('Faça login novamente para consultar a IA Operacional.');
   const response = await fetch('/api/ai/chat', {
-    method, signal, cache: 'no-store', headers: {
+    method, signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(45_000)]) : AbortSignal.timeout(45_000), cache: 'no-store', headers: {
       ...(body ? { 'Content-Type': 'application/json' } : {}),
       Authorization: 'Bearer ' + await user.getIdToken(),
     },
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
+  if (!response.headers.get('content-type')?.includes('application/json')) {
+    throw new Error('A API da IA não está disponível nesta publicação. Confira a função do servidor na Vercel.');
+  }
   const payload = await response.json().catch(() => ({})) as { turn?: AiTurn; turns?: AiTurn[]; error?: string };
   if (!response.ok) throw new Error(payload.error || 'Não foi possível acessar a IA Operacional.');
   return payload;

@@ -1,3 +1,4 @@
+import { companyOwner, companyRole } from '../config/companyIdentity.ts';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { COMPLIANCE_ID, COMPLIANCE_MAX_BYTES, type ComplianceDraft } from '../domain/complianceAttachments.ts';
 import { ComplianceFileError, type ComplianceAttachmentStore } from './complianceAttachmentStore.ts';
@@ -60,11 +61,12 @@ export function createComplianceAttachmentRouter(options: Options) {
     const token = /^Bearer\s+(\S+)$/i.exec(req.get('Authorization')?.trim() ?? '')?.[1];
     const user = token ? await options.verifyToken(token).catch(() => null) : null;
     if (!user?.uid || !COMPLIANCE_ID.test(user.uid) || user.email_verified !== true ||
-      user.email?.trim().toLowerCase() !== options.authorizedEmail) {
+      !companyRole(user.email, options.authorizedEmail)) {
       res.status(401).json({ error: 'Conta da empresa obrigatória.' });
       return;
     }
-    res.locals.uid = user.uid;
+    res.locals.uid = companyOwner({ uid: user.uid, email: user.email });
+    res.locals.actor = companyRole(user.email, options.authorizedEmail);
     next();
   })().catch(next));
 
@@ -78,7 +80,7 @@ export function createComplianceAttachmentRouter(options: Options) {
     if (typeof number !== 'string' || typeof issuedDate !== 'string' || typeof url !== 'string') {
       throw new ComplianceFileError(400, 'Confira os dados da nota fiscal.');
     }
-    const invoice = await options.store().saveInvoice(res.locals.uid, actor(req.body.actor),
+    const invoice = await options.store().saveInvoice(res.locals.uid, actor(res.locals.actor),
       invoiceTarget(req.params.kind, req.params.receiptId), { number, issuedDate, url },
       file === undefined ? undefined : fileUpload(file?.base64, file?.name));
     res.json(invoice);
@@ -99,12 +101,12 @@ export function createComplianceAttachmentRouter(options: Options) {
       throw new ComplianceFileError(400, 'Escolha um PDF, PNG, JPEG ou DOCX de até 10 MB.');
     }
     const upload = fileUpload(base64, name);
-    const row = await options.store().saveVersion(res.locals.uid, actor(req.body.actor), id(req.params.itemId), editing,
+    const row = await options.store().saveVersion(res.locals.uid, actor(res.locals.actor), id(req.params.itemId), editing,
       expectedAttachment ? id(expectedAttachment) : '', draftOf(req.body.draft), upload.name, upload.bytes);
     res.status(201).json(row);
   }));
   router.post('/:itemId/:attachmentId/remove', express.json({ limit: '1kb' }), route(async (req, res) => {
-    await options.store().remove(res.locals.uid, actor(req.body?.actor), id(req.params.itemId), id(req.params.attachmentId));
+    await options.store().remove(res.locals.uid, actor(res.locals.actor), id(req.params.itemId), id(req.params.attachmentId));
     res.sendStatus(204);
   }));
   router.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {

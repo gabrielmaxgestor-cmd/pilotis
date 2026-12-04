@@ -13,7 +13,7 @@ import {
   planningTodayISO,
 } from './pilotisAdapters';
 
-export const DASHBOARD_MONTHS_AHEAD = 5;
+export const DASHBOARD_MONTHS_AHEAD = 12;
 
 interface ContractWindow {
   start: string | null;
@@ -39,7 +39,7 @@ function projectDates(project: Project, forecastEnd: string | null) {
 
 function futureCoverage(windows: ContractWindow[], referenceDate: string) {
   const monthStart = monthKey(referenceDate) + '-01';
-  return Array.from({ length: DASHBOARD_MONTHS_AHEAD }, (_, index) => {
+  return Array.from({ length: 5 }, (_, index) => {
     const start = addMonthsISO(monthStart, index + 1);
     const end = addDaysISO(addMonthsISO(start, 1), -1);
     const key = monthKey(start);

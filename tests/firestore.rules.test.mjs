@@ -7,7 +7,7 @@ import { test } from 'node:test';
 test('usa o mesmo e-mail para autorizar o frontend, o backend e o acesso aos dados', async () => {
   const expectedEmail = 'gabrielmaxgestor@gmail.com';
   const files = {
-    '../src/config/companyAuth.ts': /import\.meta\.env\.VITE_COMPANY_EMAIL\s*\|\|\s*'([^']+)'/,
+    '../src/config/companyIdentity.ts': /ADMIN_EMAIL = '([^']+)'/,
     '../server.ts': /process\.env\.VITE_COMPANY_EMAIL\s*\?\?\s*'([^']+)'/,
     '../firestore.rules': /function companyEmail\(\)\s*\{\s*return '([^']+)'/,
     '../storage.rules': /token\.email\.lower\(\)\s*==\s*'([^']+)'/,
@@ -46,6 +46,13 @@ test('somente a conta verificada consulta os próprios registros em páginas lim
     const unverified = client('unverified', { sub: 'company', email, email_verified: false });
     const foreign = client('foreign', { sub: 'company', email: 'other@example.invalid', email_verified: true });
     const separateOwner = client('separate', { sub: 'separate', email, email_verified: true });
+    const partner = client('partner', { sub: 'partner', email: 'pilotissolucoesconstrutivas@gmail.com', email_verified: true });
+    const admin = client('production-owner', { sub: 'cXRaj2P6PGZZ3LrySShiidsZCtw1', email, email_verified: true });
+    const partnerSettings = doc(partner, 'companySettings', 'cXRaj2P6PGZZ3LrySShiidsZCtw1');
+    await setDoc(partnerSettings, { ownerUid: 'cXRaj2P6PGZZ3LrySShiidsZCtw1', companyName: 'Teste', createdBy: 'Sócio', updatedBy: 'Sócio',
+      createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+    assert.equal((await getDocFromServer(doc(admin, partnerSettings.path))).get('companyName'), 'Teste');
+    await assert.rejects(getDocFromServer(doc(partner, 'companySettings', 'company')), { code: 'permission-denied' });
     const guest = client('guest');
     const record = (db) => doc(db, 'auditLogs', 'integration-permission-check');
     const permission = { code: 'permission-denied' };

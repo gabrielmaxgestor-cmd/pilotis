@@ -43,7 +43,12 @@ service cloud.firestore {
       return request.auth != null
         && request.auth.token.email_verified == true
         && request.auth.token.email is string
-        && request.auth.token.email.lower() == companyEmail();
+        && request.auth.token.email.lower() in [companyEmail(), 'pilotissolucoesconstrutivas@gmail.com'];
+    }
+
+    function ownerUid() {
+      return request.auth.token.email.lower() == 'pilotissolucoesconstrutivas@gmail.com'
+        ? 'cXRaj2P6PGZZ3LrySShiidsZCtw1' : request.auth.uid;
     }
 
     function isBoundedList() {
@@ -51,7 +56,7 @@ service cloud.firestore {
     }
 
     function isOwner(uid) {
-      return isSignedIn() && request.auth.uid == uid;
+      return isSignedIn() && ownerUid() == uid;
     }
 
     function isValidActor(v) {
@@ -79,7 +84,7 @@ service cloud.firestore {
     }
 
     function hasAuditFields(data) {
-      return data.ownerUid == request.auth.uid
+      return data.ownerUid == ownerUid()
         && isValidId(data.ownerUid)
         && isValidActor(data.createdBy)
         && isValidActor(data.updatedBy)
@@ -492,7 +497,7 @@ service cloud.firestore {
         && (data.get('stageId', '') == '' || (
           data.status == 'Obra' && isValidId(data.stageId)
           && get(/databases/$(database)/documents/stages/$(data.stageId)).data.projectId == data.projectId
-          && get(/databases/$(database)/documents/stages/$(data.stageId)).data.ownerUid == request.auth.uid
+          && get(/databases/$(database)/documents/stages/$(data.stageId)).data.ownerUid == ownerUid()
         ))
         && (!('employeeName' in data) || isValidStr(data.employeeName, 140))
         && (!('projectName' in data) || isValidStr(data.projectName, 160));
@@ -556,7 +561,7 @@ service cloud.firestore {
         && (!('issuedDate' in data) || isValidStr(data.issuedDate, 20))
         && (!('fileName' in data) || isValidStr(data.fileName, 160))
         && (!('attachmentId' in data) || (isValidId(data.attachmentId)
-          && getAfter(/databases/$(database)/documents/complianceFiles/$(data.attachmentId)).data.ownerUid == request.auth.uid
+          && getAfter(/databases/$(database)/documents/complianceFiles/$(data.attachmentId)).data.ownerUid == ownerUid()
           && getAfter(/databases/$(database)/documents/complianceFiles/$(data.attachmentId)).data.itemId == itemId
           && !('removedAt' in getAfter(/databases/$(database)/documents/complianceFiles/$(data.attachmentId)).data)))
         && (!('mandatory' in data) || data.mandatory is bool)
@@ -640,7 +645,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerUid', 'registeredBy', 'action', 'entityType', 'summary', 'beforeValue', 'afterValue', 'createdAt', 'entityId'
         ])
-        && data.ownerUid == request.auth.uid
+        && data.ownerUid == ownerUid()
         && isValidId(data.ownerUid)
         && isValidActor(data.registeredBy)
         && data.action in ['Criação', 'Atualização', 'Exclusão', 'Importação']
@@ -658,7 +663,7 @@ service cloud.firestore {
       allow create: if isValidId(userId) && isOwner(userId) && isValidCompanySettings(incoming())
         && incoming().createdAt == request.time && incoming().updatedAt == request.time;
       allow update: if isValidId(userId) && isOwner(userId) && isValidCompanySettings(incoming())
-        && existing().ownerUid == request.auth.uid
+        && existing().ownerUid == ownerUid()
         && incoming().ownerUid == existing().ownerUid
         && incoming().createdAt == existing().createdAt
         && incoming().createdBy == existing().createdBy
@@ -682,7 +687,7 @@ service cloud.firestore {
 
     function currentAudit(auditId, entity, id, actor) {
       let audit = getAfter(/databases/$(database)/documents/auditLogs/$(auditId)).data;
-      return audit.ownerUid == request.auth.uid && audit.entityType == entity && audit.entityId == id
+      return audit.ownerUid == ownerUid() && audit.entityType == entity && audit.entityId == id
         && audit.registeredBy == actor && audit.action == 'Atualização' && audit.createdAt == request.time;
     }
 
@@ -700,13 +705,13 @@ service cloud.firestore {
     }
 
     match /clients/{clientId} {
-      allow get: if isValidId(clientId) && isSignedIn() && existing().ownerUid == request.auth.uid;
-      allow list: if isBoundedList() && isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow get: if isValidId(clientId) && isSignedIn() && existing().ownerUid == ownerUid();
+      allow list: if isBoundedList() && isSignedIn() && existing().ownerUid == ownerUid();
       allow create: if isValidId(clientId) && isSignedIn() && isValidClient(incoming())
         && notDeleted('clients', clientId)
         && !incoming().keys().hasAny(['archive', 'archiveAuditId']) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
       allow update: if isValidId(clientId) && isSignedIn()
-        && existing().ownerUid == request.auth.uid
+        && existing().ownerUid == ownerUid()
         && !('archive' in existing()) && !('archive' in incoming())
         && incoming().get('archiveAuditId', '') == existing().get('archiveAuditId', '')
         && isValidClient(incoming())
@@ -729,23 +734,23 @@ service cloud.firestore {
 
     function whatsappParcelMatches(clientId, messageId, data) {
       let parcel = getAfter(/databases/$(database)/documents/parcelas/$(data.sourceId)).data;
-      return parcel.ownerUid == request.auth.uid && parcel.clientId == clientId && parcel.projectId == data.projectId
+      return parcel.ownerUid == ownerUid() && parcel.clientId == clientId && parcel.projectId == data.projectId
         && parcel.status == 'A vencer' && parcel.reminderMessageId == messageId && parcel.reminderSentAt == request.time;
     }
 
     function whatsappMaterialMatches(data) {
       let row = get(/databases/$(database)/documents/customerMaterials/$(data.sourceId)).data;
-      return row.ownerUid == request.auth.uid && row.projectId == data.projectId && row.status != 'Entregue';
+      return row.ownerUid == ownerUid() && row.projectId == data.projectId && row.status != 'Entregue';
     }
 
     function whatsappMilestoneMatches(data) {
       let row = get(/databases/$(database)/documents/stages/$(data.sourceId)).data;
-      return row.ownerUid == request.auth.uid && row.projectId == data.projectId && row.get('isMilestone', false) == true;
+      return row.ownerUid == ownerUid() && row.projectId == data.projectId && row.get('isMilestone', false) == true;
     }
 
     function whatsappSourceBelongsToClient(clientId, messageId, data) {
       let project = get(/databases/$(database)/documents/projects/$(data.projectId)).data;
-      return project.ownerUid == request.auth.uid && project.clientId == clientId && !('archive' in project)
+      return project.ownerUid == ownerUid() && project.clientId == clientId && !('archive' in project)
         && (isInstallmentWhatsAppModel(data.model) ? whatsappParcelMatches(clientId, messageId, data)
           : data.model == 'testimonial' ? project.status == 'Concluída' && data.projectId == data.sourceId
           : project.status != 'Concluída' && (data.model == 'material' ? whatsappMaterialMatches(data)
@@ -768,7 +773,7 @@ service cloud.firestore {
 
     function confirmedProjectMatches(quoteId, quote) {
       let project = getAfter(/databases/$(database)/documents/projects/$(quote.projectId)).data;
-      return project.ownerUid == request.auth.uid
+      return project.ownerUid == ownerUid()
         && project.quoteId == quoteId
         && project.clientId == quote.clientId
         && project.contractValue == quote.totalValue
@@ -779,7 +784,7 @@ service cloud.firestore {
 
     function confirmationClientBelongsToCompany(clientId) {
       let client = getAfter(/databases/$(database)/documents/clients/$(clientId));
-      return client != null && client.data.ownerUid == request.auth.uid && !('archive' in client.data);
+      return client != null && client.data.ownerUid == ownerUid() && !('archive' in client.data);
     }
 
     function isValidQuoteConfirmation(quoteId, quote, before) {
@@ -813,15 +818,15 @@ service cloud.firestore {
     }
 
     match /quotes/{quoteId} {
-      allow get: if isValidId(quoteId) && isSignedIn() && existing().ownerUid == request.auth.uid;
-      allow list: if isBoundedList() && isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow get: if isValidId(quoteId) && isSignedIn() && existing().ownerUid == ownerUid();
+      allow list: if isBoundedList() && isSignedIn() && existing().ownerUid == ownerUid();
       allow create: if isValidId(quoteId) && isSignedIn() && isValidQuote(incoming())
         && notDeleted('quotes', quoteId)
         && !incoming().keys().hasAny(['archive', 'archiveAuditId']) && incoming().createdAt == request.time && incoming().updatedAt == request.time
         && (incoming().clientId == '' || confirmationClientBelongsToCompany(incoming().clientId));
       allow update: if isValidId(quoteId) && isSignedIn()
         && (incoming().clientId == existing().clientId || incoming().clientId == '' || confirmationClientBelongsToCompany(incoming().clientId))
-        && existing().ownerUid == request.auth.uid
+        && existing().ownerUid == ownerUid()
         && !('archive' in existing()) && !('archive' in incoming())
         && incoming().get('archiveAuditId', '') == existing().get('archiveAuditId', '')
         && incoming().updatedAt == request.time
@@ -855,8 +860,8 @@ service cloud.firestore {
     }
 
     match /projects/{projectId} {
-      allow get: if isValidId(projectId) && isSignedIn() && (resource == null || existing().ownerUid == request.auth.uid);
-      allow list: if isBoundedList() && isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow get: if isValidId(projectId) && isSignedIn() && (resource == null || existing().ownerUid == ownerUid());
+      allow list: if isBoundedList() && isSignedIn() && existing().ownerUid == ownerUid();
       allow create: if isValidId(projectId) && isSignedIn() && isValidProject(incoming())
         && notDeleted('projects', projectId)
         && validNewReference(incoming(), 'clients', 'clientId')
@@ -865,7 +870,7 @@ service cloud.firestore {
       allow update: if isValidId(projectId) && isSignedIn()
         && validChangedReference('clients', 'clientId')
         && validChangedReference('quotes', 'quoteId')
-        && existing().ownerUid == request.auth.uid
+        && existing().ownerUid == ownerUid()
         && !('archive' in existing()) && !('archive' in incoming())
         && incoming().get('archiveAuditId', '') == existing().get('archiveAuditId', '')
         && isValidProject(incoming())
@@ -887,7 +892,7 @@ service cloud.firestore {
         && (incoming().status != 'Concluída' || existing().status == 'Concluída' || (
           isValidNonEmptyStr(incoming().closureDate, 10) && incoming().closureDate == incoming().warrantyStartDate
           && getAfter(/databases/$(database)/documents/projectClosures/$(projectId)).data.date == incoming().closureDate
-          && getAfter(/databases/$(database)/documents/projectFollowUps/$(projectId)).data.ownerUid == request.auth.uid
+          && getAfter(/databases/$(database)/documents/projectFollowUps/$(projectId)).data.ownerUid == ownerUid()
         ));
       allow update: if isValidId(projectId) && isOwner(existing().ownerUid) && existing().status != 'Concluída'
         && archivalChange('projects', projectId);
@@ -896,7 +901,7 @@ service cloud.firestore {
 
     function installmentProjectBelongsToCompany(projectId) {
       let project = getAfter(/databases/$(database)/documents/projects/$(projectId));
-      return project != null && project.data.ownerUid == request.auth.uid;
+      return project != null && project.data.ownerUid == ownerUid();
     }
 
     function validInstallmentReminder(installmentId, before, after) {
@@ -905,20 +910,20 @@ service cloud.firestore {
       return before.status == 'A vencer' && after.reminderSentAt == request.time
         && after.diff(before).affectedKeys().hasOnly(['reminderMessageId', 'reminderSentAt', 'updatedAt', 'updatedBy'])
         && isValidId(id) && isValidActor(after.updatedBy) && after.updatedAt == request.time
-        && send.ownerUid == request.auth.uid && send.createdAt == request.time && send.createdBy == after.updatedBy
+        && send.ownerUid == ownerUid() && send.createdAt == request.time && send.createdBy == after.updatedBy
         && send.projectId == before.projectId && send.sourceId == installmentId && isInstallmentWhatsAppModel(send.model);
     }
 
     match /parcelas/{installmentId} {
-      allow get: if isValidId(installmentId) && isSignedIn() && (resource == null || existing().ownerUid == request.auth.uid);
-      allow list: if isBoundedList() && isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow get: if isValidId(installmentId) && isSignedIn() && (resource == null || existing().ownerUid == ownerUid());
+      allow list: if isBoundedList() && isSignedIn() && existing().ownerUid == ownerUid();
       allow create: if isValidId(installmentId) && isSignedIn() && isValidInstallment(incoming())
         && validNewReference(incoming(), 'clients', 'clientId')
         && validNewReference(incoming(), 'quotes', 'quoteId')
         && !incoming().keys().hasAny(['receiptReversalAuditId', 'reminderMessageId', 'reminderSentAt', 'invoiceDetails'])
         && incoming().createdAt == request.time && incoming().updatedAt == request.time
         && installmentProjectBelongsToCompany(incoming().projectId);
-      allow update: if isValidId(installmentId) && isSignedIn() && existing().ownerUid == request.auth.uid
+      allow update: if isValidId(installmentId) && isSignedIn() && existing().ownerUid == ownerUid()
         && incoming().ownerUid == existing().ownerUid
         && incoming().projectId == existing().projectId
         && incoming().quoteId == existing().quoteId
@@ -970,7 +975,7 @@ service cloud.firestore {
       allow create: if isValidId(baselineId) && isSignedIn() && isValidScheduleBaseline(incoming())
         && validNewReference(incoming(), 'projects', 'projectId')
         && incoming().createdAt == request.time && incoming().updatedAt == request.time
-        && getAfter(/databases/$(database)/documents/projects/$(incoming().projectId)).data.ownerUid == request.auth.uid;
+        && getAfter(/databases/$(database)/documents/projects/$(incoming().projectId)).data.ownerUid == ownerUid();
       allow update, delete: if false;
     }
 
@@ -980,7 +985,7 @@ service cloud.firestore {
       allow create: if isValidId(progressId) && isSignedIn() && isValidScheduleProgress(incoming())
         && validNewReference(incoming(), 'projects', 'projectId')
         && incoming().createdAt == request.time && incoming().updatedAt == request.time
-        && getAfter(/databases/$(database)/documents/projects/$(incoming().projectId)).data.ownerUid == request.auth.uid;
+        && getAfter(/databases/$(database)/documents/projects/$(incoming().projectId)).data.ownerUid == ownerUid();
       allow update, delete: if false;
     }
 
@@ -995,7 +1000,7 @@ service cloud.firestore {
         && isValidNonEmptyStr(data.description, 500) && !data.description.matches('^\\s*$')
         && data.impact in ['Baixo', 'Médio', 'Alto']
         && data.status in ['Aberto', 'Monitorado', 'Resolvido']
-        && get(/databases/$(database)/documents/stages/$(data.stageId)).data.ownerUid == request.auth.uid
+        && get(/databases/$(database)/documents/stages/$(data.stageId)).data.ownerUid == ownerUid()
         && get(/databases/$(database)/documents/stages/$(data.stageId)).data.projectId == data.projectId;
     }
 
@@ -1041,11 +1046,11 @@ service cloud.firestore {
       let project = getAfter(/databases/$(database)/documents/projects/$(data.projectId)).data;
       let stage = getAfter(/databases/$(database)/documents/stages/$(data.stageId)).data;
       let audit = getAfter(/databases/$(database)/documents/auditLogs/$(data.auditId)).data;
-      return project.ownerUid == request.auth.uid && project.status != 'Concluída' && !('archive' in project)
+      return project.ownerUid == ownerUid() && project.status != 'Concluída' && !('archive' in project)
         && project.updatedAt == request.time && project.customerMaterialIds.hasAny([materialId])
-        && stage.ownerUid == request.auth.uid && stage.projectId == data.projectId
+        && stage.ownerUid == ownerUid() && stage.projectId == data.projectId
         && (stage.status != 'Concluída' || previousStage == data.stageId)
-        && audit.ownerUid == request.auth.uid && audit.createdAt == request.time
+        && audit.ownerUid == ownerUid() && audit.createdAt == request.time
         && audit.entityType == 'customerMaterials' && audit.entityId == materialId && audit.action == action
         && audit.registeredBy == data.updatedBy && isValidNonEmptyStr(audit.afterValue, 500);
     }
@@ -1065,15 +1070,15 @@ service cloud.firestore {
     }
 
     match /stages/{stageId} {
-      allow get: if isValidId(stageId) && isSignedIn() && existing().ownerUid == request.auth.uid;
-      allow list: if isBoundedList() && isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow get: if isValidId(stageId) && isSignedIn() && existing().ownerUid == ownerUid();
+      allow list: if isBoundedList() && isSignedIn() && existing().ownerUid == ownerUid();
       allow create: if isValidId(stageId) && isSignedIn() && isValidStage(incoming())
         && validNewReference(incoming(), 'projects', 'projectId')
         && incoming().createdAt == request.time && incoming().updatedAt == request.time
-        && getAfter(/databases/$(database)/documents/projects/$(incoming().projectId)).data.ownerUid == request.auth.uid;
+        && getAfter(/databases/$(database)/documents/projects/$(incoming().projectId)).data.ownerUid == ownerUid();
       allow update: if isValidId(stageId) && isSignedIn() && isValidStage(incoming())
         && validChangedReference('projects', 'projectId')
-        && existing().ownerUid == request.auth.uid
+        && existing().ownerUid == ownerUid()
         && incoming().ownerUid == existing().ownerUid
         && incoming().projectId == existing().projectId
         && incoming().createdAt == existing().createdAt
@@ -1082,50 +1087,50 @@ service cloud.firestore {
         && incoming().get('baselineStartWeek', null) == existing().get('baselineStartWeek', incoming().get('baselineStartWeek', null))
         && incoming().get('baselineDurationWeeks', null) == existing().get('baselineDurationWeeks', incoming().get('baselineDurationWeeks', null))
         && incoming().get('baselineBudgetedCost', null) == existing().get('baselineBudgetedCost', incoming().get('baselineBudgetedCost', null));
-      allow delete: if isValidId(stageId) && isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow delete: if isValidId(stageId) && isSignedIn() && existing().ownerUid == ownerUid();
     }
 
     match /dailyLogs/{logId} {
-      allow get: if isValidId(logId) && isSignedIn() && (resource == null || existing().ownerUid == request.auth.uid);
-      allow list: if isBoundedList() && isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow get: if isValidId(logId) && isSignedIn() && (resource == null || existing().ownerUid == ownerUid());
+      allow list: if isBoundedList() && isSignedIn() && existing().ownerUid == ownerUid();
       allow create: if isValidId(logId) && isSignedIn() && isValidDailyLog(incoming())
         && validNewReference(incoming(), 'projects', 'projectId')
         && incoming().createdAt == request.time && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/projects/$(incoming().projectId))
-        && get(/databases/$(database)/documents/projects/$(incoming().projectId)).data.ownerUid == request.auth.uid;
+        && get(/databases/$(database)/documents/projects/$(incoming().projectId)).data.ownerUid == ownerUid();
       allow update: if isValidId(logId) && isSignedIn() && isValidDailyLog(incoming())
         && validChangedReference('projects', 'projectId')
-        && existing().ownerUid == request.auth.uid
+        && existing().ownerUid == ownerUid()
         && incoming().ownerUid == existing().ownerUid
         && incoming().projectId == existing().projectId
         && incoming().createdAt == existing().createdAt
         && incoming().createdBy == existing().createdBy
         && incoming().updatedAt == request.time;
-      allow delete: if isValidId(logId) && isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow delete: if isValidId(logId) && isSignedIn() && existing().ownerUid == ownerUid();
 
       match /photos/{photoId} {
         allow get: if isValidId(photoId) && isOwner(existing().ownerUid)
-          && get(/databases/$(database)/documents/dailyLogs/$(logId)).data.ownerUid == request.auth.uid;
+          && get(/databases/$(database)/documents/dailyLogs/$(logId)).data.ownerUid == ownerUid();
         allow create: if isValidId(photoId) && isSignedIn()
           && incoming().keys().hasOnly(['ownerUid', 'mimeType', 'content', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt'])
           && hasAuditFields(incoming()) && incoming().createdAt == request.time && incoming().updatedAt == request.time
           && incoming().mimeType == 'image/jpeg' && incoming().content is bytes
           && incoming().content.size() > 0 && incoming().content.size() <= 393216
-          && getAfter(/databases/$(database)/documents/dailyLogs/$(logId)).data.ownerUid == request.auth.uid
+          && getAfter(/databases/$(database)/documents/dailyLogs/$(logId)).data.ownerUid == ownerUid()
           && getAfter(/databases/$(database)/documents/dailyLogs/$(logId)).data.photoBackend == 'firestore'
           && photoId in getAfter(/databases/$(database)/documents/dailyLogs/$(logId)).data.photoIds;
       }
     }
 
     match /fieldSync/{operationId} {
-      allow get: if isValidId(operationId) && isSignedIn() && (resource == null || existing().ownerUid == request.auth.uid);
+      allow get: if isValidId(operationId) && isSignedIn() && (resource == null || existing().ownerUid == ownerUid());
       allow create: if isValidId(operationId) && isSignedIn()
         && validNewReference(incoming(), 'projects', 'projectId')
         && incoming().keys().hasOnly(['ownerUid', 'projectId', 'stageId', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt'])
         && hasAuditFields(incoming()) && incoming().createdAt == request.time && incoming().updatedAt == request.time
         && isValidId(incoming().projectId) && isValidId(incoming().stageId)
         && getAfter(/databases/$(database)/documents/stages/$(incoming().stageId)).data.projectId == incoming().projectId
-        && getAfter(/databases/$(database)/documents/stages/$(incoming().stageId)).data.ownerUid == request.auth.uid;
+        && getAfter(/databases/$(database)/documents/stages/$(incoming().stageId)).data.ownerUid == ownerUid();
     }
 
     function isReversalReason(value) {
@@ -1157,7 +1162,7 @@ service cloud.firestore {
     function undoneReceiptMatches(installmentId, originalId, before, auditId) {
       let parcel = get(/databases/$(database)/documents/parcelas/$(installmentId)).data;
       let restored = getAfter(/databases/$(database)/documents/parcelas/$(installmentId)).data;
-      return parcel.ownerUid == request.auth.uid && parcel.status == 'Recebida' && parcel.transactionId == originalId
+      return parcel.ownerUid == ownerUid() && parcel.status == 'Recebida' && parcel.transactionId == originalId
         && before.status == 'Recebido' && before.entryKind == 'income' && before.isForecast == false
         && before.projectId == parcel.projectId && before.get('installmentId', '') in ['', installmentId]
         && restored.status == 'A vencer' && restored.receiptReversalAuditId == auditId;
@@ -1167,7 +1172,7 @@ service cloud.firestore {
       let debt = get(/databases/$(database)/documents/debts/$(debtId)).data;
       let after = getAfter(/databases/$(database)/documents/debts/$(debtId)).data;
       let unmodified = debtId == 'debt-' + originalId && debt.status == 'Em uso' && debt.principalBalance == before.amount;
-      return debt.ownerUid == request.auth.uid && (unmodified
+      return debt.ownerUid == ownerUid() && (unmodified
         ? after.status == 'Quitada' && after.principalBalance == 0 && after.updatedAt == request.time
         : after == debt);
     }
@@ -1203,7 +1208,7 @@ service cloud.firestore {
           'date', 'dueDate', 'description', 'entryKind', 'category', 'projectId', 'projectName',
           'amount', 'isForecast', 'status', 'invoiceStatus', 'paymentMethod', 'reversalOfId', 'reversalAuditId'
         ])
-        && before.ownerUid == request.auth.uid && !hasReversalFields(before)
+        && before.ownerUid == ownerUid() && !hasReversalFields(before)
         && after.status == 'Estornado' && after.reversalId == txId && after.reversalAuditId == data.reversalAuditId
         && after.updatedAt == request.time && data.createdBy == after.updatedBy && data.updatedBy == after.updatedBy
         && data.amount == before.amount && data.entryKind == before.entryKind
@@ -1224,7 +1229,7 @@ service cloud.firestore {
       return after.status == 'Recebida'
         && after.diff(existing()).affectedKeys().hasOnly(['status', 'receivedDate', 'amount', 'dueDate', 'transactionId', 'invoiceStatus', 'invoiceDetails', 'updatedBy', 'updatedAt'])
         && validMaterialDate(after.receivedDate) && after.receivedDate.size() == 10
-        && movement.ownerUid == request.auth.uid && movement.installmentId == id
+        && movement.ownerUid == ownerUid() && movement.installmentId == id
         && movement.projectId == after.projectId && movement.entryKind == 'income'
         && movement.status == 'Recebido' && !movement.isForecast && movement.date == after.receivedDate
         && movement.amount == after.amount && movement.dueDate == after.dueDate
@@ -1237,7 +1242,7 @@ service cloud.firestore {
     function validPairedReceiptTransaction(id, after) {
       let parcel = getAfter(/databases/$(database)/documents/parcelas/$(after.installmentId)).data;
       return after.entryKind == 'income' && after.status == 'Recebido' && !after.isForecast
-        && parcel.ownerUid == request.auth.uid && parcel.status == 'Recebida' && parcel.projectId == after.projectId
+        && parcel.ownerUid == ownerUid() && parcel.status == 'Recebida' && parcel.projectId == after.projectId
         && parcel.transactionId == id && parcel.receivedDate == after.date && parcel.amount == after.amount && parcel.dueDate == after.dueDate
         && parcel.get('invoiceStatus', 'A emitir') == after.get('invoiceStatus', 'A emitir')
         && parcel.get('invoiceDetails', null) == after.get('invoiceDetails', null);
@@ -1253,8 +1258,8 @@ service cloud.firestore {
         && after.diff(before).affectedKeys().hasOnly(['date', 'amount', 'dueDate', 'invoiceStatus', 'paymentMethod', 'updatedBy', 'updatedAt']);
     }
     match /transactions/{txId} {
-      allow get: if isValidId(txId) && isSignedIn() && (resource == null || existing().ownerUid == request.auth.uid);
-      allow list: if isBoundedList() && isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow get: if isValidId(txId) && isSignedIn() && (resource == null || existing().ownerUid == ownerUid());
+      allow list: if isBoundedList() && isSignedIn() && existing().ownerUid == ownerUid();
       allow create: if isValidId(txId) && isSignedIn()
         && incoming().createdAt == request.time && incoming().updatedAt == request.time
         && (incoming().status == 'Estorno'
@@ -1287,29 +1292,29 @@ service cloud.firestore {
     }
 
     match /debts/{debtId} {
-      allow get: if isValidId(debtId) && isSignedIn() && existing().ownerUid == request.auth.uid;
-      allow list: if isBoundedList() && isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow get: if isValidId(debtId) && isSignedIn() && existing().ownerUid == ownerUid();
+      allow list: if isBoundedList() && isSignedIn() && existing().ownerUid == ownerUid();
       allow create: if isValidId(debtId) && isSignedIn() && isValidDebt(incoming())
         && incoming().createdAt == request.time && incoming().updatedAt == request.time;
       allow update: if isValidId(debtId) && isSignedIn() && isValidDebt(incoming())
-        && existing().ownerUid == request.auth.uid
+        && existing().ownerUid == ownerUid()
         && incoming().ownerUid == existing().ownerUid
         && incoming().createdAt == existing().createdAt
         && incoming().createdBy == existing().createdBy
         && incoming().updatedAt == request.time;
-      allow delete: if isValidId(debtId) && isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow delete: if isValidId(debtId) && isSignedIn() && existing().ownerUid == ownerUid();
     }
 
     match /employees/{employeeId} {
-      allow get: if isValidId(employeeId) && isSignedIn() && existing().ownerUid == request.auth.uid;
-      allow list: if isBoundedList() && isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow get: if isValidId(employeeId) && isSignedIn() && existing().ownerUid == ownerUid();
+      allow list: if isBoundedList() && isSignedIn() && existing().ownerUid == ownerUid();
       allow create: if isValidId(employeeId) && isSignedIn() && isValidEmployee(incoming())
         && notDeleted('employees', employeeId)
         && validNewReference(incoming(), 'projects', 'currentProjectId')
         && !incoming().keys().hasAny(['archive', 'archiveAuditId']) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
       allow update: if isValidId(employeeId) && isSignedIn()
         && validChangedReference('projects', 'currentProjectId')
-        && existing().ownerUid == request.auth.uid
+        && existing().ownerUid == ownerUid()
         && !('archive' in existing()) && !('archive' in incoming())
         && incoming().get('archiveAuditId', '') == existing().get('archiveAuditId', '')
         && isValidEmployee(incoming())
@@ -1326,7 +1331,7 @@ service cloud.firestore {
       allow get: if isOwner(existing().ownerUid);
       allow list: if isBoundedList() && isOwner(existing().ownerUid);
       allow create: if isSignedIn() && isValidId(occurrenceId)
-        && get(/databases/$(database)/documents/employees/$(employeeId)).data.ownerUid == request.auth.uid
+        && get(/databases/$(database)/documents/employees/$(employeeId)).data.ownerUid == ownerUid()
         && incoming().keys().hasOnly(['ownerUid', 'kind', 'date', 'description', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt'])
         && hasAuditFields(incoming())
         && incoming().kind in ['Elogio', 'Registro', 'Advertência', 'Acidente', 'Quase acidente']
@@ -1336,33 +1341,33 @@ service cloud.firestore {
     }
 
     match /allocations/{allocationId} {
-      allow get: if isValidId(allocationId) && isSignedIn() && (resource == null || existing().ownerUid == request.auth.uid);
-      allow list: if isBoundedList() && isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow get: if isValidId(allocationId) && isSignedIn() && (resource == null || existing().ownerUid == ownerUid());
+      allow list: if isBoundedList() && isSignedIn() && existing().ownerUid == ownerUid();
       allow create: if isValidId(allocationId) && isSignedIn() && isValidAllocation(incoming())
         && validNewReference(incoming(), 'projects', 'projectId')
         && validNewReference(incoming(), 'employees', 'employeeId')
         && incoming().createdAt == request.time && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/employees/$(incoming().employeeId))
-        && get(/databases/$(database)/documents/employees/$(incoming().employeeId)).data.ownerUid == request.auth.uid;
+        && get(/databases/$(database)/documents/employees/$(incoming().employeeId)).data.ownerUid == ownerUid();
       allow update: if isValidId(allocationId) && isSignedIn() && isValidAllocation(incoming())
         && validChangedReference('projects', 'projectId')
         && validChangedReference('employees', 'employeeId')
-        && existing().ownerUid == request.auth.uid
+        && existing().ownerUid == ownerUid()
         && incoming().ownerUid == existing().ownerUid
         && incoming().employeeId == existing().employeeId
         && incoming().createdAt == existing().createdAt
         && incoming().createdBy == existing().createdBy
         && incoming().updatedAt == request.time;
-      allow delete: if isValidId(allocationId) && isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow delete: if isValidId(allocationId) && isSignedIn() && existing().ownerUid == ownerUid();
     }
 
     match /pops/{popId} {
-      allow get: if isValidId(popId) && isSignedIn() && existing().ownerUid == request.auth.uid;
-      allow list: if isBoundedList() && isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow get: if isValidId(popId) && isSignedIn() && existing().ownerUid == ownerUid();
+      allow list: if isBoundedList() && isSignedIn() && existing().ownerUid == ownerUid();
       allow create: if isValidId(popId) && isSignedIn() && isValidPop(incoming())
         && incoming().createdAt == request.time && incoming().updatedAt == request.time;
       allow update: if isValidId(popId) && isSignedIn() && isValidPop(incoming())
-        && existing().ownerUid == request.auth.uid
+        && existing().ownerUid == ownerUid()
         && incoming().ownerUid == existing().ownerUid
         && incoming().createdAt == existing().createdAt
         && incoming().createdBy == existing().createdBy
@@ -1383,7 +1388,7 @@ service cloud.firestore {
         && isValidId(incoming().popId) && isValidNonEmptyStr(incoming().version, 20)
         && incoming().publicationNumber is int && incoming().publicationNumber > 0
         && incoming().createdAt == request.time && incoming().updatedAt == request.time
-        && getAfter(/databases/$(database)/documents/pops/$(incoming().popId)).data.ownerUid == request.auth.uid;
+        && getAfter(/databases/$(database)/documents/pops/$(incoming().popId)).data.ownerUid == ownerUid();
     }
 
     match /popMediaChunks/{chunkId} {
@@ -1395,23 +1400,23 @@ service cloud.firestore {
         && incoming().index is int && incoming().index >= 0 && incoming().index < 8
         && incoming().content is bytes && incoming().content.size() > 0 && incoming().content.size() <= 655360
         && incoming().createdAt == request.time && incoming().updatedAt == request.time
-        && getAfter(/databases/$(database)/documents/pops/$(incoming().popId)).data.ownerUid == request.auth.uid;
+        && getAfter(/databases/$(database)/documents/pops/$(incoming().popId)).data.ownerUid == ownerUid();
     }
 
     match /complianceItems/{itemId} {
-      allow get: if isValidId(itemId) && isSignedIn() && existing().ownerUid == request.auth.uid;
-      allow list: if isBoundedList() && isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow get: if isValidId(itemId) && isSignedIn() && existing().ownerUid == ownerUid();
+      allow list: if isBoundedList() && isSignedIn() && existing().ownerUid == ownerUid();
       allow create: if isValidId(itemId) && isSignedIn() && isValidComplianceItem(incoming(), itemId)
         && validNewReference(incoming(), 'projects', 'projectId')
         && incoming().createdAt == request.time && incoming().updatedAt == request.time;
       allow update: if isValidId(itemId) && isSignedIn() && isValidComplianceItem(incoming(), itemId)
         && validChangedReference('projects', 'projectId')
-        && existing().ownerUid == request.auth.uid
+        && existing().ownerUid == ownerUid()
         && incoming().ownerUid == existing().ownerUid
         && incoming().createdAt == existing().createdAt
         && incoming().createdBy == existing().createdBy
         && incoming().updatedAt == request.time;
-      allow delete: if isValidId(itemId) && isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow delete: if isValidId(itemId) && isSignedIn() && existing().ownerUid == ownerUid();
     }
 
     match /complianceFiles/{attachmentId} {
@@ -1433,18 +1438,18 @@ service cloud.firestore {
 
     match /tenders/{tenderId} {
       allow get: if isValidId(tenderId) && isSignedIn()
-        && (resource == null ? tenderId.matches('^pncp_[0-9]{14}-1-[0-9]{6,9}_[0-9]{4}$') : existing().ownerUid == request.auth.uid);
-      allow list: if isBoundedList() && isSignedIn() && existing().ownerUid == request.auth.uid;
+        && (resource == null ? tenderId.matches('^pncp_[0-9]{14}-1-[0-9]{6,9}_[0-9]{4}$') : existing().ownerUid == ownerUid());
+      allow list: if isBoundedList() && isSignedIn() && existing().ownerUid == ownerUid();
       allow create: if isValidId(tenderId) && isSignedIn() && isValidTender(incoming(), tenderId)
         && incoming().createdAt == request.time && incoming().updatedAt == request.time;
       allow update: if isValidId(tenderId) && isSignedIn() && isValidTender(incoming(), tenderId)
         && !incoming().diff(existing()).affectedKeys().hasAny(['pncpNumber'])
-        && existing().ownerUid == request.auth.uid
+        && existing().ownerUid == ownerUid()
         && incoming().ownerUid == existing().ownerUid
         && incoming().createdAt == existing().createdAt
         && incoming().createdBy == existing().createdBy
         && incoming().updatedAt == request.time;
-      allow delete: if isValidId(tenderId) && isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow delete: if isValidId(tenderId) && isSignedIn() && existing().ownerUid == ownerUid();
     }
 
     match /projectClosures/{projectId} {
@@ -1461,7 +1466,7 @@ service cloud.firestore {
         && incoming().projectId == projectId && isValidNonEmptyStr(incoming().date, 10)
         && incoming().dre is map && incoming().dre.obraId == projectId
         && incoming().createdAt == request.time && incoming().updatedAt == request.time
-        && getAfter(/databases/$(database)/documents/projects/$(projectId)).data.ownerUid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/projects/$(projectId)).data.ownerUid == ownerUid()
         && getAfter(/databases/$(database)/documents/projects/$(projectId)).data.status == 'Concluída'
         && getAfter(/databases/$(database)/documents/projects/$(projectId)).data.closureDate == incoming().date;
     }
@@ -1474,7 +1479,7 @@ service cloud.firestore {
         && isValidStr(data.testimonial, 3000) && isValidStr(data.referrals, 2000) && isValidStr(data.authorizationNote, 500)
         && data.marketingPhotos is list && data.marketingPhotos.size() <= 100
         && (data.marketingPhotos.size() == 0 || !data.authorizationNote.matches('^\\s*$'))
-        && getAfter(/databases/$(database)/documents/projects/$(projectId)).data.ownerUid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/projects/$(projectId)).data.ownerUid == ownerUid()
         && getAfter(/databases/$(database)/documents/projects/$(projectId)).data.status == 'Concluída';
     }
 
@@ -1491,31 +1496,31 @@ service cloud.firestore {
     }
 
     match /warrantyCalls/{callId} {
-      allow get: if isValidId(callId) && isSignedIn() && existing().ownerUid == request.auth.uid;
-      allow list: if isBoundedList() && isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow get: if isValidId(callId) && isSignedIn() && existing().ownerUid == ownerUid();
+      allow list: if isBoundedList() && isSignedIn() && existing().ownerUid == ownerUid();
       allow create: if isValidId(callId) && isSignedIn() && isValidWarrantyCall(incoming())
         && validNewReference(incoming(), 'projects', 'projectId')
         && incoming().createdAt == request.time && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/projects/$(incoming().projectId))
-        && get(/databases/$(database)/documents/projects/$(incoming().projectId)).data.ownerUid == request.auth.uid
+        && get(/databases/$(database)/documents/projects/$(incoming().projectId)).data.ownerUid == ownerUid()
         && get(/databases/$(database)/documents/projects/$(incoming().projectId)).data.status == 'Concluída'
         && isValidNonEmptyStr(incoming().openedDate, 10)
         && isValidNonEmptyStr(incoming().deadlineDate, 10)
         && isValidNonEmptyStr(get(/databases/$(database)/documents/projects/$(incoming().projectId)).data.warrantyStartDate, 10);
       allow update: if isValidId(callId) && isSignedIn() && isValidWarrantyCall(incoming())
         && validChangedReference('projects', 'projectId')
-        && existing().ownerUid == request.auth.uid
+        && existing().ownerUid == ownerUid()
         && incoming().ownerUid == existing().ownerUid
         && incoming().projectId == existing().projectId
         && incoming().createdAt == existing().createdAt
         && incoming().createdBy == existing().createdBy
         && incoming().updatedAt == request.time;
-      allow delete: if isValidId(callId) && isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow delete: if isValidId(callId) && isSignedIn() && existing().ownerUid == ownerUid();
     }
 
     match /auditLogs/{logId} {
-      allow get: if isValidId(logId) && isSignedIn() && existing().ownerUid == request.auth.uid;
-      allow list: if isBoundedList() && isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow get: if isValidId(logId) && isSignedIn() && existing().ownerUid == ownerUid();
+      allow list: if isBoundedList() && isSignedIn() && existing().ownerUid == ownerUid();
       allow create: if isValidId(logId) && isSignedIn() && isValidAuditLog(incoming())
         && incoming().createdAt == request.time;
       allow update, delete: if false;

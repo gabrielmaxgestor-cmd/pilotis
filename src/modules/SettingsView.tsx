@@ -337,6 +337,8 @@ export function SettingsView({
         text: 'Nome, logo e cor de destaque atualizados para contratos, POPs e relatórios em PDF.',
       });
       onGuidedSave?.();
+    } catch (error) {
+      setFeedback({ tone: 'bad', title: 'Configurações não salvas', text: error instanceof Error ? error.message : 'Tente novamente.' });
     } finally {
       setSaving(false);
     }
@@ -388,6 +390,8 @@ export function SettingsView({
         text: 'Alterações gravadas com histórico de antes/depois na trilha de auditoria.',
       });
       onGuidedSave?.();
+    } catch (error) {
+      setFeedback({ tone: 'bad', title: 'Configurações não salvas', text: error instanceof Error ? error.message : 'Tente novamente.' });
     } finally {
       setSaving(false);
     }
@@ -1662,16 +1666,16 @@ export function SettingsView({
             <section className="bg-white border border-[#E4E1DA] rounded-[12px] p-5 flex flex-col justify-between gap-4">
               <div className="flex flex-col gap-3">
                 <h2 className="text-base font-bold text-[#14181F]">
-                  Acesso único da empresa
+                  Acesso da empresa
                 </h2>
                 <div className="flex justify-between text-[13px] py-1.5 border-b border-[#E4E1DA]">
                   <span className="text-[#5B6472]">Conta autenticada</span>
                   <strong className="text-[#14181F]">
-                    {companyEmail || email || 'Usuário único da empresa'}
+                    {companyEmail || email || 'Conta da empresa'}
                   </strong>
                 </div>
                 <AlertNote tone="soft" title="Quem registrou cada ação">
-                  O seletor “Quem está usando” identifica a autoria dos próximos registros. A escolha fica lembrada neste aparelho e pode ser alterada pelo link “Trocar” nos formulários.
+                  O sistema identifica a autoria pela conta autenticada do sócio ou do responsável administrativo.
                 </AlertNote>
               </div>
               <div className="flex justify-start">

@@ -1,3 +1,4 @@
+import { outstandingDebts } from './monthlyFinance';
 import type { ArchiveMeta, FinancialTransaction, PilotisDataState } from '../types/pilotis';
 
 export const ARCHIVABLE_COLLECTIONS = ['clients', 'quotes', 'projects', 'employees'] as const;
@@ -31,9 +32,12 @@ export function effectiveTransactions<T extends Pick<FinancialTransaction, 'stat
 export function activePilotisData(data: PilotisDataState): PilotisDataState {
   const archivedProjects = new Set(data.projects.filter(isArchived).map((row) => row.id));
   const archivedEmployees = new Set(data.employees.filter(isArchived).map((row) => row.id));
+  const canceledLoans = new Set(data.transactions.filter((row) => row.entryKind === 'loan' && row.status === 'Estornado').map((row) => row.debtId));
+  const transactions = data.transactions.filter((row) => !(row.id.startsWith('repay-') && row.isForecast && canceledLoans.has(row.debtId)));
   const onActiveProject = (row: { projectId: string }) => !archivedProjects.has(row.projectId);
   return {
     ...data,
+    debts: outstandingDebts(data.debts, transactions), transactions,
     clients: data.clients.filter((row) => !isArchived(row)),
     quotes: data.quotes.filter((row) => !isArchived(row)),
     projects: data.projects.filter((row) => !isArchived(row)),
