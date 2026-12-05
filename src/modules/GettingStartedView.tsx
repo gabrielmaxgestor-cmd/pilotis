@@ -1,10 +1,8 @@
 import { lazy, Suspense, useRef, useState } from 'react';
-import { doc, getDoc } from 'firebase/firestore';
-import { db } from '../lib/firebase';
 import { useActor } from '../hooks/useActor';
 import { advanceGettingStarted, emptyGettingStarted, GETTING_STARTED_STEPS, type GettingStartedProgress, type GettingStartedStep } from '../domain/gettingStarted';
 import { upsertCompanySettings } from '../services/pilotisService';
-import type { CompanySettings, PilotisDataState } from '../types/pilotis';
+import type { PilotisDataState } from '../types/pilotis';
 import { AlertNote, Button } from '../components/ui/PilotisUI';
 import { SettingsView } from './SettingsView';
 const TeamView = lazy(() => import('./TeamView').then((module) => ({ default: module.TeamView })));
@@ -26,10 +24,7 @@ export function GettingStartedView({ uid, data, companyEmail, initialStep, onExi
     if (lock.current) return;
     lock.current = true; setBusy(true); setError('');
     try {
-      // Read after the form commits so saving progress cannot overwrite fresh company fields.
-      const snapshot = await getDoc(doc(db, 'companySettings', uid));
-      const existing = snapshot.exists() ? { ...snapshot.data(), id: uid } as CompanySettings : null;
-      await upsertCompanySettings(uid, actor, existing, { gettingStarted: next, ...(!existing ? { companyName: 'Minha empresa', city: '' } : {}) });
+      await upsertCompanySettings(uid, actor, data.settings, { gettingStarted: next });
       setProgress(next);
       if (exit) onExit();
       else window.scrollTo({ top: 0, behavior: 'auto' });

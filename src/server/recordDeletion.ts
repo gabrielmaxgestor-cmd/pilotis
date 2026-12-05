@@ -1,3 +1,4 @@
+import { companyOwner, companyRole } from '../config/companyIdentity.ts';
 import express from 'express';
 import { FieldValue, type Firestore } from 'firebase-admin/firestore';
 import { ARCHIVABLE_COLLECTIONS, DELETE_CONFIRMATION, type ArchivableCollection } from '../domain/recordLifecycle.ts';
@@ -78,18 +79,19 @@ export function createRecordDeletionRouter(options: {
     const bearer = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization?.trim() ?? '')?.[1];
     const token = bearer ? await options.verifyToken(bearer).catch(() => null) : null;
     if (!token?.uid || !idPattern.test(token.uid) || token.email_verified !== true ||
-      token.email?.trim().toLowerCase() !== options.authorizedEmail) {
+      !companyRole(token.email, options.authorizedEmail)) {
       res.status(401).json({ error: 'Conta autorizada obrigatória.' });
       return;
     }
-    const { entity, id, actor, confirmation } = req.body ?? {};
+    const { entity, id, confirmation } = req.body ?? {};
+    const actor = companyRole(token.email, options.authorizedEmail);
     if (!ARCHIVABLE_COLLECTIONS.includes(entity) || typeof id !== 'string' || !idPattern.test(id) ||
       (actor !== 'Sócio' && actor !== 'Responsável administrativo') || confirmation !== DELETE_CONFIRMATION) {
       res.status(400).json({ error: 'Confira o registro, o responsável e a confirmação digitada.' });
       return;
     }
     try {
-      await permanentRecordDeletion(options.database(), token.uid, entity, id, actor);
+      await permanentRecordDeletion(options.database(), companyOwner({ uid: token.uid, email: token.email }), entity, id, actor);
       res.status(204).end();
     } catch (error) {
       if (error instanceof DeletionError) {

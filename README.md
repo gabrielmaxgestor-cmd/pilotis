@@ -28,13 +28,13 @@ Aplicativo web para acompanhar finanças, clientes e orçamentos, obras, equipe,
 
 O app usa o projeto e o banco de `firebase-applet-config.json`. O banco de `firebase.json` precisa ter o mesmo identificador. As listas do cliente são filtradas por proprietário e limitadas a 201 documentos por requisição. A página extra detecta a existência de mais registros. A sincronização inicial percorre as páginas necessárias para os cálculos e a exportação. As leituras dos módulos da IA usam páginas de até 200 registros. O Admin SDK usa IAM e o backend aplica o filtro por UID da sessão.
 
-## Conta autorizada
+## Contas da empresa e publicação
 
-A conta do Pilotis é `gabrielmaxgestor@gmail.com`. Ela precisa existir no Firebase Authentication do projeto indicado em `firebase-applet-config.json`, com o provedor **E-mail/senha** e o e-mail verificado. A senha é definida no Firebase Authentication.
+O administrativo entra com `gabrielmaxgestor@gmail.com` e o sócio com `pilotissolucoesconstrutivas@gmail.com`. Cada pessoa usa sua senha individual e confirma seu endereço no Firebase Authentication. As duas contas acessam os registros do UID histórico do administrativo. O perfil de autoria acompanha a conta autenticada.
 
-Para ativar a mudança em um ambiente já publicado, atualize `VITE_COMPANY_EMAIL` e `COMPANY_EMAIL` se estiverem definidas na hospedagem. Faça um novo build e publique as regras do Firestore no banco nomeado. Publique também `storage.rules` para os anexos de Conformidade e, quando configurado, para as fotos do diário. Coordene as publicações na mesma janela para manter o cliente e as regras com o mesmo e-mail.
+Na Vercel, use o preset Vite com a raiz deste repositório. As rotas da API são atendidas pela função Express. Configure `GEMINI_API_KEY` e uma identidade do Firebase Admin no ambiente do servidor. A função aceita credenciais padrão ou o JSON da conta de serviço em `FIREBASE_SERVICE_ACCOUNT_JSON` como segredo na Vercel. A conta precisa poder ler os dados da empresa e gravar o histórico no banco nomeado. Depois do deploy, `/health` retorna JSON e `/api/ai/chat` responde 401 a uma chamada sem login.
 
-Os registros pertencem ao UID que os criou. Se a conta autorizada for trocada por uma conta com outro UID, a alteração do e-mail autorizado por si só não transfere os registros.
+As regras são publicadas separadamente do site. Depois dos testes no emulador, use `firebase deploy --only firestore:rules,storage --project climbing-starlight-m8gvj` com a configuração do repositório. Confira a versão publicada do banco indicado em `firebase.json`. Regras antigas podem recusar novos campos e coleções mesmo com o login verificado.
 
 ## Links de verificação de e-mail
 

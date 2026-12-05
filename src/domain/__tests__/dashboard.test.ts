@@ -69,15 +69,17 @@ test('os KPIs reagem aos registros e a projeção preserva os saldos do Financei
     [1300, 800, 800, 1],
   );
   assert.equal(panel.metrics.aReceberAtrasoQtd, 1);
-  const forecast = calcularPrevisaoCaixa(base, 6, today);
+  const forecast = calcularPrevisaoCaixa(base, 13, today);
   assert.deepEqual(panel.projection, forecast.meses.slice(1));
-  assert.deepEqual(panel.projection.map((row) => row.mesKey), ['2026-12', '2027-01', '2027-02', '2027-03', '2027-04']);
+  assert.equal(panel.projection.length, 12);
+  assert.equal(panel.projection[0].mesKey, '2026-12');
+  assert.equal(panel.projection[11].mesKey, '2027-11');
   assert.equal(panel.projection[0].contratadoEntradas, 790);
   assert.ok(panel.projection[0].negativo);
   assert.equal(panel.currentMonthBalance, forecast.meses[0].saldoProjetado);
   assert.deepEqual(
     panel.alerts.filter((alert) => alert.categoria === 'caixa').map((alert) => alert.id),
-    forecast.mesesNegativos.map((key) => 'caixa-negativo-' + key),
+    forecast.meses.slice(0, 6).filter((row) => row.negativo).map((row) => 'caixa-negativo-' + row.mesKey),
   );
 });
 

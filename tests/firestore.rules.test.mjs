@@ -7,7 +7,7 @@ import { test } from 'node:test';
 test('usa o mesmo e-mail para autorizar o frontend, o backend e o acesso aos dados', async () => {
   const expectedEmail = 'gabrielmaxgestor@gmail.com';
   const files = {
-    '../src/config/companyAuth.ts': /import\.meta\.env\.VITE_COMPANY_EMAIL\s*\|\|\s*'([^']+)'/,
+    '../src/config/companyIdentity.ts': /ADMIN_EMAIL = '([^']+)'/,
     '../server.ts': /process\.env\.VITE_COMPANY_EMAIL\s*\?\?\s*'([^']+)'/,
     '../firestore.rules': /function companyEmail\(\)\s*\{\s*return '([^']+)'/,
     '../storage.rules': /token\.email\.lower\(\)\s*==\s*'([^']+)'/,
@@ -46,6 +46,13 @@ test('somente a conta verificada consulta os próprios registros em páginas lim
     const unverified = client('unverified', { sub: 'company', email, email_verified: false });
     const foreign = client('foreign', { sub: 'company', email: 'other@example.invalid', email_verified: true });
     const separateOwner = client('separate', { sub: 'separate', email, email_verified: true });
+    const partner = client('partner', { sub: 'partner', email: 'pilotissolucoesconstrutivas@gmail.com', email_verified: true });
+    const admin = client('production-owner', { sub: 'cXRaj2P6PGZZ3LrySShiidsZCtw1', email, email_verified: true });
+    const partnerSettings = doc(partner, 'companySettings', 'cXRaj2P6PGZZ3LrySShiidsZCtw1');
+    await setDoc(partnerSettings, { ownerUid: 'cXRaj2P6PGZZ3LrySShiidsZCtw1', companyName: 'Teste', createdBy: 'Sócio', updatedBy: 'Sócio',
+      createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+    assert.equal((await getDocFromServer(doc(admin, partnerSettings.path))).get('companyName'), 'Teste');
+    await assert.rejects(getDocFromServer(doc(partner, 'companySettings', 'company')), { code: 'permission-denied' });
     const guest = client('guest');
     const record = (db) => doc(db, 'auditLogs', 'integration-permission-check');
     const permission = { code: 'permission-denied' };
@@ -288,8 +295,12 @@ test('a confirmação grava obra, PDF, parcelas e checklist no banco nomeado', {
       paymentMethod: 'Pix', installmentLabel: '', quoteId: '', debtId: '', source: 'manual',
     }, receipt, { creditor: 'Credor de teste', debtType: 'Empréstimo bancário', remainingInstallments: 3, nextDueDate: '2027-02-15' });
     const loans = await getDocsFromServer(query(collection(db, 'transactions'), where('ownerUid', '==', uid), limit(100)));
-    assert.equal(loans.size, 1);
-    const loan = loans.docs[0].data();
+    assert.equal(loans.size, 4);
+    const credit = loans.docs.find((item) => item.data().entryKind === 'loan');
+    const loan = credit.data();
+    const repayments = loans.docs.map((item) => item.data()).filter((item) => item.entryKind === 'expense');
+    assert.deepEqual(repayments.map((item) => item.dueDate).sort(), ['2027-02-15', '2027-03-15', '2027-04-15']);
+    assert.ok(repayments.every((item) => item.debtId === loan.debtId && item.amount === 400 && item.isForecast));
     assert.equal(loan.entryKind, 'loan');
     assert.equal(loan.receiptFile.name, 'comprovante.pdf');
     assert.equal(new TextDecoder().decode(loan.receiptFile.content.toUint8Array()), '%PDF-1.4');
@@ -344,7 +355,7 @@ test('a confirmação grava obra, PDF, parcelas e checklist no banco nomeado', {
     assert.equal(await saveCustomerMaterials({ ...materialParams, project: materialProject, templateLeadDays: 7 }), 0);
 
     const denial = { code: 'permission-denied' };
-    const loanId = loans.docs[0].id;
+    const loanId = credit.id;
     const loanRef = doc(db, 'transactions', loanId);
     await assert.rejects(deleteDoc(loanRef), denial);
     await assert.rejects(updateDoc(loanRef, { status: 'Estornado', updatedAt: serverTimestamp() }), denial);
@@ -593,7 +604,7 @@ test('a confirmação grava obra, PDF, parcelas e checklist no banco nomeado', {
         assert.equal(createdResponse.status, 201, await createdResponse.clone().text());
         const created = await createdResponse.json();
         assert.equal(created.month, '2027-01');
-        assert.equal(created.createdBy, actor);
+        assert.equal(created.createdBy, 'Responsável administrativo');
         const reportRef = doc(db, 'projects', modeledProjectId, 'workReports', created.id);
         await assert.rejects(getDocFromServer(reportRef), denial);
         await assert.rejects(getDocFromServer(doc(db, 'projects', modeledProjectId, 'workReports', created.id, 'pdf', '0')), denial);
@@ -629,7 +640,7 @@ test('a confirmação grava obra, PDF, parcelas e checklist no banco nomeado', {
         assert.equal((await publicAccess(created.id)).status, 404);
         const sent = await (await send(sharing + '/sent', { actor }, 'company')).json();
         assert.ok(sent.report.sentAt);
-        assert.equal(sent.report.sentBy, actor);
+        assert.equal(sent.report.sentBy, 'Responsável administrativo');
         assert.equal((await send(sharing + '/revoke', { actor }, 'company')).status, 200);
         assert.equal((await publicAccess(link.token)).status, 404);
         const rotated = await (await send(sharing + '/share', { actor }, 'company')).json();

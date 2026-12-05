@@ -39,8 +39,6 @@ test('do login ao encerramento da obra e garantia', async ({ page, context }, in
       await page.getByLabel('Usuário da empresa').fill(email);
       await page.locator('#login-password').fill(password);
       await button('Entrar').click();
-      await page.getByRole('dialog', { name: 'Quem está usando' }).getByLabel('Perfil de uso').selectOption('Responsável administrativo');
-      await page.getByRole('dialog', { name: 'Quem está usando' }).getByRole('button', { name: 'Confirmar perfil' }).click();
       await expect(page.getByLabel('Usuário da empresa')).toHaveCount(0);
       await expect(page.getByRole('heading', { name: 'Primeiros passos', exact: true })).toBeVisible({ timeout: 90_000 });
       await button('Continuar depois no Dashboard').click();

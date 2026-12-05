@@ -302,7 +302,7 @@ export function LoginView({
 
             {authIssue === 'unauthorized_email' && (
               <Note variant="danger" title="Usuário não autorizado">
-                O acesso ao Sistema de Gestão Pilotis é exclusivo da conta única da empresa.
+                Entre com o e-mail e a senha da sua conta de sócio ou de responsável administrativo.
               </Note>
             )}
 
@@ -395,8 +395,7 @@ export function LoginView({
             </Button>
 
             <p className="text-xs text-[#5B6472] leading-relaxed">
-              Um único login em nome da empresa, com acesso total a todos os módulos. Após entrar, confirme{' '}
-              <strong className="text-[#14181F]">Quem está usando</strong> para identificar a autoria dos registros.
+              Use seu e-mail de acesso. Os registros ficam identificados com o perfil da sua conta.
             </p>
           </form>
         )}

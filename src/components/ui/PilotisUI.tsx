@@ -17,7 +17,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { useActorSession } from '../../hooks/useActor';
+import { useActor } from '../../hooks/useActor';
 
 /* ---------------- Button ---------------- */
 
@@ -885,10 +885,9 @@ export function Modal({
 /* ---------------- ActingAs ---------------- */
 
 export function ActingAs() {
-  const { actor, requestChange } = useActorSession();
+  const actor = useActor();
   return <p className="text-xs text-[#5B6472]">
-    Registrando como: {actor}{' '}
-    <button type="button" onClick={requestChange} className="font-semibold text-[#1F3A5F] underline">Trocar</button>
+    Registrando como: {actor}
   </p>;
 }
 

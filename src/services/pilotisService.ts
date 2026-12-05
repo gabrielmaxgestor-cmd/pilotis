@@ -1,3 +1,5 @@
+import { loanInstallments } from '../domain/monthlyFinance';
+import { pendingPayroll } from '../domain/teamPlanning';
 import { EMPTY_TENDER_CHECKLIST, pncpNoticeParts, pncpTenderId, type PncpNotice } from '../domain/pncp';
 import { quickStageDefaults, standardStageChecklist, validateStandardChecklist } from '../domain/stageQuick';
 import { stageDelayReason } from '../domain/projectOperations';
@@ -497,7 +499,7 @@ export async function deleteRecord(
 export async function upsertCompanySettings(
   uid: string,
   actor: ActorRole,
-  existing: CompanySettings | null,
+  _existing: CompanySettings | null,
   data: Partial<CompanySettings>
 ): Promise<void> {
   const ref = doc(db, 'companySettings', uid);
@@ -520,100 +522,103 @@ export async function upsertCompanySettings(
       [model, validateWhatsAppTemplate(model, templates[model] ?? '')])) as typeof templates };
   }
   try {
-    const batch = writeBatch(db);
-    let beforeValue = '';
-    let afterValue = '';
-    let summary = 'Configurações da empresa atualizadas';
+    const undo = await runTransaction(db, async (tx) => {
+      const snapshot = await tx.get(ref);
+      const existing = snapshot.exists() ? snapshot.data() : null;
+      let beforeValue = '';
+      let afterValue = '';
+      let summary = 'Configurações da empresa atualizadas';
 
-    if (!existing) {
-      const initialSettings = {
-        ownerUid: uid,
-        companyName: clampStr(data.companyName || 'Pilotis Soluções Construtivas', 120),
-        cnpj: clampStr(data.cnpj || '', 24),
-        fiscalAddress: clampStr(data.fiscalAddress || '', 240),
-        city: clampStr(data.city ?? '', 80),
-        email: clampStr(data.email || '', 120),
-        phone: clampStr(data.phone || '', 40),
-        accentColor: clampStr(data.accentColor || '#9A6212', 20),
-        logoDataUrl: clampStr(data.logoDataUrl || '', 200000),
-        pdfShowLogo: data.pdfShowLogo ?? true,
-        popPdfHeader: clampStr(data.popPdfHeader || '', 120),
-        popPdfFooter: clampStr(data.popPdfFooter || '', 120),
-        ...(data.whatsappTemplates ? { whatsappTemplates: data.whatsappTemplates } : {}),
-        ...(data.noticePreferences ? { noticePreferences: data.noticePreferences } : {}),
-        ...(data.invoiceIssuerUrl !== undefined ? { invoiceIssuerUrl: data.invoiceIssuerUrl } : {}),
-        ...(data.invoiceAlertDays !== undefined ? { invoiceAlertDays: data.invoiceAlertDays } : {}),
-        ...(data.cashMinimum !== undefined ? { cashMinimum: data.cashMinimum } : {}),
-        ...(data.gettingStarted !== undefined ? { gettingStarted: data.gettingStarted } : {}),
-        ...(data.cashWarningMonths !== undefined ? { cashWarningMonths: data.cashWarningMonths } : {}),
-        inssRate: data.inssRate ?? 0,
-        fgtsRate: data.fgtsRate ?? 0,
-        vacationRate: data.vacationRate ?? 0,
-        thirteenthRate: data.thirteenthRate ?? 0,
-        targetMarginPct: data.targetMarginPct ?? 0,
-        taxParamsEffectiveDate: clampStr(data.taxParamsEffectiveDate || '', 20),
-        taxParamsSource: clampStr(data.taxParamsSource || '', 120),
-        createdBy: actor,
-        updatedBy: actor,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
-      batch.set(ref, initialSettings);
-      afterValue = `Empresa: ${initialSettings.companyName}`;
-      const diff = buildRecordDiff('companySettings', {}, data as Record<string, unknown>);
-      if (data.cashMinimum !== undefined || data.cashWarningMonths !== undefined) {
-        summary = 'Parâmetros financeiros e encargos atualizados';
-        beforeValue = diff?.before ?? '';
-        afterValue = diff?.after ?? afterValue;
-      }
-    } else {
-      const diff = buildRecordDiff(
-        'companySettings',
-        existing as unknown as Record<string, unknown>,
-        data as Record<string, unknown>,
-      );
-      if (diff) {
-        beforeValue = diff.before;
-        afterValue = diff.after;
-        summary = 'Parâmetros financeiros e encargos atualizados';
+      if (!existing) {
+        const initialSettings = {
+          ownerUid: uid,
+          companyName: clampStr(data.companyName || 'Pilotis Soluções Construtivas', 120),
+          cnpj: clampStr(data.cnpj || '', 24),
+          fiscalAddress: clampStr(data.fiscalAddress || '', 240),
+          city: clampStr(data.city ?? '', 80),
+          email: clampStr(data.email || '', 120),
+          phone: clampStr(data.phone || '', 40),
+          accentColor: clampStr(data.accentColor || '#9A6212', 20),
+          logoDataUrl: clampStr(data.logoDataUrl || '', 200000),
+          pdfShowLogo: data.pdfShowLogo ?? true,
+          popPdfHeader: clampStr(data.popPdfHeader || '', 120),
+          popPdfFooter: clampStr(data.popPdfFooter || '', 120),
+          ...(data.whatsappTemplates ? { whatsappTemplates: data.whatsappTemplates } : {}),
+          ...(data.noticePreferences ? { noticePreferences: data.noticePreferences } : {}),
+          ...(data.invoiceIssuerUrl !== undefined ? { invoiceIssuerUrl: data.invoiceIssuerUrl } : {}),
+          ...(data.invoiceAlertDays !== undefined ? { invoiceAlertDays: data.invoiceAlertDays } : {}),
+          ...(data.cashMinimum !== undefined ? { cashMinimum: data.cashMinimum } : {}),
+          ...(data.gettingStarted !== undefined ? { gettingStarted: data.gettingStarted } : {}),
+          ...(data.cashWarningMonths !== undefined ? { cashWarningMonths: data.cashWarningMonths } : {}),
+          inssRate: data.inssRate ?? 0,
+          fgtsRate: data.fgtsRate ?? 0,
+          vacationRate: data.vacationRate ?? 0,
+          thirteenthRate: data.thirteenthRate ?? 0,
+          targetMarginPct: data.targetMarginPct ?? 0,
+          taxParamsEffectiveDate: clampStr(data.taxParamsEffectiveDate || '', 20),
+          taxParamsSource: clampStr(data.taxParamsSource || '', 120),
+          createdBy: actor,
+          updatedBy: actor,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        tx.set(ref, initialSettings);
+        afterValue = `Empresa: ${initialSettings.companyName}`;
+        const diff = buildRecordDiff('companySettings', {}, data as Record<string, unknown>);
+        if (data.cashMinimum !== undefined || data.cashWarningMonths !== undefined) {
+          summary = 'Parâmetros financeiros e encargos atualizados';
+          beforeValue = diff?.before ?? '';
+          afterValue = diff?.after ?? afterValue;
+        }
       } else {
-        const changedLabels: string[] = [];
-        if (data.noticePreferences !== undefined) summary = 'Preferências de avisos externos atualizadas';
-        if (data.invoiceIssuerUrl !== undefined || data.invoiceAlertDays !== undefined) summary = 'Configurações de notas fiscais atualizadas';
-        if (data.whatsappTemplates) {
-          summary = 'Modelos do WhatsApp atualizados';
-          changedLabels.push('Modelos do WhatsApp');
+        const diff = buildRecordDiff(
+          'companySettings',
+          existing as unknown as Record<string, unknown>,
+          data as Record<string, unknown>,
+        );
+        if (diff) {
+          beforeValue = diff.before;
+          afterValue = diff.after;
+          summary = 'Parâmetros financeiros e encargos atualizados';
+        } else {
+          const changedLabels: string[] = [];
+          if (data.noticePreferences !== undefined) summary = 'Preferências de avisos externos atualizadas';
+          if (data.invoiceIssuerUrl !== undefined || data.invoiceAlertDays !== undefined) summary = 'Configurações de notas fiscais atualizadas';
+          if (data.whatsappTemplates) {
+            summary = 'Modelos do WhatsApp atualizados';
+            changedLabels.push('Modelos do WhatsApp');
+          }
+          if (data.companyName !== undefined && data.companyName !== existing.companyName) {
+            changedLabels.push(`Nome: ${data.companyName}`);
+          }
+          if (data.accentColor !== undefined && data.accentColor !== existing.accentColor) {
+            changedLabels.push(`Cor: ${data.accentColor}`);
+          }
+          if (data.logoDataUrl !== undefined && data.logoDataUrl !== (existing.logoDataUrl || '')) {
+            changedLabels.push(data.logoDataUrl ? 'Logo atualizada' : 'Logo removida');
+          }
+          beforeValue = existing.companyName || '';
+          afterValue =
+            changedLabels.length > 0
+              ? changedLabels.join(' · ')
+              : data.companyName || existing.companyName || summary;
         }
-        if (data.companyName !== undefined && data.companyName !== existing.companyName) {
-          changedLabels.push(`Nome: ${data.companyName}`);
-        }
-        if (data.accentColor !== undefined && data.accentColor !== existing.accentColor) {
-          changedLabels.push(`Cor: ${data.accentColor}`);
-        }
-        if (data.logoDataUrl !== undefined && data.logoDataUrl !== (existing.logoDataUrl || '')) {
-          changedLabels.push(data.logoDataUrl ? 'Logo atualizada' : 'Logo removida');
-        }
-        beforeValue = existing.companyName || '';
-        afterValue =
-          changedLabels.length > 0
-            ? changedLabels.join(' · ')
-            : data.companyName || existing.companyName || summary;
+        tx.update(ref, { ...data, updatedAt: serverTimestamp(), updatedBy: actor });
       }
-      await updateRecord('companySettings', uid, uid, actor, data, summary, beforeValue, afterValue);
-      return;
-    }
 
-    batch.set(auditRef, {
-      ownerUid: uid,
-      registeredBy: actor,
-      action: existing ? 'Atualização' : 'Criação',
-      entityType: 'companySettings',
-      summary: clampStr(summary, 240),
-      beforeValue: clampStr(beforeValue, 240),
-      afterValue: clampStr(afterValue, 240),
-      createdAt: serverTimestamp(),
+      tx.set(auditRef, {
+        ownerUid: uid,
+        registeredBy: actor,
+        action: existing ? 'Atualização' : 'Criação',
+        entityType: 'companySettings',
+        summary: clampStr(summary, 240),
+        beforeValue: clampStr(beforeValue, AUDIT_TEXT_LIMIT),
+        afterValue: clampStr(afterValue, AUDIT_TEXT_LIMIT),
+        createdAt: serverTimestamp(),
+      });
+      return existing ? prepareEditUndo(uid, actor, [{ ref, before: existing, after: data }]) : null;
     });
-    await batch.commit();
+    if (undo) publishEditUndo(undo);
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `companySettings/${uid}`);
   }
@@ -1553,6 +1558,36 @@ function validateTransaction(row: TransactionPayload) {
   }
 }
 
+function stageLoanInstallments(
+  writer: { set(ref: DocumentReference, data: DocumentData): void }, uid: string, actor: ActorRole,
+  debtId: string, creditor: string, principal: number, count: number, firstDue: string,
+  center: { projectId: string; projectName?: string; paymentMethod?: string },
+) {
+  for (const part of loanInstallments(principal, count, firstDue)) {
+    writer.set(doc(db, 'transactions', 'repay-' + debtId + '-' + part.number), {
+      ...auditFields(uid, actor), debtId, entryKind: 'expense', category: 'Amortização de empréstimo',
+      projectId: center.projectId, projectName: center.projectName || center.projectId,
+      paymentMethod: center.paymentMethod || '', invoiceStatus: 'Não se aplica', source: 'manual',
+      description: clampStr(creditor + ' · parcela ' + part.number + '/' + count, 200),
+      date: part.dueDate, dueDate: part.dueDate, amount: part.amount, isForecast: true, status: 'A vencer',
+    });
+  }
+}
+
+export async function generateDebtPayables(uid: string, actor: ActorRole, id: string) {
+  const ref = doc(db, 'debts', id);
+  await runTransaction(db, async (tx) => {
+    const debt = (await tx.get(ref)).data() as Debt | undefined;
+    if (!debt || debt.ownerUid !== uid || debt.status === 'Quitada') throw new Error('Dívida indisponível.');
+    const first = await tx.get(doc(db, 'transactions', 'repay-' + id + '-1'));
+    if (first.exists()) return;
+    stageLoanInstallments(tx, uid, actor, id, debt.creditor, debt.principalBalance, debt.remainingInstallments ?? 0,
+      debt.nextDueDate ?? '', { projectId: 'Empresa' });
+    tx.set(doc(db, 'auditLogs', generateId('aud')), { ownerUid: uid, registeredBy: actor, action: 'Criação',
+      entityType: 'debts', entityId: id, summary: 'Parcelas da dívida lançadas em contas a pagar', createdAt: serverTimestamp() });
+  });
+}
+
 function stageNewTransaction(
   writer: { set(ref: DocumentReference, data: DocumentData): void },
   uid: string,
@@ -1563,6 +1598,9 @@ function stageNewTransaction(
 ) {
   const debtRef = row.entryKind === 'loan' ? doc(db, 'debts', 'debt-' + id) : null;
   if (debtRef) {
+    if (loan?.remainingInstallments || loan?.nextDueDate) {
+      stageLoanInstallments(writer, uid, actor, debtRef.id, loan.creditor, row.amount, loan.remainingInstallments ?? 0, loan.nextDueDate ?? '', row);
+    }
     writer.set(debtRef, {
       creditor: clampStr(loan?.creditor || row.description, 140),
       debtType: loan?.debtType ?? 'Empréstimo bancário',
@@ -1762,11 +1800,15 @@ export async function reverseFinancialMovement(uid: string, actor: ActorRole, id
     if (!original || original.ownerUid !== uid || !canReverseMovement(original)) {
       throw new Error('Lançamento indisponível para estorno. Se for uma parcela, use Desfazer recebimento.');
     }
-    const debtRef = original.debtId ? doc(db, 'debts', original.debtId) : null;
+    const debtRef = original.entryKind === 'loan' && original.debtId ? doc(db, 'debts', original.debtId) : null;
     let debtKept = false;
     if (debtRef) {
       const debt = (await tx.get(debtRef)).data() as Debt | undefined;
       if (!debt || debt.ownerUid !== uid) throw new Error('A dívida vinculada está indisponível.');
+      const repayments = await receiptLookup<FinancialTransaction>(tx, uid, 'transactions', 'debtId', debtRef.id);
+      if (repayments.some((row) => row.id.startsWith('repay-') && row.status === 'Pago')) {
+        throw new Error('Estorne as parcelas já pagas antes de estornar o empréstimo.');
+      }
       debtKept = debtRef.id !== 'debt-' + id || debt.status !== 'Em uso' || debt.principalBalance !== original.amount;
       if (!debtKept) {
         tx.update(debtRef, {
@@ -1835,10 +1877,19 @@ function stageTransactionSettlement(
 export async function settleFinancialTransaction(uid: string, actor: ActorRole, id: string, date: string) {
   if (!isValidISODate(date) || date > planningTodayISO()) throw new Error('Informe a data efetiva da baixa.');
   await runTransaction(db, async (tx) => {
-    const snap = await tx.get(doc(db, 'transactions', id));
-    if (!snap.exists()) throw new Error('Lançamento não encontrado.');
-    stageTransactionSettlement(tx, uid, actor, id, snap.data() as FinancialTransaction, date);
+    const record = await readPayable(tx, uid, id);
+    stageTransactionSettlement(tx, uid, actor, id, record, date);
   });
+}
+
+async function readPayable(tx: Transaction, uid: string, id: string): Promise<FinancialTransaction> {
+  const record = (await tx.get(doc(db, 'transactions', id))).data() as FinancialTransaction | undefined;
+  if (!record || record.ownerUid !== uid) throw new Error('Lançamento não encontrado.');
+  if (id.startsWith('repay-') && record.debtId) {
+    const debt = (await tx.get(doc(db, 'debts', record.debtId))).data();
+    if (!debt || debt.ownerUid !== uid || debt.status === 'Quitada') throw new Error('A dívida já foi encerrada.');
+  }
+  return record;
 }
 
 export type FinancialSettlementTarget = { kind: 'installment' | 'transaction'; id: string };
@@ -1851,9 +1902,7 @@ export async function settleFinancialBatch(uid: string, actor: ActorRole, target
     // Read every document before staging writes: the entire selection commits atomically.
     const contexts = await Promise.all(targets.map(async (target) => {
       if (target.kind === 'installment') return { target, installment: await readInstallmentForReceipt(tx, uid, target.id) };
-      const snap = await tx.get(doc(db, 'transactions', target.id));
-      if (!snap.exists()) throw new Error('Lançamento não encontrado.');
-      return { target, record: snap.data() as FinancialTransaction };
+      return { target, record: await readPayable(tx, uid, target.id) };
     }));
     for (const context of contexts) {
       if (context.installment) stageInstallmentReceipt(tx, uid, actor, context.target.id, context.installment, { date, paymentMethod: clampStr(paymentMethod, 60) });
@@ -2104,9 +2153,7 @@ export async function importBankStatement(uid: string, actor: ActorRole, rows: S
         return { installment: await readInstallmentForReceipt(tx, uid, row.installmentId) };
       }
       if (row.settleTransactionId) {
-        const snap = await tx.get(doc(db, 'transactions', row.settleTransactionId));
-        if (!snap.exists()) throw new Error('O lançamento previsto não está disponível.');
-        return { transaction: snap.data() as FinancialTransaction };
+        return { transaction: await readPayable(tx, uid, row.settleTransactionId) };
       }
       return {};
     }));
@@ -2173,20 +2220,13 @@ export async function submitTeamPayroll(
   if (!isValidISODate(dueDate) || dueDate < month + '-01') {
     throw new Error('Informe um vencimento válido a partir do mês de referência.');
   }
-  if (data.transactions.some((transaction) => transaction.source === 'folha' &&
-    (transaction.payrollPeriod || transaction.installmentLabel || transaction.date.slice(0, 7)) === month)) {
-    throw new Error('A folha deste mês já foi enviada ao Financeiro.');
-  }
   const payroll = calculateTeamPayroll(data, month);
-  if (!payroll.configured) throw new Error('Encargos não configurados para a competência selecionada.');
+  const { posted, lines } = pendingPayroll(payroll.lines, data.transactions, month);
   if (payroll.conflicts.length) throw new Error('Resolva os conflitos de alocação deste mês antes de enviar.');
-  if (payroll.lines.length === 0) throw new Error('Sem valores de folha para esta competência.');
-  if (payroll.lines.some((line) => !line.paymentMethod.trim())) {
-    throw new Error('Informe a forma de pagamento dos colaboradores incluídos nesta folha.');
-  }
-  if (payroll.lines.length >= 500) throw new Error('Esta folha excede o limite de lançamentos por envio.');
+  if (lines.length === 0) throw new Error('Sem valores de folha para esta competência.');
+  if (lines.length >= 500) throw new Error('Esta folha excede o limite de lançamentos por envio.');
   const batch = writeBatch(db);
-  for (const line of payroll.lines) {
+  for (const line of lines) {
     const payload: TransactionPayload = {
       date: dueDate, dueDate, description: clampStr(line.category + ' · ' + line.employeeName + (line.vacation ? ' · Férias' : ''), 200),
       entryKind: 'expense', category: line.category, projectId: line.projectId, projectName: line.projectName,
@@ -2195,12 +2235,14 @@ export async function submitTeamPayroll(
       payrollEmployeeId: line.employeeId, payrollPeriod: month, payrollBase: line.base,
       payrollCharges: line.charges ?? 0, payrollProvisions: line.provisions ?? 0,
     };
-    stageNewTransaction(batch, uid, actor, payload, generateId('tx'));
+    const id = 'salary-' + line.employeeId + '-' + month + '-' + line.projectId + '-' + Number(line.vacation);
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(id));
+    stageNewTransaction(batch, uid, actor, payload, 'salary-' + Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join(''));
   }
   // Audit records are create-only. This key prevents duplicate sends even across sessions.
-  batch.set(doc(db, 'auditLogs', 'payroll-' + uid + '-' + month), {
+  batch.set(doc(db, 'auditLogs', 'payroll-' + uid + '-' + month + (posted.length ? '-' + posted.length : '')), {
     ownerUid: uid, registeredBy: actor, action: 'Criação', entityType: 'payroll',
-    summary: 'Folha ' + month + ' enviada: ' + payroll.lines.length + ' lançamento(s) · ' + formatBRL(payroll.totalKnown),
+    summary: 'Folha ' + month + ' enviada: ' + lines.length + ' lançamento(s) · ' + formatBRL(lines.reduce((sum, line) => sum + line.amount, 0)),
     createdAt: serverTimestamp(),
   });
   await batch.commit();

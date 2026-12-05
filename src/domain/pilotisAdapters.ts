@@ -24,6 +24,7 @@ import type {
 import { getInvoiceReceipts, normalizeTenderCategory, pendingInvoiceReceipts, receivedWithoutInvoiceTotal, resolveCertificateCategory } from './complianceWorkflows';
 import { alertas, type AlertaDominio } from './alertas';
 import { previsaoCaixa, type PrevisaoCaixaResult } from './caixa';
+import { pendingPayroll } from './teamPlanning';
 import {
   prontidaoLicitacao,
   prontidaoLicitacaoPorCategoria,
@@ -428,7 +429,9 @@ export function calcularPrevisaoCaixa(
     payrollByMonth: new Map(Array.from({ length: mesesCount }, (_, index) => {
       const month = monthKey(addMonthsISO(dataBase, index));
       const payroll = calculateTeamPayroll(data, month);
-      return [month, { amount: payroll.totalKnown, provisions: payroll.provisions ?? 0 }] as const;
+      const { posted, lines } = pendingPayroll(payroll.lines, data.transactions, month);
+      return [month, { amount: roundCents(lines.reduce((sum, line) => sum + line.amount, 0)),
+        provisions: roundCents(lines.reduce((sum, line) => sum + (line.provisions ?? 0), 0)), matchedPayroll: posted.length > 0 }] as const;
     })),
   });
 }

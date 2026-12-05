@@ -6,7 +6,6 @@ import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
 
 test('empresa nova configura dados reais, pula, retoma e chega ao Dashboard', async ({ page }, info) => {
-  test.setTimeout(360_000);
   expect(process.env.FIREBASE_AUTH_EMULATOR_HOST).toBe('127.0.0.1:9099');
   expect(process.env.FIRESTORE_EMULATOR_HOST).toBe('127.0.0.1:8080');
   const admin = initializeApp({ projectId: 'demo-pilotis' }, randomUUID());
@@ -26,7 +25,6 @@ test('empresa nova configura dados reais, pula, retoma e chega ao Dashboard', as
     await page.getByLabel('Usuário da empresa').fill(email);
     await page.locator('#login-password').fill(password);
     await button('Entrar').click();
-    await button('Confirmar perfil').click();
     await expect(heading('Primeiros passos')).toBeVisible({ timeout: 90_000 });
     await page.locator('#set-name').fill(companyName);
     await page.locator('#set-email').fill('contato@empresa.example');
@@ -46,8 +44,6 @@ test('empresa nova configura dados reais, pula, retoma e chega ao Dashboard', as
     await button('Pular por enquanto').click();
     await expect(heading('4. Margem e caixa mínimo')).toBeVisible();
     await page.reload();
-    await expect(heading('4. Margem e caixa mínimo').or(page.getByRole('dialog', { name: 'Quem está usando' }))).toBeVisible();
-    if (await button('Confirmar perfil').isVisible()) await button('Confirmar perfil').click();
     await expect(heading('4. Margem e caixa mínimo')).toBeVisible();
     await page.getByLabel('Meta de margem (%)', { exact: true }).fill('25');
     await page.getByLabel('Caixa mínimo (R$)', { exact: true }).fill('5000');

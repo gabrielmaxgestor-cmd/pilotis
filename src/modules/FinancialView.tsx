@@ -1,3 +1,4 @@
+import { MonthlyClosing, PlannedPayables } from './financial/MonthlyClosing';
 import { useActor } from '../hooks/useActor';
 import { useFinancialDefaults } from '../hooks/useFinancialDefaults';
 import { QuickTransactionDialog } from './financial/QuickTransactionDialog';
@@ -134,6 +135,7 @@ const FIN_TABS = [
   'A receber',
   'A pagar',
   'Fluxo de caixa',
+  'Fechamento mensal',
   'Dívidas e crédito',
   'DRE por obra',
   'Pacote para o contador',
@@ -370,7 +372,7 @@ export function FinancialView({
     ? (Number(cashMonth.slice(0, 4)) - Number(todayStr.slice(0, 4))) * 12 +
       Number(cashMonth.slice(5, 7)) - Number(todayStr.slice(5, 7))
     : -1;
-  const forecastMonths = cashMonthOffset <= MAX_CASH_WARNING_MONTHS ? Math.max(5, cashMonthOffset + 1) : 5;
+  const forecastMonths = cashMonthOffset <= MAX_CASH_WARNING_MONTHS ? Math.max(12, cashMonthOffset + 1) : 12;
   const cashForecast = useMemo(
     () => calcularPrevisaoCaixa(data, forecastMonths, todayStr),
     [data, forecastMonths, todayStr],
@@ -824,6 +826,8 @@ export function FinancialView({
       />
 
       <Tabs items={FIN_TABS} active={tab} onChange={setTab} />
+      {tab === 'Fechamento mensal' && <MonthlyClosing data={data} today={todayStr} />}
+      {tab === 'A pagar' && <PlannedPayables data={data} today={todayStr} uid={uid} />}
       {tab === 'Pacote para o contador' && <AccountingPackageView uid={uid} data={data} loadState={accountingLoadState} />}
       {tab === 'Visão geral' && <ListToolbar label="lançamentos" list={transactions} projects={centers} />}
       {tab === 'A receber' && <ListToolbar label="recebimentos" list={{
@@ -1332,7 +1336,7 @@ export function FinancialView({
 
           <section className="bg-white border border-[#E4E1DA] rounded-xl p-5 flex flex-col gap-4">
             <div className="flex items-center justify-between flex-wrap gap-2">
-              <h2 className="text-base font-semibold text-[#14181F]">Projeção de 5 meses</h2>
+              <h2 className="text-base font-semibold text-[#14181F]">Projeção de 12 meses</h2>
               <StatusBadge label="Contratado separado do funil" tone="info" />
             </div>
 
@@ -1341,7 +1345,7 @@ export function FinancialView({
             {!cashForecast.possuiDados || projection.length === 0 ? (
               <EmptySection
                 title="Sem dados para projetar fluxo de caixa"
-                description="Cadastre lançamentos, parcelas, orçamentos no funil ou colaboradores para projetar os próximos 5 meses."
+                description="Cadastre lançamentos, parcelas, orçamentos no funil ou colaboradores para projetar os próximos 12 meses."
               />
             ) : (
               <DataList
@@ -1926,11 +1930,11 @@ export function FinancialView({
                 </select>
               </label>
               <label className="flex flex-col gap-1 text-sm">Parcelas restantes
-                <input type="number" min={0} step={1} value={loanInstallments}
+                <input type="number" min={1} max={360} required={Boolean(loanNextDue)} step={1} value={loanInstallments}
                   onChange={(e) => setLoanInstallments(e.target.value)} className="rounded-lg border border-[#E4E1DA] p-2" />
               </label>
               <label className="flex flex-col gap-1 text-sm">Próximo vencimento
-                <input type="date" value={loanNextDue} onChange={(e) => setLoanNextDue(e.target.value)}
+                <input type="date" required={Boolean(loanInstallments)} value={loanNextDue} onChange={(e) => setLoanNextDue(e.target.value)}
                   className="rounded-lg border border-[#E4E1DA] p-2" />
               </label>
             </div>

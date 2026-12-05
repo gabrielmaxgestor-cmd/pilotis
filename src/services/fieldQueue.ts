@@ -1,3 +1,4 @@
+import { companyOwner } from '../config/companyIdentity';
 import { drainFieldJobs, isValidISODate, type FieldJob } from '../domain';
 import { auth } from '../lib/firebase';
 import type { ActorRole, Project } from '../types/pilotis';
@@ -102,7 +103,7 @@ export async function cacheDiaryPhoto(uid: string, logId: string, photoId: strin
 export function flushFieldQueue(uid: string): Promise<void> {
   const running = flushing.get(uid);
   if (running) return running;
-  const connected = () => navigator.onLine && auth.currentUser?.uid === uid;
+  const connected = () => navigator.onLine && Boolean(auth.currentUser && companyOwner(auth.currentUser) === uid);
 
   async function synchronize() {
     const jobs = await readFieldQueue(uid);

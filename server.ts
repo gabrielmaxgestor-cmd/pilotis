@@ -1,3 +1,4 @@
+import { companyOwner, companyRole } from './src/config/companyIdentity.ts';
 import { createPncpRouter } from './src/server/pncpRoutes.ts';
 import { monitoringRouter, reportIncident } from './src/server/monitoring.ts';
 import { getMessaging } from 'firebase-admin/messaging';
@@ -9,7 +10,7 @@ import path from 'path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { GoogleGenAI } from '@google/genai';
-import { deleteApp, getApp, getApps, initializeApp } from 'firebase-admin/app';
+import { cert, deleteApp, getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
 import { createComplianceAttachmentRouter } from './src/server/complianceAttachmentRoutes.ts';
@@ -38,7 +39,7 @@ export const AI_RATE_LIMIT_MAX_REQUESTS = 20;
 export const AI_RATE_LIMIT_WINDOW_MS = 60_000;
 
 function loadFirebaseTarget() {
-  const raw = fs.readFileSync(path.resolve(__dirname, 'firebase-applet-config.json'), 'utf8');
+  const raw = fs.readFileSync(path.resolve(process.cwd(), 'firebase-applet-config.json'), 'utf8');
   const config = JSON.parse(raw) as { projectId?: string; firestoreDatabaseId?: string; storageBucket?: string };
   const projectId = config.projectId?.trim();
   if (!projectId || projectId === 'remixed-project-id') throw new Error('Projeto Firebase não provisionado.');
@@ -46,7 +47,13 @@ function loadFirebaseTarget() {
 }
 
 function adminApp() {
-  return getApps().length ? getApp() : initializeApp({ projectId: loadFirebaseTarget().projectId });
+  if (getApps().length) return getApp();
+  const projectId = loadFirebaseTarget().projectId;
+  const json = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+  if (!json) return initializeApp({ projectId });
+  const account = JSON.parse(json);
+  if (account.project_id !== projectId) throw new Error('Credencial Firebase de outro projeto.');
+  return initializeApp({ projectId, credential: cert(account) });
 }
 
 export function getAuthorizedCompanyEmail(override?: string): string {
@@ -211,11 +218,12 @@ export function createAiChatRouter(options: AiChatRouterOptions = {}): Router {
     try {
       const decoded = await verifyIdToken(token);
       if (!decoded.uid || !/^[\w-]{1,128}$/.test(decoded.uid) || decoded.email_verified !== true
-        || decoded.email?.trim().toLowerCase() !== getAuthorizedCompanyEmail(options.authorizedCompanyEmail)) {
+        || !companyRole(decoded.email, getAuthorizedCompanyEmail(options.authorizedCompanyEmail))) {
         res.status(401).json({ error: 'Usuário sem acesso à IA Operacional.' });
         return;
       }
-      res.locals.uid = decoded.uid;
+      res.locals.uid = companyOwner({ uid: decoded.uid, email: decoded.email });
+      res.locals.actor = companyRole(decoded.email, getAuthorizedCompanyEmail(options.authorizedCompanyEmail));
       next();
     } catch {
       res.status(401).json({ error: 'Token Firebase inválido ou expirado.' });
@@ -245,7 +253,7 @@ export function createAiChatRouter(options: AiChatRouterOptions = {}): Router {
       const weekly = body.isWeeklySummary === true;
       const mode = body.mode === 'Consultor' ? 'Consultor' : 'Analista';
       const question = weekly ? WEEKLY_QUESTION : typeof body.question === 'string' ? body.question.trim() : '';
-      const actor = body.registeredBy;
+      const actor = res.locals.actor;
       if (!question || question.length > 1200) throw new AiRequestError(400, 'Informe uma pergunta de até 1.200 caracteres.');
       if (actor !== 'Sócio' && actor !== 'Responsável administrativo') throw new AiRequestError(400, 'Informe quem registrou a consulta.');
       if (body.requestId !== undefined && (typeof body.requestId !== 'string' || !UUID.test(body.requestId))) {
@@ -294,7 +302,7 @@ export function createApiApp(options: AiChatRouterOptions = {}): express.Express
     const token = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization ?? '')?.[1];
     try {
       const user = token && await (options.verifyIdToken ?? ((value) => getAuth(adminApp()).verifyIdToken(value)))(token);
-      if (!user || user.email_verified !== true || user.email?.toLowerCase() !== getAuthorizedCompanyEmail(options.authorizedCompanyEmail)) {
+      if (!user || user.email_verified !== true || !companyRole(user.email, getAuthorizedCompanyEmail(options.authorizedCompanyEmail))) {
         res.sendStatus(401); return;
       }
       const code = reportIncident('forced');

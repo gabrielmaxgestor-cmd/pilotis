@@ -5,7 +5,7 @@ export default defineConfig({
   testDir: '.',
   testMatch: '*.spec.mjs',
   workers: 1,
-  timeout: 360_000,
+  timeout: process.platform === 'win32' ? 900_000 : 360_000,
   expect: { timeout: 60_000 },
   outputDir: '../../test-results/e2e',
   use: {
@@ -23,7 +23,7 @@ export default defineConfig({
   webServer: {
     command: 'node --import tsx tests/e2e/server.mjs',
     cwd: fileURLToPath(new URL('../../', import.meta.url)),
-    url: 'http://127.0.0.1:4183',
-    timeout: 120_000,
+    url: 'http://127.0.0.1:4183/health',
+    timeout: process.platform === 'win32' ? 360_000 : 120_000,
   },
 });

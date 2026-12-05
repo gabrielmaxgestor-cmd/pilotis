@@ -8,7 +8,8 @@ import { ACCOUNTING_COLLECTIONS } from './domain/accountingPackage';
 import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { MobileNav, MobileTopBar } from './components/ui/MobileNav';
 import { ActorProvider } from './hooks/useActor';
-import { ActorGate, ActorSelector } from './components/ui/ActorControls';
+import { companyOwner, companyRole } from './config/companyIdentity';
+import { COMPANY_EMAIL } from './config/companyAuth';
 import { ArchivedRecords } from './components/ui/ArchivedRecords';
 import { activePilotisData, type ArchivableCollection } from './domain/recordLifecycle';
 import { Button, ErrorBoundary } from './components/ui/PilotisUI';
@@ -111,6 +112,12 @@ const DASHBOARD_COLLECTIONS = new Set<string>([
   'debts', 'employees', 'allocations', 'settings', 'complianceItems', 'warrantyCalls',
 ]);
 
+const collectionNames: Record<string, string> = {
+  clients: 'clientes', quotes: 'orçamentos', projects: 'obras', installments: 'parcelas', stages: 'etapas',
+  customerMaterials: 'materiais', transactions: 'lançamentos', debts: 'dívidas', employees: 'equipe',
+  allocations: 'alocações', settings: 'configurações', complianceItems: 'conformidade', warrantyCalls: 'garantias',
+};
+
 const ROUTE_TO_PATH: Record<AppRouteKey, string> = {
   today: '/',
   dashboard: '/dashboard',
@@ -206,7 +213,9 @@ function AuthenticatedShell({
   const [dashboardReady, setDashboardReady] = useState(false);
   const [settingsReady, setSettingsReady] = useState(false);
   const [historyLoadState, setHistoryLoadState] = useState<'loading' | 'ready' | 'failed'>('loading');
-  const [dashboardLoadFailed, setDashboardLoadFailed] = useState(false);
+  const [unavailable, setUnavailable] = useState<string[]>([]);
+  const [syncAttempt, setSyncAttempt] = useState(0);
+  const dashboardLoadFailed = unavailable.length > 0;
   const [accountingLoadState, setAccountingLoadState] = useState<'loading' | 'failed' | 'ready'>('loading');
   const [selectedProjectId, setSelectedProjectId] = useViewParam('planning.obra');
   const query = useViewSearch();
@@ -240,6 +249,8 @@ function AuthenticatedShell({
   }, []);
 
   useEffect(() => {
+    setDashboardReady(false);
+    setUnavailable([]);
     const dashboardPending = new Set(DASHBOARD_COLLECTIONS);
     const historyPending = new Set<string>(HISTORY_COLLECTIONS);
     let historyFailed = false;
@@ -270,13 +281,17 @@ function AuthenticatedShell({
         accountingFailed = true;
         setAccountingLoadState('failed');
       }
-      if (DASHBOARD_COLLECTIONS.has(key)) setDashboardLoadFailed(true);
+      if (DASHBOARD_COLLECTIONS.has(key)) {
+        dashboardPending.delete(key);
+        setUnavailable((previous) => [...new Set([...previous, key])]);
+        if (!dashboardPending.size) setDashboardReady(true);
+      }
       else console.error('Falha ao sincronizar os registros de ' + key);
     }, () => setSettingsReady(true));
     return () => {
       unsub();
     };
-  }, [uid]);
+  }, [uid, syncAttempt]);
 
   useEffect(() => startFieldSync(uid), [uid]);
 
@@ -320,9 +335,13 @@ function AuthenticatedShell({
       />
 
       <main id="main-content" tabIndex={-1} className="flex-1 min-w-0 px-4 py-4 pb-24 md:px-8 md:py-6 md:pb-8 max-w-[1360px]">
-        <div className="mb-4 hidden items-end justify-between gap-4 md:flex">
-          <ActorSelector /><SearchButton onClick={() => setSearchOpen(true)} />
+        <div className="mb-4 hidden items-end justify-end gap-4 md:flex">
+          <SearchButton onClick={() => setSearchOpen(true)} />
         </div>
+        {dashboardLoadFailed && ['dashboard', 'today', 'agenda'].includes(route) && <div role="alert" className="mb-4 rounded-lg border border-amber-300 bg-white p-3">
+          Exibindo dados parciais. Fontes indisponíveis: {unavailable.map((key) => collectionNames[key] ?? key).join(', ')}.{' '}
+          <button type="button" className="underline" onClick={() => setSyncAttempt((attempt) => attempt + 1)}>Tentar novamente</button>
+        </div>}
         {archiveEntities && <div className="mb-3">
           <Button type="button" variant="secondary" size="sm" aria-pressed={showArchived}
             onClick={() => updateViewUrl({ [archiveParam]: showArchived ? undefined : 'sim' }, { push: true })}>
@@ -342,15 +361,10 @@ function AuthenticatedShell({
             />
           )}
 
-          {route === 'today' && <TodayView data={data} companyEmail={companyEmail} loading={!dashboardReady} loadFailed={dashboardLoadFailed}
+          {route === 'today' && <TodayView data={data} companyEmail={companyEmail} loading={!dashboardReady} loadFailed={unavailable.length === DASHBOARD_COLLECTIONS.size}
             onOpen={(target) => navigateTo(target.module, target.tab, target.params)} />}
 
-          {route === 'dashboard' && (dashboardLoadFailed ? (
-            <section role="alert" className="rounded-xl bg-white p-5">
-              <p>Não foi possível consultar os registros do Dashboard.</p>
-              <button type="button" className="mt-2 font-semibold text-[#1F3A5F] underline" onClick={() => window.location.reload()}>Tentar novamente</button>
-            </section>
-          ) : !dashboardReady ? <ModuleLoadingFallback label="Carregando dados do Dashboard…" /> : (
+          {route === 'dashboard' && (!dashboardReady ? <ModuleLoadingFallback label="Carregando dados do Dashboard…" /> : (
             <DashboardView
               data={data}
               companyEmail={companyEmail}
@@ -378,7 +392,7 @@ function AuthenticatedShell({
           )}
 
           {route === 'agenda' && (
-            <AgendaView data={data} companyEmail={companyEmail} loading={!dashboardReady} loadFailed={dashboardLoadFailed}
+            <AgendaView data={data} companyEmail={companyEmail} loading={!dashboardReady} loadFailed={unavailable.length === DASHBOARD_COLLECTIONS.size}
               onOpen={(target) => navigateTo(target.module, target.tab, target.params)} />
           )}
 
@@ -522,10 +536,8 @@ function ProtectedPilotisApp() {
   }
 
   return (
-    <ActorProvider key={user.uid} uid={user.uid} loginId={user.metadata.lastSignInTime ?? user.uid}>
-      <ActorGate>
-        <AuthenticatedShell uid={user.uid} companyEmail={user.email} onLogout={logout} />
-      </ActorGate>
+    <ActorProvider key={user.uid} actor={companyRole(user.email, COMPANY_EMAIL)!}>
+      <AuthenticatedShell uid={companyOwner(user)} companyEmail={user.email} onLogout={logout} />
     </ActorProvider>
   );
 }

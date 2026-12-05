@@ -74,7 +74,8 @@ test('banco vazio ignora contexto enviado pelo navegador, salva conversa e dispe
     const { turn } = await result.json() as { turn: AiTurn };
     assert.match(turn.answer.text, /Não há dados/);
     assert.deepEqual(turn.answer.facts, []);
-    assert.equal(turn.createdBy, 'Sócio');
+    // The verified administrative account determines authorship even if the caller submits another role.
+    assert.equal(turn.createdBy, 'Responsável administrativo');
     const history = await call('GET', 'pilotis');
     assert.match(history.headers.get('cache-control') || '', /no-store/);
     assert.equal((await history.json()).turns[0].id, turn.id);

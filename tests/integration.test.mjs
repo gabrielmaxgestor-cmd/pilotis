@@ -464,11 +464,45 @@ test('paginação mantém o histórico e refaz o cursor quando a primeira págin
   assert.equal(listeners.size, 0);
 });
 
+test('empréstimo cria parcelas na contratação e a baixa entra no fechamento do mês', async () => {
+  db.clear();
+  const { monthlyClosing, outstandingDebts } = await import('../src/domain/monthlyFinance.ts');
+  await service.recordFinancialTransaction(uid, actor, {
+    description: 'Crédito bancário', category: 'Empréstimo', entryKind: 'loan', projectId: 'Empresa',
+    amount: 100, date: '2026-01-01', isForecast: false, status: 'Não é receita', paymentMethod: 'Pix',
+  }, undefined, { creditor: 'Banco', debtType: 'Empréstimo bancário', remainingInstallments: 3, nextDueDate: '2026-01-31' });
+  const payables = rows('transactions').filter((row) => row.entryKind === 'expense').sort((a, b) => a.date.localeCompare(b.date));
+  assert.deepEqual(payables.map((row) => [row.dueDate, row.amount]), [
+    ['2026-01-31', 33.34], ['2026-02-28', 33.33], ['2026-03-31', 33.33],
+  ]);
+  await service.generateDebtPayables(uid, actor, rows('debts')[0].id);
+  assert.equal(rows('transactions').length, 4);
+  await service.settleFinancialTransaction(uid, actor, payables[0].id, '2026-02-01');
+  const january = monthlyClosing(rows('transactions'), '2026-01');
+  const february = monthlyClosing(rows('transactions'), '2026-02');
+  assert.deepEqual([january.income, january.expenses, january.loans, january.closing], [0, 0, 100, 100]);
+  assert.deepEqual([february.opening, february.expenses, february.closing], [100, 33.34, 66.66]);
+  assert.equal(outstandingDebts(rows('debts'), rows('transactions'))[0].remainingInstallments, 2);
+});
+
+test('salvar configurações com estado local antigo preserva a criação e os outros campos', async () => {
+  db.clear();
+  await service.upsertCompanySettings(uid, actor, null, { companyName: 'Construtora', cashMinimum: 5000 });
+  const created = row('companySettings', uid);
+  await service.upsertCompanySettings(uid, 'Responsável administrativo', null, { city: 'Valença' });
+  const updated = row('companySettings', uid);
+  assert.equal(updated.companyName, 'Construtora');
+  assert.equal(updated.cashMinimum, 5000);
+  assert.equal(updated.createdBy, created.createdBy);
+  assert.equal(updated.updatedBy, 'Responsável administrativo');
+  assert.equal(rows('auditLogs').length, 2);
+});
+
 test('regras declaradas negam por padrão e restringem cada lista', () => {
   const rules = readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8');
   assert.match(rules, /match \/\{document=\*\*\} \{\s*allow read, write: if false/);
   assert.match(rules, /request.auth.token.email_verified == true/);
-  assert.match(rules, /request.auth.token.email.lower\(\) == companyEmail\(\)/);
+  assert.match(rules, /request.auth.token.email.lower\(\) in \[companyEmail\(\), 'pilotissolucoesconstrutivas@gmail\.com'\]/);
   const directives = [...rules.matchAll(/\ballow\s+([^:]+):\s*if\s+([^;]+);/g)];
   assert.ok(directives.length > 90);
   for (const [, verbs, condition] of directives) {
