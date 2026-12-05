@@ -5,11 +5,12 @@ for (const width of [1440, 390]) test.describe('Recebimento único · ' + width,
   let writes;
   const button = (page, name) => page.getByRole('button', { name, exact: true }).filter({ visible: true }).first();
   const compliance = async (page) => {
-    if (width < 768) await button(page, 'Mais').click();
+    if (width < 768) await button(page, 'Abrir navegação').click();
     await page.getByRole('button', { name: /^Conformidade(?:\s|$)/ }).filter({ visible: true }).first().click();
     await page.getByRole('tab', { name: 'Notas fiscais', exact: true }).click();
   };
   const financial = async (page) => {
+    if (width === 390) await page.getByRole('button', { name: 'Abrir navegação', exact: true }).click();
     await button(page, 'Financeiro').click();
     await page.getByRole('tab', { name: 'A receber', exact: true }).click();
   };
