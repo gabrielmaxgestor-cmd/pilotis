@@ -6,7 +6,6 @@ import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
 
 test('empresa nova configura dados reais, pula, retoma e chega ao Dashboard', async ({ page }, info) => {
-  test.setTimeout(360_000);
   expect(process.env.FIREBASE_AUTH_EMULATOR_HOST).toBe('127.0.0.1:9099');
   expect(process.env.FIRESTORE_EMULATOR_HOST).toBe('127.0.0.1:8080');
   const admin = initializeApp({ projectId: 'demo-pilotis' }, randomUUID());
