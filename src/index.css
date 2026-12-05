@@ -1,5 +1,13 @@
 @import "tailwindcss";
 
+.pilotis-sidebar-scroll {
+  scrollbar-width: none;
+}
+
+.pilotis-sidebar-scroll::-webkit-scrollbar {
+  display: none;
+}
+
 :root {
   --bg-app: #F6F5F2;
   --bg-surface: #FFFFFF;
