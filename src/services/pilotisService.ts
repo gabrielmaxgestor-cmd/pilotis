@@ -1,4 +1,5 @@
 import { loanInstallments } from '../domain/monthlyFinance';
+import { pendingPayroll } from '../domain/teamPlanning';
 import { EMPTY_TENDER_CHECKLIST, pncpNoticeParts, pncpTenderId, type PncpNotice } from '../domain/pncp';
 import { quickStageDefaults, standardStageChecklist, validateStandardChecklist } from '../domain/stageQuick';
 import { stageDelayReason } from '../domain/projectOperations';
@@ -2219,9 +2220,8 @@ export async function submitTeamPayroll(
   if (!isValidISODate(dueDate) || dueDate < month + '-01') {
     throw new Error('Informe um vencimento válido a partir do mês de referência.');
   }
-  const posted = data.transactions.filter((row) => row.source === 'folha' && (row.payrollPeriod || row.installmentLabel || row.date.slice(0, 7)) === month);
   const payroll = calculateTeamPayroll(data, month);
-  const lines = payroll.lines.filter((line) => !posted.some((row) => !row.payrollEmployeeId || row.payrollEmployeeId === line.employeeId));
+  const { posted, lines } = pendingPayroll(payroll.lines, data.transactions, month);
   if (payroll.conflicts.length) throw new Error('Resolva os conflitos de alocação deste mês antes de enviar.');
   if (lines.length === 0) throw new Error('Sem valores de folha para esta competência.');
   if (lines.length >= 500) throw new Error('Esta folha excede o limite de lançamentos por envio.');

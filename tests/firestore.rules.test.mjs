@@ -295,8 +295,12 @@ test('a confirmação grava obra, PDF, parcelas e checklist no banco nomeado', {
       paymentMethod: 'Pix', installmentLabel: '', quoteId: '', debtId: '', source: 'manual',
     }, receipt, { creditor: 'Credor de teste', debtType: 'Empréstimo bancário', remainingInstallments: 3, nextDueDate: '2027-02-15' });
     const loans = await getDocsFromServer(query(collection(db, 'transactions'), where('ownerUid', '==', uid), limit(100)));
-    assert.equal(loans.size, 1);
-    const loan = loans.docs[0].data();
+    assert.equal(loans.size, 4);
+    const credit = loans.docs.find((item) => item.data().entryKind === 'loan');
+    const loan = credit.data();
+    const repayments = loans.docs.map((item) => item.data()).filter((item) => item.entryKind === 'expense');
+    assert.deepEqual(repayments.map((item) => item.dueDate).sort(), ['2027-02-15', '2027-03-15', '2027-04-15']);
+    assert.ok(repayments.every((item) => item.debtId === loan.debtId && item.amount === 400 && item.isForecast));
     assert.equal(loan.entryKind, 'loan');
     assert.equal(loan.receiptFile.name, 'comprovante.pdf');
     assert.equal(new TextDecoder().decode(loan.receiptFile.content.toUint8Array()), '%PDF-1.4');
@@ -351,7 +355,7 @@ test('a confirmação grava obra, PDF, parcelas e checklist no banco nomeado', {
     assert.equal(await saveCustomerMaterials({ ...materialParams, project: materialProject, templateLeadDays: 7 }), 0);
 
     const denial = { code: 'permission-denied' };
-    const loanId = loans.docs[0].id;
+    const loanId = credit.id;
     const loanRef = doc(db, 'transactions', loanId);
     await assert.rejects(deleteDoc(loanRef), denial);
     await assert.rejects(updateDoc(loanRef, { status: 'Estornado', updatedAt: serverTimestamp() }), denial);

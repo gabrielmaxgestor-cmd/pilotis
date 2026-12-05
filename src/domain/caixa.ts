@@ -25,7 +25,7 @@ export interface PrevisaoCaixaInput {
   contasPagar?: ContaPagarRecord[];
   colaboradores?: ColaboradorRecord[];
   parametrosEncargos?: TaxChargeParameters | null;
-  payrollByMonth?: ReadonlyMap<string, { amount: number; provisions: number }>;
+  payrollByMonth?: ReadonlyMap<string, { amount: number; provisions: number; matchedPayroll?: boolean }>;
 }
 
 export interface MesPrevisaoCaixa {
@@ -185,7 +185,7 @@ export function previsaoCaixa(
     let payrollProjectedOutflow = 0;
     let provisoesFolhaIncluidas = txsInMonth.reduce((sum, item) => sum + (item.payrollProvisions ?? 0), 0);
     const plannedPayroll = input.payrollByMonth?.get(mk);
-    if (!hasExplicitFolha && plannedPayroll) {
+    if (plannedPayroll && (!hasExplicitFolha || plannedPayroll.matchedPayroll)) {
       payrollProjectedOutflow = plannedPayroll.amount;
       provisoesFolhaIncluidas += plannedPayroll.provisions;
     } else if (!hasExplicitFolha && colaboradores.length > 0) {

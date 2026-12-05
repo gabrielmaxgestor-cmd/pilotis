@@ -867,7 +867,15 @@ service cloud.firestore {
         && validNewReference(incoming(), 'clients', 'clientId')
         && validNewReference(incoming(), 'quotes', 'quoteId')
         && !incoming().keys().hasAny(['archive', 'archiveAuditId', 'customerMaterialIds']) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
-      allow update: if isValidId(projectId) && isSignedIn()
+      allow update: if isOwner(existing().ownerUid) && existing().status == 'Em execução'
+        && incoming().status == 'Concluída' && !('archive' in existing())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'closureDate', 'warrantyStartDate', 'updatedAt', 'updatedBy'])
+        && incoming().updatedAt == request.time && isValidActor(incoming().updatedBy)
+        && isValidNonEmptyStr(incoming().closureDate, 10) && incoming().warrantyStartDate == incoming().closureDate
+        && getAfter(/databases/$(database)/documents/projectClosures/$(projectId)).data.date == incoming().closureDate
+        && getAfter(/databases/$(database)/documents/projectFollowUps/$(projectId)).data.ownerUid == existing().ownerUid;
+      allow update: if (incoming().status != 'Concluída' || existing().status == 'Concluída')
+        && isValidId(projectId) && isSignedIn()
         && validChangedReference('clients', 'clientId')
         && validChangedReference('quotes', 'quoteId')
         && existing().ownerUid == ownerUid()
@@ -888,12 +896,7 @@ service cloud.firestore {
           || incoming().get('baselineEndDate', null) == existing().get('baselineEndDate', null))
         && (existing().status != 'Concluída' || (incoming().status == 'Concluída'
           && incoming().get('closureDate', '') == existing().get('closureDate', '')
-          && incoming().get('warrantyStartDate', '') == existing().get('warrantyStartDate', '')))
-        && (incoming().status != 'Concluída' || existing().status == 'Concluída' || (
-          isValidNonEmptyStr(incoming().closureDate, 10) && incoming().closureDate == incoming().warrantyStartDate
-          && getAfter(/databases/$(database)/documents/projectClosures/$(projectId)).data.date == incoming().closureDate
-          && getAfter(/databases/$(database)/documents/projectFollowUps/$(projectId)).data.ownerUid == ownerUid()
-        ));
+          && incoming().get('warrantyStartDate', '') == existing().get('warrantyStartDate', '')));
       allow update: if isValidId(projectId) && isOwner(existing().ownerUid) && existing().status != 'Concluída'
         && archivalChange('projects', projectId);
       allow delete: if false;

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { addDaysISO, addMonthsISO, calculateTeamPayroll, formatBRL, formatDateBR, isValidISODate } from '../../domain';
 import { monthlyClosing } from '../../domain/monthlyFinance';
+import { pendingPayroll } from '../../domain/teamPlanning';
 import { useActor } from '../../hooks/useActor';
 import { generateDebtPayables, submitTeamPayroll } from '../../services/pilotisService';
 import { Button, KpiCard } from '../../components/ui/PilotisUI';
@@ -20,13 +21,14 @@ function MonthPicker({ month, onChange }: { month: string; onChange: (value: str
 export function MonthlyClosing({ data, today }: Props) {
   const [month, setMonth] = useState(today.slice(0, 7));
   const close = useMemo(() => monthlyClosing(data.transactions, month), [data.transactions, month]);
-  const metrics = [['Saldo inicial', close.opening], ['Receitas recebidas', close.income], ['Despesas pagas', close.expenses],
-    ['Créditos de empréstimos', close.loans], ['Saldo final', close.closing]] as const;
+  const metrics = [['Saldo inicial', close.opening, 'Acumulado até o mês anterior'],
+    ['Receitas recebidas', close.income, 'Por data de recebimento'], ['Despesas pagas', close.expenses, 'Por data de pagamento'],
+    ['Créditos de empréstimos', close.loans, 'Capital recebido no mês'], ['Saldo final', close.closing, 'Após as movimentações realizadas']] as const;
   return <section className={panel}>
     <h2 className="text-lg font-semibold">Fechamento de caixa · {close.label}</h2>
     <MonthPicker month={month} onChange={setMonth} />
-    <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-5">{metrics.map(([label, amount]) =>
-      <KpiCard key={label} label={label} value={formatBRL(amount)} />)}</div>
+    <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-5">{metrics.map(([label, amount, subtext]) =>
+      <KpiCard key={label} label={label} value={formatBRL(amount)} subtext={subtext} />)}</div>
     {!close.rows.length ? <p>Sem movimentação realizada neste mês.</p> :
       <ul className="divide-y">{close.rows.map((row) => <li key={row.id} className="flex flex-wrap justify-between gap-2 py-2 text-sm">
         <span>{formatDateBR(row.date)} · {row.description}<small className="block">{row.projectName || row.projectId} · {row.category}</small></span>
@@ -42,9 +44,7 @@ export function PlannedPayables({ data, today, uid }: Props & { uid: string }) {
   const [feedback, setFeedback] = useState('');
   const actor = useActor();
   const payroll = useMemo(() => calculateTeamPayroll(data, month), [data, month]);
-  const posted = data.transactions.filter((row) => row.source === 'folha' &&
-    (row.payrollPeriod || row.installmentLabel || row.date.slice(0, 7)) === month);
-  const lines = payroll.lines.filter((line) => !posted.some((row) => !row.payrollEmployeeId || row.payrollEmployeeId === line.employeeId));
+  const { posted, lines } = pendingPayroll(payroll.lines, data.transactions, month);
   const legacy = data.debts.filter((debt) => debt.status !== 'Quitada' && debt.remainingInstallments && debt.nextDueDate &&
     !data.transactions.some((row) => row.entryKind === 'expense' && row.debtId === debt.id));
   const dueDate = due || addDaysISO(addMonthsISO(month + '-01', 1), -1);

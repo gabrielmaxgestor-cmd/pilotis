@@ -1,4 +1,4 @@
-import type { Allocation, Employee, Project } from '../types/pilotis';
+import type { Allocation, Employee, FinancialTransaction, Project } from '../types/pilotis';
 import { calcularEncargos } from './equipe';
 import { addDaysISO, addMonthsISO, diffDaysISO, isValidISODate } from './formatters';
 import type { TaxChargeParameters } from './types';
@@ -69,6 +69,13 @@ export interface PayrollAllocation {
 function prorate(total: number, before: number, after: number, days: number): number {
   const cents = Math.round(total * 100);
   return (Math.round(cents * after / days) - Math.round(cents * before / days)) / 100;
+}
+
+export function pendingPayroll(lines: PayrollAllocation[], transactions: FinancialTransaction[], month: string) {
+  const posted = transactions.filter((row) => row.source === 'folha' &&
+    (row.payrollPeriod || row.installmentLabel || row.date.slice(0, 7)) === month);
+  const employees = new Set(posted.map((row) => row.payrollEmployeeId));
+  return { posted, lines: posted.some((row) => !row.payrollEmployeeId) ? [] : lines.filter((line) => !employees.has(line.employeeId)) };
 }
 
 export function planMonthlyPayroll(

@@ -79,7 +79,7 @@ test('os KPIs reagem aos registros e a projeção preserva os saldos do Financei
   assert.equal(panel.currentMonthBalance, forecast.meses[0].saldoProjetado);
   assert.deepEqual(
     panel.alerts.filter((alert) => alert.categoria === 'caixa').map((alert) => alert.id),
-    forecast.mesesNegativos.map((key) => 'caixa-negativo-' + key),
+    forecast.meses.slice(0, 6).filter((row) => row.negativo).map((row) => 'caixa-negativo-' + row.mesKey),
   );
 });
 

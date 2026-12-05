@@ -81,7 +81,7 @@ export function Sidebar({
       aria-label="Navegação principal"
     >
       <div className="min-h-0 flex flex-1 flex-col">
-        <button aria-label="Ir para Hoje"
+        <button title="Ir para Hoje"
           type="button"
           onClick={() => onSelect('today')}
           className="flex items-center gap-3 px-2 mb-6 w-full text-left rounded-[8px] cursor-pointer"
