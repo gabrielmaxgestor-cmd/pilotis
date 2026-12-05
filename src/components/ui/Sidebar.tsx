@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ChevronDown, ChevronLeft, ChevronRight,
   Building2,
@@ -52,6 +52,8 @@ export function Sidebar({
   logoDataUrl,
   accentColor,
   onLogout,
+  mobileOpen = false,
+  onMobileClose,
 }: {
   active: AppRouteKey;
   onSelect: (key: AppRouteKey) => void;
@@ -59,10 +61,42 @@ export function Sidebar({
   logoDataUrl?: string;
   accentColor?: string;
   onLogout: () => void;
+  mobileOpen?: boolean;
+  onMobileClose?: () => void;
 }) {
-  const [collapsed, setCollapsed] = useState(() => {
+  const [desktopCollapsed, setCollapsed] = useState(() => {
     try { return localStorage.getItem('pilotis.sidebar.collapsed') === 'true'; } catch { return false; }
   });
+  const collapsed = !mobileOpen && desktopCollapsed;
+  const menuRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const previousFocus = document.activeElement as HTMLElement | null;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const buttons = () => Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('button') ?? [])
+      .filter((button) => button.getClientRects().length > 0 && !button.disabled);
+    buttons()[0]?.focus();
+    const close = () => onMobileClose?.();
+    const keyboard = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') close();
+      if (event.key !== 'Tab') return;
+      const targets = buttons();
+      const first = targets[0], last = targets[targets.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+      if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+    };
+    const desktop = window.matchMedia('(min-width: 768px)');
+    const resize = () => { if (desktop.matches) close(); };
+    document.addEventListener('keydown', keyboard);
+    desktop.addEventListener('change', resize);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener('keydown', keyboard);
+      desktop.removeEventListener('change', resize);
+      previousFocus?.focus();
+    };
+  }, [mobileOpen, onMobileClose]);
   const toggle = () => {
     setCollapsed(!collapsed);
     try { localStorage.setItem('pilotis.sidebar.collapsed', String(!collapsed)); } catch { /* Optional device preference */ }
@@ -77,14 +111,19 @@ export function Sidebar({
   const hasLogo = Boolean(logoDataUrl && logoDataUrl.startsWith('data:image/'));
 
   return (
+    <>
+    {mobileOpen && <div className="fixed inset-0 z-40 bg-black/40 md:hidden no-print" aria-hidden="true" onClick={onMobileClose} />}
     <aside
-      className={`hidden md:flex sticky top-0 self-start h-dvh flex-col pilotis-dark-focus shrink-0 bg-[#101828] py-4 no-print ${collapsed ? 'w-[68px] px-2' : 'w-[248px] px-4'}`}
+      ref={menuRef}
+      role={mobileOpen ? 'dialog' : undefined}
+      aria-modal={mobileOpen || undefined}
+      className={`${mobileOpen ? 'flex' : 'hidden'} md:flex fixed md:sticky left-0 top-0 z-50 md:z-auto self-start h-dvh flex-col pilotis-dark-focus shrink-0 bg-[#101828] py-4 pb-[max(1rem,env(safe-area-inset-bottom))] no-print ${collapsed ? 'w-[68px] px-2' : 'w-[min(300px,85vw)] md:w-[248px] px-4'}`}
       aria-label="Navegação principal"
     >
       <div className="min-h-0 flex flex-1 flex-col">
         <button title="Ir para Hoje"
           type="button"
-          onClick={() => onSelect('today')}
+          onClick={() => { onSelect('today'); onMobileClose?.(); }}
           className="flex items-center gap-3 px-2 mb-6 w-full text-left rounded-[8px] cursor-pointer"
         >
           {hasLogo ? (
@@ -133,7 +172,7 @@ export function Sidebar({
                 title={item.label} aria-label={item.label} key={item.key}
                 type="button"
                 aria-current={isActive ? 'page' : undefined}
-                onClick={() => onSelect(item.key)}
+                onClick={() => { onSelect(item.key); onMobileClose?.(); }}
                 className={`relative flex min-w-0 w-full items-center gap-3 px-3 py-2.5 min-h-[42px] rounded-[8px] text-sm font-medium text-left transition-colors cursor-pointer ${
                   isActive
                     ? 'bg-[#1D2A44] text-white font-semibold'
@@ -156,14 +195,14 @@ export function Sidebar({
       </div>
 
       <div className="shrink-0 flex flex-col gap-1 pt-2">
-        <button type="button" aria-expanded={!collapsed} aria-label={collapsed ? 'Abrir navegação' : 'Fechar navegação'} title={collapsed ? 'Abrir navegação' : 'Fechar navegação'} onClick={toggle} className="absolute right-0 bottom-[112px] flex h-8 w-7 items-center justify-center rounded-l-md bg-[#101828] text-[#A8B0BF] hover:text-white hover:bg-[#1D2A44] cursor-pointer">
+        <button type="button" aria-expanded={!collapsed} aria-label={collapsed ? 'Abrir navegação' : 'Fechar navegação'} title={collapsed ? 'Abrir navegação' : 'Fechar navegação'} onClick={mobileOpen ? onMobileClose : toggle} className="absolute right-0 bottom-[112px] flex h-11 w-9 items-center justify-center rounded-l-md bg-[#101828] text-[#A8B0BF] hover:text-white hover:bg-[#1D2A44] cursor-pointer">
           {collapsed ? <ChevronRight size={17} aria-hidden="true" /> : <ChevronLeft size={17} aria-hidden="true" />}
         </button>
         <button
           type="button"
           aria-label="Configurações" title="Configurações"
           aria-current={active === 'settings' ? 'page' : undefined}
-          onClick={() => onSelect('settings')}
+          onClick={() => { onSelect('settings'); onMobileClose?.(); }}
           className={`relative flex items-center gap-3 px-3 py-2.5 min-h-[42px] rounded-[8px] text-sm font-medium text-left transition-colors cursor-pointer ${
             active === 'settings'
               ? 'bg-[#1D2A44] text-white font-semibold'
@@ -190,5 +229,6 @@ export function Sidebar({
         </button>
       </div>
     </aside>
+    </>
   );
 }

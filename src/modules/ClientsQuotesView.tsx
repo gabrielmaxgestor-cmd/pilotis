@@ -1090,7 +1090,7 @@ export function ClientsQuotesView({
       <div className="hidden md:block">
         <Tabs items={CLIENT_TABS} active={tab} onChange={setTab} />
       </div>
-      <div className="md:hidden">
+      <div className="sticky top-[54px] z-20 bg-[#F6F5F2] py-2 md:hidden">
         <ScrollableChips
           items={CLIENT_TABS}
           active={tab}

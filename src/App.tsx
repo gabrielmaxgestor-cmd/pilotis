@@ -5,8 +5,8 @@ import { ACCOUNTING_COLLECTIONS } from './domain/accountingPackage';
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
-import { MobileNav, MobileTopBar } from './components/ui/MobileNav';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import { MobileTopBar } from './components/ui/MobileNav';
 import { ActorProvider } from './hooks/useActor';
 import { companyOwner, companyRole } from './config/companyIdentity';
 import { COMPANY_EMAIL } from './config/companyAuth';
@@ -215,6 +215,8 @@ function AuthenticatedShell({
   const [historyLoadState, setHistoryLoadState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [unavailable, setUnavailable] = useState<string[]>([]);
   const [syncAttempt, setSyncAttempt] = useState(0);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const closeMobileMenu = useCallback(() => setMobileMenuOpen(false), []);
   const dashboardLoadFailed = unavailable.length > 0;
   const [accountingLoadState, setAccountingLoadState] = useState<'loading' | 'failed' | 'ready'>('loading');
   const [selectedProjectId, setSelectedProjectId] = useViewParam('planning.obra');
@@ -319,6 +321,8 @@ function AuthenticatedShell({
     <div className="min-h-screen flex flex-col md:flex-row bg-[#F6F5F2]">
       <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-lg focus:bg-white focus:px-4 focus:py-2 focus:text-[#1F3A5F]">Ir para o conteúdo</a>
       <Sidebar
+        mobileOpen={mobileMenuOpen}
+        onMobileClose={closeMobileMenu}
         active={route}
         companyName={data.settings?.companyName || 'Pilotis'}
         logoDataUrl={data.settings?.logoDataUrl}
@@ -331,10 +335,10 @@ function AuthenticatedShell({
         onSearch={() => setSearchOpen(true)}
         title={getMobileTopTitle(route)}
         onGoHome={() => navigateTo('today')}
-        onGoMore={() => navigateTo('more')}
+        onGoMore={() => setMobileMenuOpen(true)}
       />
 
-      <main id="main-content" tabIndex={-1} className="flex-1 min-w-0 px-4 py-4 pb-24 md:px-8 md:py-6 md:pb-8 max-w-[1360px]">
+      <main id="main-content" tabIndex={-1} className="flex-1 min-w-0 px-4 py-4 md:px-8 md:py-6 md:pb-8 max-w-[1360px]">
         <div className="mb-4 hidden items-end justify-end gap-4 md:flex">
           <SearchButton onClick={() => setSearchOpen(true)} />
         </div>
@@ -462,7 +466,6 @@ function AuthenticatedShell({
         </Suspense>}
       </main>
 
-      <MobileNav active={route} onSelect={(key) => navigateTo(key)} />
       {searchOpen && <GlobalSearch data={data} onClose={() => setSearchOpen(false)} onSelect={(result) => {
         setSearchOpen(false);
         navigateTo(result.module, result.tab, result.params);

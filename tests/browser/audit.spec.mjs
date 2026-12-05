@@ -28,14 +28,18 @@ for (const width of [390, 1440]) {
       await page.route('https://**/*', (route) => route.abort());
     });
 
-    function navigation(page) {
-      return width === 390 ? page.getByRole('navigation', { name: 'Navegação inferior' })
-        : page.getByRole('complementary', { name: 'Navegação principal' });
+    async function navigation(page) {
+      if (width === 390) {
+        const drawer = page.getByRole('dialog', { name: 'Navegação principal' });
+        if (!(await drawer.isVisible())) await page.getByRole('button', { name: 'Abrir navegação', exact: true }).click();
+        return drawer;
+      }
+      return page.getByRole('complementary', { name: 'Navegação principal' });
     }
 
     async function openFinance(page) {
       await page.goto('/tests/browser/index.html');
-      await navigation(page).getByRole('button', { name: 'Financeiro' }).focus();
+      await (await navigation(page)).getByRole('button', { name: 'Financeiro' }).focus();
       await page.keyboard.press('Enter');
       await expect(page.getByRole('heading', { name: 'Lançamentos recentes' })).toBeVisible();
     }
@@ -43,7 +47,7 @@ for (const width of [390, 1440]) {
     test('Hoje reúne pendências e abre pagamento, alocação e projeção', async ({ page }) => {
       await page.clock.setFixedTime(new Date('2026-11-28T12:00:00Z'));
       await page.goto('/tests/browser/index.html?today=reserve');
-      await navigation(page).getByRole('button', { name: width === 390 ? 'Início' : 'Hoje', exact: true }).click();
+      await (await navigation(page)).getByRole('button', { name: 'Hoje', exact: true }).click();
       await expect(page.getByRole('heading', { name: 'Hoje', exact: true })).toBeVisible();
       const overdue = page.getByText('Ajuste de vedação', { exact: true });
       const upcoming = page.getByText('ASO · Marta do teste', { exact: true });
@@ -92,7 +96,8 @@ for (const width of [390, 1440]) {
       await checkAccessibility(page);
 
       await page.goto('/tests/browser/index.html');
-      await expect(navigation(page)).toBeVisible();
+      await expect(await navigation(page)).toBeVisible();
+      if (width === 390) await page.keyboard.press('Escape');
       await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
       await checkPageWidth(page);
       await checkAccessibility(page);
@@ -152,10 +157,7 @@ for (const width of [390, 1440]) {
 
     test('Relatórios abre pelo menu, exporta e identifica histórico insuficiente no orçamento', async ({ page }) => {
       await page.goto('/tests/browser/index.html');
-      if (width === 390) {
-        await navigation(page).getByRole('button', { name: 'Mais' }).click();
-        await page.getByRole('button', { name: /Relatórios Margens/ }).click();
-      } else await navigation(page).getByRole('button', { name: 'Relatórios' }).click();
+      await (await navigation(page)).getByRole('button', { name: 'Relatórios', exact: true }).click();
       await expect(page.getByRole('heading', { name: 'Relatórios', exact: true })).toBeVisible();
       await expect(page.locator(':text-is("Obra contratada"):visible').first()).toBeVisible();
       await checkPageWidth(page);
@@ -303,13 +305,7 @@ for (const width of [390, 1440]) {
     test('Agenda filtra vencimentos, abre o registro e baixa somente os eventos selecionados', async ({ page }) => {
       await page.clock.setFixedTime(new Date('2026-11-27T12:00:00Z'));
       await page.goto('/tests/browser/index.html?agenda=events');
-      if (width === 390) {
-        await navigation(page).getByRole('button', { name: 'Mais' }).click();
-        await page.getByRole('button', { name: /Agenda Vencimentos/ }).click();
-        await expect(navigation(page).getByRole('button', { name: 'Mais' })).toHaveAttribute('aria-current', 'page');
-      } else {
-        await navigation(page).getByRole('button', { name: 'Agenda', exact: true }).click();
-      }
+      await (await navigation(page)).getByRole('button', { name: 'Agenda', exact: true }).click();
       await expect(page.getByRole('heading', { name: 'Agenda', exact: true })).toBeVisible();
       const calendar = page.getByRole('table', { name: 'Calendário mensal de eventos' });
       await expect(calendar.getByRole('button', { name: '27/11/2026 · 3 eventos' })).toBeVisible();
@@ -591,7 +587,7 @@ for (const width of [390, 1440]) {
 
     test('planejamento indica a falta de custo cadastrado', async ({ page }) => {
       await page.goto('/tests/browser/index.html');
-      await navigation(page).getByRole('button', { name: width === 390 ? 'Obras' : 'Planejamento de Obras' }).click();
+      await (await navigation(page)).getByRole('button', { name: 'Planejamento de Obras' }).click();
       await expect(page.getByRole('heading', { name: /Planejamento de Obras/i }).first()).toBeVisible();
       await expect(page.getByText('Custo orçado · Sem dados.', { exact: false })).toBeVisible();
       await checkPageWidth(page);

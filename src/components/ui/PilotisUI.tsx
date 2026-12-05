@@ -310,7 +310,7 @@ export function Tabs({
 }) {
   return (
     <div
-      className="flex items-center gap-6 border-b border-[#E4E1DA] overflow-x-auto no-scrollbar"
+      className="sticky top-[54px] z-20 md:static flex w-full min-w-0 max-w-full items-center gap-6 border-b border-[#E4E1DA] bg-[#F6F5F2] overflow-x-auto overflow-y-hidden overscroll-x-contain no-scrollbar"
       role="tablist"
       aria-label="Abas do módulo"
     >
@@ -397,7 +397,7 @@ export function ScrollableChips({
 }) {
   return (
     <div
-      className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5"
+      className="flex w-full min-w-0 max-w-full items-center gap-2 overflow-x-auto overflow-y-hidden overscroll-x-contain no-scrollbar pb-0.5"
       role="group"
       aria-label={ariaLabel}
     >
