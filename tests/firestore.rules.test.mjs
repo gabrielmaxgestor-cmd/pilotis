@@ -604,7 +604,7 @@ test('a confirmação grava obra, PDF, parcelas e checklist no banco nomeado', {
         assert.equal(createdResponse.status, 201, await createdResponse.clone().text());
         const created = await createdResponse.json();
         assert.equal(created.month, '2027-01');
-        assert.equal(created.createdBy, actor);
+        assert.equal(created.createdBy, 'Responsável administrativo');
         const reportRef = doc(db, 'projects', modeledProjectId, 'workReports', created.id);
         await assert.rejects(getDocFromServer(reportRef), denial);
         await assert.rejects(getDocFromServer(doc(db, 'projects', modeledProjectId, 'workReports', created.id, 'pdf', '0')), denial);
@@ -640,7 +640,7 @@ test('a confirmação grava obra, PDF, parcelas e checklist no banco nomeado', {
         assert.equal((await publicAccess(created.id)).status, 404);
         const sent = await (await send(sharing + '/sent', { actor }, 'company')).json();
         assert.ok(sent.report.sentAt);
-        assert.equal(sent.report.sentBy, actor);
+        assert.equal(sent.report.sentBy, 'Responsável administrativo');
         assert.equal((await send(sharing + '/revoke', { actor }, 'company')).status, 200);
         assert.equal((await publicAccess(link.token)).status, 404);
         const rotated = await (await send(sharing + '/share', { actor }, 'company')).json();
