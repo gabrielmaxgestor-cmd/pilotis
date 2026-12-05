@@ -2,12 +2,12 @@ import { TodayView } from '../../src/modules/TodayView';
 import { TeamView } from '../../src/modules/TeamView';
 import { HistoryReportsView } from '../../src/modules/HistoryReportsView';
 import { ClientsQuotesView } from '../../src/modules/ClientsQuotesView';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { synchronizeReceiptView } from '../../src/domain/receiptState';
 import { ActorProvider } from '../../src/hooks/useActor';
 import { createRoot } from 'react-dom/client';
 import { Sidebar, type AppRouteKey } from '../../src/components/ui/Sidebar';
-import { MobileNav, MobileTopBar } from '../../src/components/ui/MobileNav';
+import { MobileTopBar } from '../../src/components/ui/MobileNav';
 import { GlobalSearch, SearchButton, useGlobalSearchShortcut } from '../../src/components/ui/GlobalSearch';
 import { updateViewUrl, useViewSearch } from '../../src/hooks/useViewUrl';
 import { ToastProvider } from '../../src/components/ui/Toast';
@@ -32,6 +32,8 @@ const data: PilotisDataState = {
 function noAction() {}
 
 function Fixture() {
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const closeMobileMenu = useCallback(() => setMobileMenuOpen(false), []);
   const params = useViewSearch();
   const route = (params.get('route') || 'dashboard') as AppRouteKey;
   const navigate = (next: AppRouteKey, tab?: string, selection: Record<string, string> = {}) =>
@@ -261,8 +263,8 @@ function Fixture() {
      : route === 'settings' ? 'Configurações' : route === 'agenda' ? 'Agenda' : route === 'more' ? 'Mais' : 'Dashboard';
   return (
     <div className="min-h-screen flex flex-col md:flex-row bg-[#F6F5F2]">
-      <Sidebar active={route} onSelect={navigate} onLogout={noAction} />
-      <MobileTopBar onSearch={showSearch} title={title} onGoHome={() => navigate('today')} onGoMore={() => navigate('more')} />
+      <Sidebar active={route} onSelect={navigate} onLogout={noAction} mobileOpen={mobileMenuOpen} onMobileClose={closeMobileMenu} />
+      <MobileTopBar onSearch={showSearch} title={title} onGoHome={() => navigate('today')} onGoMore={() => setMobileMenuOpen(true)} />
       <main id="main-content" tabIndex={-1} className="flex-1 min-w-0 px-4 py-4 pb-24 md:px-8 md:py-6 md:pb-8 max-w-[1360px]">
         <div className="hidden md:flex md:justify-end"><SearchButton onClick={showSearch} /></div>
         {route === 'today' && <TodayView data={todayData} onOpen={(target) => navigate(target.module, target.tab, target.params)} />}
@@ -281,7 +283,6 @@ function Fixture() {
           selectedProjectId={fromAgenda || todayScenario ? params.get('planning.obra') ?? '' : 'construction'} onSelectProject={noAction} />)}
         {route === 'settings' && <SettingsView uid="browser-test" data={todayScenario ? todayData : data} initialTab={params.get('settings.aba') || 'Importar dados'} />}
       </main>
-      <MobileNav active={route} onSelect={navigate} />
       {searchOpen && <GlobalSearch data={financeData} onClose={() => setSearchOpen(false)} onSelect={(result) => {
         setSearchOpen(false);
         updateViewUrl({ route: result.module, ...result.params }, { push: true });
