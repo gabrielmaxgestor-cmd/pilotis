@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
-import { createApiApp, runScheduledAiSummary, getConfiguredGeminiModel, DEFAULT_GEMINI_MODEL, MAX_AI_BODY_BYTES } from '../../../server.ts';
+import { createApiApp, runScheduledAiSummary, getConfiguredGeminiModel, DEFAULT_GEMINI_MODEL, MAX_AI_BODY_BYTES, verifyAiSession } from '../../../server.ts';
 import type { AiTurn } from '../aiContext';
 import type { PilotisDataState } from '../../types/pilotis';
 import type { AiStore, StoredAiTurn } from '../../server/aiStore';
@@ -81,6 +81,17 @@ test('distingue sessão expirada de falha de credencial sem ler os dados nem exp
     });
   }
   assert.deepEqual(reads, []);
+});
+
+test('verificação da sessão da IA ignora JSON de conta de serviço inválido', async () => {
+  const previous = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+  process.env.FIREBASE_SERVICE_ACCOUNT_JSON = 'credencial-inválida';
+  try {
+    await assert.rejects(verifyAiSession('token-inválido'), (error: { code?: string }) => Boolean(error.code?.startsWith('auth/')));
+  } finally {
+    if (previous === undefined) delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+    else process.env.FIREBASE_SERVICE_ACCOUNT_JSON = previous;
+  }
 });
 
 test('banco vazio ignora contexto enviado pelo navegador, salva conversa e dispensa Gemini', async () => {

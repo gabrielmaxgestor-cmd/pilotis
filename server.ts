@@ -26,6 +26,7 @@ import {
 import { planningTodayISO } from './src/domain/pilotisAdapters.ts';
 import { weekStartingOn } from './src/domain/teamPlanning.ts';
 import { createAiStore, type AiStore } from './src/server/aiStore.ts';
+import { createAiRestStore } from './src/server/aiRestStore.ts';
 
 dotenv.config();
 
@@ -47,7 +48,8 @@ function loadFirebaseTarget() {
 }
 
 function adminApp() {
-  if (getApps().length) return getApp();
+  const existing = getApps().find((app) => app.name === '[DEFAULT]');
+  if (existing) return existing;
   const projectId = loadFirebaseTarget().projectId;
   const json = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
   if (!json) return initializeApp({ projectId });
@@ -74,6 +76,22 @@ const selectionSchema = {
 };
 
 export type VerifyIdTokenFn = (idToken: string) => Promise<Partial<DecodedIdToken>>;
+
+function loadAiTarget() {
+  const target = loadFirebaseTarget();
+  const project = process.env.GCLOUD_PROJECT;
+  if (process.env.FIREBASE_AUTH_EMULATOR_HOST && process.env.FIRESTORE_EMULATOR_HOST && project?.startsWith('demo-')) {
+    return { ...target, projectId: project };
+  }
+  return target;
+}
+
+export const verifyAiSession: VerifyIdTokenFn = (token) => {
+  const name = 'pilotis-session-verifier';
+  const app = getApps().find((candidate) => candidate.name === name)
+    ?? initializeApp({ projectId: loadAiTarget().projectId }, name);
+  return getAuth(app).verifyIdToken(token);
+};
 export type GenerateAiAnswerFn = (params: { model: string; contents: string; systemInstruction: string }) => Promise<string | undefined>;
 
 const generateWithGemini: GenerateAiAnswerFn = async ({ model, contents, systemInstruction }) => {
@@ -203,10 +221,8 @@ export function createAiChatRouter(options: AiChatRouterOptions = {}): Router {
   const limit = options.rateLimitMax ?? AI_RATE_LIMIT_MAX_REQUESTS;
   const windowMs = options.rateLimitWindowMs ?? AI_RATE_LIMIT_WINDOW_MS;
   const hitsByUid = new Map<string, number[]>();
-  const verifyIdToken = options.verifyIdToken ?? ((token) => getAuth(adminApp()).verifyIdToken(token));
+  const verifyIdToken = options.verifyIdToken ?? verifyAiSession;
   const generateContent = options.generateContent ?? generateWithGemini;
-  let store = options.store;
-  const getStore = () => store ??= createAiStore(adminApp(), loadFirebaseTarget().databaseId);
 
   router.use(async (req: Request, res: Response, next: NextFunction) => {
     res.setHeader('Cache-Control', 'private, no-store');
@@ -224,6 +240,7 @@ export function createAiChatRouter(options: AiChatRouterOptions = {}): Router {
       }
       res.locals.uid = companyOwner({ uid: decoded.uid, email: decoded.email });
       res.locals.actor = companyRole(decoded.email, getAuthorizedCompanyEmail(options.authorizedCompanyEmail));
+      res.locals.aiStore = options.store ?? createAiRestStore(loadAiTarget(), token, res.locals.uid);
       next();
     } catch (error) {
       const rawCode = (error as { code?: unknown } | null)?.code;
@@ -243,7 +260,7 @@ export function createAiChatRouter(options: AiChatRouterOptions = {}): Router {
 
   router.get('/', async (_req, res) => {
     try {
-      res.json({ turns: await getStore().history(res.locals.uid) });
+      res.json({ turns: await (res.locals.aiStore as AiStore).history(res.locals.uid) });
     } catch (error) { sendAiError(error, res); }
   });
 
@@ -276,7 +293,7 @@ export function createAiChatRouter(options: AiChatRouterOptions = {}): Router {
 
       const id = typeof body.requestId === 'string' ? body.requestId : randomUUID();
       const uid = res.locals.uid as string;
-      const records = getStore();
+      const records = res.locals.aiStore as AiStore;
       const existing = await records.find(uid, id);
       if (existing) {
         res.json({ turn: existing });

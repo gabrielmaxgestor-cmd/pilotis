@@ -45,7 +45,7 @@ export function createAiStore(app: App, databaseId: string): AiStore {
   };
 }
 
-function toTurn(id: string, data: StoredAiTurn, uid: string) {
+export function toTurn(id: string, data: StoredAiTurn, uid: string) {
   if (data.ownerUid !== uid) return undefined;
   return { id, conversationId: data.conversationId, mode: data.mode, question: data.question,
     weekly: data.weekly, week: data.week, answer: data.answer, createdAt: data.createdAt, createdBy: data.createdBy };
@@ -69,9 +69,22 @@ export async function readCompanyData(db: Firestore, uid: string, topics: Set<Ai
       cursor = snapshot.docs[snapshot.docs.length - 1];
     }
   }
+  return readAiData({
+    settings: async () => (await db.collection('companySettings').doc(uid).get()).data() as CompanySettings | undefined,
+    rows,
+  }, uid, topics);
+}
+
+export interface AiDataSource {
+  settings(): Promise<CompanySettings | undefined>;
+  rows<T>(collection: string, required: boolean, fields?: string[]): Promise<T[]>;
+}
+
+export async function readAiData(source: AiDataSource, uid: string, topics: Set<AiTopic>): Promise<PilotisDataState> {
+  const rows = source.rows;
   const [settings, projects, transactions, installments, quotes, employees, allocations, stages, complianceItems, debts, projectClosures] =
     await Promise.all([
-      needs(topics, 'forecast', 'payroll') ? db.collection('companySettings').doc(uid).get() : undefined,
+      needs(topics, 'forecast', 'payroll') ? source.settings() : undefined,
       rows<PilotisDataState['projects'][number]>('projects', needs(topics, 'finance', 'forecast', 'invoices', 'projects', 'stages', 'team', 'payroll', 'compliance'), [
         'name', 'type', 'contractKind', 'status', 'startDate', 'closureDate', 'warrantyStartDate', 'contractValue', 'archive',
         'budgetedLabor', 'budgetedSubcontract', 'budgetedEquipment', 'budgetedTax', 'budgetedBdi',
@@ -90,7 +103,7 @@ export async function readCompanyData(db: Firestore, uid: string, topics: Set<Ai
       rows<PilotisDataState['debts'][number]>('debts', topics.has('debts')),
       rows<NonNullable<PilotisDataState['projectClosures']>[number]>('projectClosures', topics.has('projects')),
     ]);
-  const savedSettings = settings?.data() as CompanySettings | undefined;
+  const savedSettings = settings;
   return {
     settings: savedSettings?.ownerUid === uid ? { ...savedSettings, id: uid } : null,
     projects, transactions, installments, quotes, employees, allocations, stages, complianceItems, debts, projectClosures,

@@ -12,9 +12,33 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // AI conversations are accessible only through the authenticated Node backend.
-    match /conversasIA/{uid}/{document=**} {
-      allow read, write: if false;
+    // Session-authenticated REST access uses the same company boundary as the app.
+    match /conversasIA/{uid}/mensagens/{id} {
+      allow get: if isOwner(uid);
+      allow list: if isOwner(uid) && request.query.limit != null && request.query.limit <= 80;
+      allow create: if isOwner(uid) && isValidId(id)
+        && incoming().keys().hasOnly(['ownerUid', 'conversationId', 'mode', 'question', 'weekly', 'week',
+          'answer', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy'])
+        && incoming().ownerUid == uid
+        && incoming().createdBy == (request.auth.token.email.lower() == 'pilotissolucoesconstrutivas@gmail.com'
+          ? 'Sócio' : 'Responsável administrativo')
+        && incoming().updatedBy == incoming().createdBy
+        && isValidId(incoming().conversationId)
+        && incoming().mode in ['Analista', 'Consultor']
+        && isValidNonEmptyStr(incoming().question, 1200)
+        && incoming().weekly is bool && isValidStr(incoming().week, 10)
+        && incoming().answer is map
+        && incoming().answer.keys().hasAll(['text', 'facts', 'suggestions', 'guidance', 'consulted', 'explanation'])
+        && incoming().answer.keys().hasOnly(['text', 'facts', 'suggestions', 'guidance', 'consulted', 'explanation'])
+        && isValidStr(incoming().answer.text, 20000)
+        && incoming().answer.facts is list && incoming().answer.facts.size() <= 100
+        && incoming().answer.suggestions is list && incoming().answer.suggestions.size() <= 3
+        && incoming().answer.guidance is bool
+        && incoming().answer.consulted is list && incoming().answer.consulted.size() <= 30
+        && isValidStr(incoming().answer.explanation, 5000)
+        && isValidNonEmptyStr(incoming().createdAt, 30)
+        && incoming().updatedAt == incoming().createdAt;
+      allow update, delete: if false;
     }
 
     match /{document=**} {
