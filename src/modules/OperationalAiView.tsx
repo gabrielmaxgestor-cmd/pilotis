@@ -51,6 +51,12 @@ type Navigate = (mod: ModuleKey, subTab?: string) => void;
 function Answer({ turn, onNavigate }: { turn: AiTurn; onNavigate: Navigate }) {
   const { answer } = turn;
   const uniqueSources = [...new Map(answer.facts.map(({ source }) => [JSON.stringify(source), source])).values()];
+  const presentation = answer.presentation ?? (answer.facts.length > 2 ? 'table' : 'list');
+  const sourceLink = (source: AiTurn['answer']['facts'][number]['source']) => {
+    const index = uniqueSources.findIndex((row) => JSON.stringify(row) === JSON.stringify(source)) + 1;
+    return <a href={'#source-' + turn.id + '-' + index} className="whitespace-nowrap text-xs font-semibold text-[#1F3A5F] underline"
+      aria-label={'Ver fonte ' + index}>[{index}]</a>;
+  };
   return (
     <article className="grid gap-3 rounded-xl border border-[#E4E1DA] bg-[#F6F5F2] p-3.5 sm:p-4">
       <div className="flex flex-wrap items-center gap-2">
@@ -62,7 +68,21 @@ function Answer({ turn, onNavigate }: { turn: AiTurn; onNavigate: Navigate }) {
       <p className="text-sm">{answer.text}</p>
       {answer.explanation && <p className="text-sm text-[#5B6472]">{answer.explanation}</p>}
       {answer.consulted.length > 0 && <p className="text-xs text-[#5B6472]"><strong>Fontes consultadas</strong> · {answer.consulted.join(' / ')}</p>}
-      {answer.facts.length > 0 && <ol className="grid gap-2 text-sm">
+      {answer.facts.length > 0 && presentation === 'table' ? <div className="max-w-full overflow-x-auto rounded-lg border border-[#E4E1DA]" tabIndex={0}
+        role="region" aria-label="Tabela da resposta da IA">
+        <table className="w-full min-w-[360px] text-left text-sm">
+          <caption className="sr-only">Dados da consulta</caption>
+          <thead className="bg-[#F0EEE9]"><tr><th scope="col" className="p-3">Informação</th><th scope="col" className="p-3">Valor ou situação</th>
+            <th scope="col" className="p-3">Referência</th></tr></thead>
+          <tbody>{answer.facts.map((fact) => <tr key={fact.id} className="border-t border-[#E4E1DA]">
+            <th scope="row" className="p-3 font-medium">{fact.label}{fact.source.subject && <span className="block text-xs font-normal">{fact.source.subject}</span>}</th>
+            <td className="p-3">{fact.value}</td><td className="p-3"><span className="block text-xs">{fact.source.period}</span>{sourceLink(fact.source)}</td>
+          </tr>)}</tbody>
+        </table>
+      </div> : answer.facts.length > 0 && presentation === 'text' ? <div className="grid gap-2 text-sm">
+        {answer.facts.length === 1 ? <span>{sourceLink(answer.facts[0].source)}</span> : answer.facts.map((fact) =>
+          <p key={fact.id}><strong>{fact.label}{fact.source.subject && ' · ' + fact.source.subject}</strong> · {fact.value} {sourceLink(fact.source)}</p>)}
+      </div> : answer.facts.length > 0 && <ol className="grid gap-2 text-sm">
         {answer.facts.map(({ id, label, value, source }) => {
           const sourceIndex = uniqueSources.findIndex((row) => JSON.stringify(row) === JSON.stringify(source)) + 1;
           return <li key={id} className="break-words">
@@ -79,7 +99,7 @@ function Answer({ turn, onNavigate }: { turn: AiTurn; onNavigate: Navigate }) {
         </div>)}
       </section>}
       {answer.guidance && <p className="rounded-lg bg-[#FFF4DE] p-2.5 text-sm text-[#70460B]">Valide decisões fiscais, tributárias, trabalhistas e jurídicas com o contador ou advogado.</p>}
-      {uniqueSources.length > 0 && <details className="border-t border-[#E4E1DA] pt-2 text-xs" open>
+      {uniqueSources.length > 0 && <details className="border-t border-[#E4E1DA] pt-2 text-xs">
         <summary className="cursor-pointer font-semibold text-[#1F3A5F]">Fontes consultadas</summary>
         <ol className="mt-2 list-decimal space-y-2 pl-5 text-[#5B6472]">
           {uniqueSources.map((source, index) => <li key={JSON.stringify(source)} id={'source-' + turn.id + '-' + (index + 1)} className="break-all">

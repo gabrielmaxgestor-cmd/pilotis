@@ -30,6 +30,7 @@ export interface AiFact {
   source: AiSource;
 }
 export interface AiAnswer {
+  presentation?: 'text' | 'list' | 'table';
   text: string;
   facts: AiFact[];
   suggestions: AiShortcut[];
@@ -72,7 +73,7 @@ export function classifyAiQuestionTopics(question: string, weekly: boolean, prev
     match(/\b(dre|obras?|margens?|custos?|contratos?|lucro|orcado|realizado)\b/, 'projects', 'finance');
     match(/\b(etapas?|cronograma|atras\w*|progresso|andamento|caminho critico)\b/, 'stages', 'projects');
     match(/\b(orcamentos?|funil|negociacao|propostas?|comercial|vendas?|probabilidade|simul\w*)\b/, 'funnel');
-    match(/\b(equipe|aloca\w*|colaborador\w*|sem obra|funcionario\w*|ferias|ociosidade)\b/, 'team');
+    match(/\b(equipe|pessoas?|integrantes?|membros?|profissionais?|aloca\w*|colaborador\w*|sem obra|funcionario\w*|ferias|ociosidade)\b/, 'team');
     match(/\b(folha|encargos?|provisoes|salari\w*|pro.labore)\b/, 'payroll');
     match(/\b(certidoes|certidao|obrigac\w*|conformidade|documentos?|art|rrt|cno|vencem?|vencimento|licitac\w*|fiscal|inss|fgts)\b/, 'compliance');
     return topics;
@@ -339,17 +340,26 @@ export function readAiFacts(data: PilotisDataState, question: string, today: str
       add('Parâmetros de encargos da folha', payroll.configured ? 'Configurados' : 'Não configurados', ref);
     }
   }
-  if (topics.has('team') && data.employees.length) {
+  if (topics.has('team') && (data.employees.length || !weekly)) {
     const targetWeek = weekly ? week : weekStartingOn(range.start <= today && today <= range.end ? today : range.start);
     const options = { period: formatAiPeriod(targetWeek, addDaysISO(targetWeek, 6)) };
     const rows = data.employees.map((employee) => ({ employee, assignment: resolveTeamWeek(employee, targetWeek, data) }))
       .filter(({ assignment }) => !mentioned.length || mentioned.some((project) => project.id === assignment.project?.id));
     const ref = source('Equipe · Alocação', ['allocations', 'employees', 'projects'], options);
+    if (mentioned.length) {
+      add('Pessoas alocadas na obra', rows.length, source('Equipe · Alocação', ['allocations', 'employees', 'projects'],
+        { ...options, subject: mentioned.map((project) => project.name).join(', '), records: rows.map(({ employee }) => employee.id) }));
+    } else {
+      add('Pessoas cadastradas na equipe', data.employees.length, source('Equipe · Cadastro', ['employees'],
+        { period: current, records: data.employees.map((employee) => employee.id) }));
+    }
     if (rows.length) {
       add('Pessoas sem obra na semana', rows.filter(({ assignment }) => assignment.idle).length, ref);
       add('Pessoas com conflito na semana', rows.filter(({ assignment }) => assignment.conflict).length, ref);
     }
     for (const { employee, assignment } of rows) {
+      add('Colaborador · ' + employee.name, [employee.role, employee.employmentType].filter(Boolean).join(' · ') || 'Cargo não informado',
+        source('Equipe · Cadastro', ['employees'], { period: current, records: [employee.id] }));
       add('Alocação · ' + employee.name, assignment.label,
         source('Equipe · Alocação', ['allocations', 'employees', 'projects'], { ...options, records: [employee.id, ...(assignment.allocation ? [assignment.allocation.id] : [])] }));
     }
@@ -411,19 +421,41 @@ function explainFacts(facts: AiFact[]) {
 }
 
 export function renderAiAnswer(selection: unknown, facts: AiFact[], mode: AiMode, question: string, weekly: boolean, topics = classifyAiQuestionTopics(question, weekly)): AiAnswer {
-  const result = selection && typeof selection === 'object' ? selection as { factIds?: unknown; suggestionIds?: unknown } : {};
+  const result = selection && typeof selection === 'object' ? selection as { factIds?: unknown; suggestionIds?: unknown; presentation?: unknown } : {};
   const byId = new Map(facts.map((fact) => [fact.id, fact]));
-  const selected = validIds(result.factIds).map((id) => byId.get(id)).filter((fact): fact is AiFact => Boolean(fact)).slice(0, 45);
+  const direct = !weekly && directAiFact(facts, question);
+  const selected = direct ? [direct] : validIds(result.factIds).map((id) => byId.get(id)).filter((fact): fact is AiFact => Boolean(fact)).slice(0, 45);
   const allowed = new Set(suggestedActions(selected));
   const suggestions = mode === 'Consultor'
     ? validIds(result.suggestionIds).filter((id): id is AiShortcut => allowed.has(id as AiShortcut))
     : [];
   return {
-    text: selected.length ? (weekly ? 'Resumo semanal dos registros consultados.' : 'Dados encontrados no sistema.')
-      : weekly ? 'Não há dados no sistema para gerar o resumo semanal.' : 'Não há dados suficientes no sistema para responder a essa pergunta.',
+    presentation: choosePresentation(result.presentation, question, selected.length),
+    text: direct ? (direct.label === 'Pessoas cadastradas na equipe'
+      ? `Há ${direct.value} ${direct.value === '1' ? 'pessoa cadastrada' : 'pessoas cadastradas'} na equipe.`
+      : `${direct.value} ${direct.value === '1' ? 'pessoa alocada' : 'pessoas alocadas'} em ${direct.source.subject} no período consultado.`)
+      : selected.length ? (weekly ? 'Resumo semanal dos registros consultados.' : selected.length === 1
+        ? `${selected[0].label} · ${selected[0].value}` : `Encontrei ${selected.length} informações para esta consulta.`)
+      : weekly ? 'Não há dados no sistema para gerar o resumo semanal.' : facts.length
+        ? 'Há registros relacionados, mas eles não sustentam uma resposta específica. Informe a obra, o período ou o indicador desejado.'
+        : 'Não há dados suficientes no sistema para responder a essa pergunta.',
     facts: selected, suggestions, explanation: explainFacts(selected),
     consulted: selected.length ? [] : [...topics].map((topic) => topicSources[topic]).filter(Boolean),
     guidance: needsProfessionalGuidance(question) || selected.some((fact) => needsProfessionalGuidance(fact.label)
       || fact.source.collections.includes('complianceItems')),
   };
+}
+
+export function directAiFact(facts: AiFact[], question: string): AiFact | undefined {
+  if (/\b(sem obra|conflit\w*|ferias|clt|pj|diarist\w*|pedreir\w*|engenheir\w*|eletricist\w*|carpinteir\w*|salari\w*|encarg\w*)\b/.test(normalize(question))) return undefined;
+  const count = /\b(quantas?|quantos?|total|numero|quantidade)\s+(de\s+)?(pessoas?|colaborador\w*|funcionario\w*|integrantes?|membros?|profissionais?)\b|\b(tamanho|quantidade|total|numero)\s+(da|de)\s+(nossa\s+)?equipe\b/;
+  if (!count.test(normalize(question))) return undefined;
+  return facts.find((fact) => fact.label === 'Pessoas cadastradas na equipe' || fact.label === 'Pessoas alocadas na obra');
+}
+
+function choosePresentation(requested: unknown, question: string, count: number): 'text' | 'list' | 'table' {
+  if (/\b(tabela|quadro)\b/.test(normalize(question))) return 'table';
+  if (/\b(lista|topicos)\b/.test(normalize(question))) return 'list';
+  if (requested === 'text' || requested === 'list' || requested === 'table') return requested;
+  return count > 2 ? 'table' : count > 1 ? 'list' : 'text';
 }

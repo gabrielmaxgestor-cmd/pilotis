@@ -33,13 +33,28 @@ test('IA usa a sessão real e mantém a conversa após recarregar', async ({ pag
     await page.getByRole('button', { name: 'Enviar', exact: true }).click();
     expect((await response).status()).toBe(200);
     await expect(page.getByText(/Não há dados/).first()).toBeVisible();
+    await db.collection('employees').doc(uid).set({ ownerUid: uid, name: 'Ana', role: 'Engenheira', employmentType: 'CLT',
+      baseSalary: 3000, startDate: '2026-01-01', paymentMethod: 'Pix', currentProjectId: '', currentProjectName: '',
+      asoExpiry: '', nr18Expiry: '', nr35Expiry: '', epiStatus: 'Em dia', onboardingStatus: 'Concluída',
+      vacationPeriod: '', vacationScheduled: '', occurrencesNote: '', createdBy: 'Responsável administrativo', updatedBy: 'Responsável administrativo' });
+    await input.fill('Quantas pessoas há na equipe? Mostre em tabela.');
+    const teamResponse = page.waitForResponse((row) => row.url().endsWith('/api/ai/chat') && row.request().method() === 'POST');
+    await page.getByRole('button', { name: 'Enviar', exact: true }).click();
+    expect((await teamResponse).status()).toBe(200);
+    await expect(page.getByText('Há 1 pessoa cadastrada na equipe.', { exact: true })).toBeVisible();
+    const table = page.getByRole('table', { name: 'Dados da consulta' });
+    await expect(table.getByRole('rowheader', { name: 'Pessoas cadastradas na equipe' })).toBeVisible();
+    await expect(table.getByRole('cell', { name: '1', exact: true })).toBeVisible();
     const messages = await db.collection('conversasIA').doc(uid).collection('mensagens').get();
-    expect(messages.size).toBe(1);
-    expect(messages.docs[0].data()).toMatchObject({ ownerUid: uid, question: 'Qual o saldo da dívida?', createdBy: 'Responsável administrativo' });
+    expect(messages.size).toBe(2);
+    const first = messages.docs.find((row) => row.data().question === 'Qual o saldo da dívida?');
+    expect(first.data()).toMatchObject({ ownerUid: uid, createdBy: 'Responsável administrativo' });
     await page.reload();
-    await expect(page.getByRole('combobox', { name: 'Conversas recentes' })).toContainText('Qual o saldo da dívida?');
-    await page.getByRole('combobox', { name: 'Conversas recentes' }).selectOption(messages.docs[0].data().conversationId);
+    await expect(page.getByRole('combobox', { name: 'Conversas recentes' })).toContainText('Quantas pessoas há na equipe?');
+    await page.getByRole('combobox', { name: 'Conversas recentes' }).selectOption(first.data().conversationId);
     await expect(page.getByText(/Não há dados/).first()).toBeVisible();
+    await expect(page.getByText('Há 1 pessoa cadastrada na equipe.', { exact: true })).toBeVisible();
+    await expect(page.getByRole('table', { name: 'Dados da consulta' })).toBeVisible();
   } finally {
     if (created) await auth.deleteUser(uid);
     await db.terminate();
