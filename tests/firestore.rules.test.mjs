@@ -69,7 +69,8 @@ test('somente a conta verificada consulta os próprios registros em páginas lim
     await assert.rejects(getDocsFromServer(query(source, where('ownerUid', '==', 'company'))), permission);
     await assert.rejects(getDocsFromServer(query(source, where('ownerUid', '==', 'company'), limit(202))), permission);
     await assert.rejects(getDocsFromServer(query(source, limit(201))), permission);
-    await assert.rejects(getDocFromServer(doc(company, 'conversasIA/company/mensagens/private')), permission);
+    assert.equal((await getDocFromServer(doc(company, 'conversasIA/company/mensagens/private'))).exists(), false);
+    await assert.rejects(getDocFromServer(doc(foreign, 'conversasIA/company/mensagens/private')), permission);
     await assert.rejects(getDocFromServer(doc(company, 'unknown/private')), permission);
   } finally {
     await Promise.all(databases.map((db) => terminate(db)));
@@ -799,6 +800,60 @@ test('a confirmação grava obra, PDF, parcelas e checklist no banco nomeado', {
     }
   } finally {
     await terminate(db);
+    await deleteApp(app);
+  }
+});
+
+test('IA REST usa a sessão, pagina dados da empresa e preserva histórico imutável', { skip: !process.env.FIRESTORE_EMULATOR_HOST }, async () => {
+  const { initializeApp, deleteApp } = await import('firebase-admin/app');
+  const { getFirestore } = await import('firebase-admin/firestore');
+  const app = initializeApp({ projectId: 'demo-pilotis' }, 'rest-ai-' + randomUUID());
+  const database = JSON.parse(await readFile(new URL('../firebase.json', import.meta.url), 'utf8')).firestore[0].database;
+  const db = getFirestore(app, database);
+  const uid = 'ai-rest-' + randomUUID();
+  const now = Math.floor(Date.now() / 1000);
+  const tokenFor = (owner, email = 'gabrielmaxgestor@gmail.com', verified = true) => [
+    { alg: 'none', typ: 'JWT' },
+    { aud: 'demo-pilotis', iss: 'https://securetoken.google.com/demo-pilotis', sub: owner, user_id: owner,
+      iat: now, exp: now + 3600, auth_time: now, email, email_verified: verified,
+      firebase: { sign_in_provider: 'password', identities: {} } },
+  ].map((part) => Buffer.from(JSON.stringify(part)).toString('base64url')).join('.') + '.';
+  const { createAiRestStore } = await withEmulatorDb({}, () => import('../src/server/aiRestStore.ts'));
+  const target = { projectId: 'demo-pilotis', databaseId: database };
+  try {
+    const batch = db.batch();
+    for (let index = 0; index < 201; index++) batch.set(db.collection('debts').doc(uid + '-' + String(index).padStart(3, '0')),
+      { ownerUid: uid, creditor: 'Banco', principalBalance: index + 0.5 });
+    batch.set(db.collection('debts').doc(uid + '-foreign'), { ownerUid: 'foreign', creditor: 'Outro banco', principalBalance: 999999 });
+    batch.set(db.collection('debts').doc(uid + '-shared'), { ownerUid: 'cXRaj2P6PGZZ3LrySShiidsZCtw1', creditor: uid, principalBalance: 5 });
+    await batch.commit();
+    const store = createAiRestStore(target, tokenFor(uid), uid);
+    const data = await store.read(uid, new Set(['debts']));
+    assert.equal(data.debts.length, 201);
+    assert.equal(data.debts[0].principalBalance, 0.5);
+    assert.ok(data.debts.every((debt) => debt.ownerUid === uid));
+    const id = randomUUID();
+    const turn = { ownerUid: uid, conversationId: id, mode: 'Analista', question: 'Qual o saldo da dívida?',
+      weekly: false, week: '2026-12-07', answer: { text: 'Saldo', facts: [], suggestions: [], guidance: false, consulted: [], explanation: '' },
+      createdBy: 'Responsável administrativo', updatedBy: 'Responsável administrativo',
+      createdAt: new Date().toISOString(), updatedAt: '' };
+    turn.updatedAt = turn.createdAt;
+    const [first, duplicate] = await Promise.all([store.save(uid, id, turn), store.save(uid, id, { ...turn, question: 'Duplicada' })]);
+    assert.equal(first.question, duplicate.question);
+    assert.equal((await store.history(uid)).length, 1);
+    assert.equal((await store.find(uid, id)).id, id);
+    await assert.rejects(store.read('foreign', new Set(['debts'])));
+    await assert.rejects(createAiRestStore(target, tokenFor('foreign'), uid).find(uid, id));
+    await assert.rejects(createAiRestStore(target, tokenFor(uid, 'intruso@example.invalid'), uid).read(uid, new Set(['debts'])));
+    await assert.rejects(createAiRestStore(target, tokenFor(uid, 'gabrielmaxgestor@gmail.com', false), uid).find(uid, id));
+    await assert.rejects(store.save(uid, randomUUID(), { ...turn, createdBy: 'Sistema', updatedBy: 'Sistema' }));
+    const partner = createAiRestStore(target, tokenFor('partner', 'pilotissolucoesconstrutivas@gmail.com'), 'cXRaj2P6PGZZ3LrySShiidsZCtw1');
+    assert.ok((await partner.read('cXRaj2P6PGZZ3LrySShiidsZCtw1', new Set(['debts']))).debts.some((debt) => debt.creditor === uid));
+    const historyUrl = 'http://' + process.env.FIRESTORE_EMULATOR_HOST + '/v1/projects/demo-pilotis/databases/' + database
+      + '/documents/conversasIA/' + uid + '/mensagens/' + id;
+    assert.equal((await fetch(historyUrl, { method: 'DELETE', headers: { Authorization: 'Bearer ' + tokenFor(uid) } })).status, 403);
+  } finally {
+    await db.terminate();
     await deleteApp(app);
   }
 });
