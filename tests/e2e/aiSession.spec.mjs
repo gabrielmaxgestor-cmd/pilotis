@@ -50,7 +50,7 @@ test('IA usa a sessão real e mantém a conversa após recarregar', async ({ pag
     const first = messages.docs.find((row) => row.data().question === 'Qual o saldo da dívida?');
     expect(first.data()).toMatchObject({ ownerUid: uid, createdBy: 'Responsável administrativo' });
     await page.reload();
-    await expect(page.getByRole('combobox', { name: 'Conversas recentes' })).toContainText('Qual o saldo da dívida?');
+    await expect(page.getByRole('combobox', { name: 'Conversas recentes' })).toContainText('Quantas pessoas há na equipe?');
     await page.getByRole('combobox', { name: 'Conversas recentes' }).selectOption(first.data().conversationId);
     await expect(page.getByText(/Não há dados/).first()).toBeVisible();
     await expect(page.getByText('Há 1 pessoa cadastrada na equipe.', { exact: true })).toBeVisible();
