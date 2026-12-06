@@ -4,7 +4,7 @@ import { classifyAiQuestionTopics, readAiFacts, renderAiAnswer, resolveAiPeriod 
 import { calcularDreObra, calcularPrevisaoCaixa } from '../pilotisAdapters';
 import { formatBRL, formatPercentBR } from '../formatters';
 import { simulateCommercialCash } from '../orcamentos';
-import type { FinancialTransaction, PilotisDataState, Project } from '../../types/pilotis';
+import type { Employee, FinancialTransaction, PilotisDataState, Project } from '../../types/pilotis';
 
 const today = '2026-11-25';
 const audit = { ownerUid: 'pilotis', createdBy: 'Sócio' as const, updatedBy: 'Sócio' as const };
@@ -91,4 +91,32 @@ test('simula só no modo Consultor e com valor de uma obra ou orçamento cadastr
 
 test('banco vazio não converte valores ausentes em zero no resumo semanal', () => {
   assert.deepEqual(readAiFacts(company(), '', today, classifyAiQuestionTopics('', true)), []);
+});
+
+test('conta pessoas cadastradas mesmo sem alocação e responde diretamente com a fonte', () => {
+  const employee = { ...audit, id: 'pessoa', name: 'Ana', role: 'Engenheira', employmentType: 'CLT', currentProjectId: '' } as Employee;
+  const data = company({ employees: [employee] });
+  for (const question of ['Quantas pessoas há na equipe?', 'Quantos colaboradores temos?', 'Qual o tamanho da equipe?']) {
+    const facts = readAiFacts(data, question, today, classifyAiQuestionTopics(question, false));
+    const answer = renderAiAnswer({ factIds: ['inventado'], answer: '999 pessoas' }, facts, 'Analista', question, false);
+    assert.equal(answer.text, 'Há 1 pessoa cadastrada na equipe.');
+    assert.equal(answer.facts[0].value, '1');
+    assert.deepEqual(answer.facts[0].source.records, ['pessoa']);
+    assert.equal(answer.presentation, 'text');
+    assert.doesNotMatch(answer.text, /999/);
+  }
+  const emptyQuestion = 'Quantas pessoas há na equipe?';
+  const emptyFacts = readAiFacts(company(), emptyQuestion, today, classifyAiQuestionTopics(emptyQuestion, false));
+  assert.equal(renderAiAnswer({}, emptyFacts, 'Analista', emptyQuestion, false).text, 'Há 0 pessoas cadastradas na equipe.');
+});
+
+test('respeita o formato solicitado e descarta formatos desconhecidos e valores inventados', () => {
+  const question = 'Qual a margem realizada da Residência Alto?';
+  const facts = readAiFacts(company({ projects: [project], transactions: [movement('recebida', {})] }), question, today,
+    classifyAiQuestionTopics(question, false));
+  const selection = { factIds: facts.slice(0, 3).map((fact) => fact.id), presentation: 'table', answer: '<script>999999</script>' };
+  assert.equal(renderAiAnswer(selection, facts, 'Analista', question, false).presentation, 'table');
+  assert.equal(renderAiAnswer(selection, facts, 'Analista', question + ' em lista', false).presentation, 'list');
+  assert.equal(renderAiAnswer({ ...selection, presentation: '<html>' }, facts, 'Analista', question + ' em tabela', false).presentation, 'table');
+  assert.doesNotMatch(JSON.stringify(renderAiAnswer(selection, facts, 'Analista', question, false)), /script|999999/);
 });

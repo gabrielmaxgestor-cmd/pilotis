@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { createApiApp, runScheduledAiSummary, getConfiguredGeminiModel, DEFAULT_GEMINI_MODEL, MAX_AI_BODY_BYTES, verifyAiSession } from '../../../server.ts';
 import type { AiTurn } from '../aiContext';
-import type { PilotisDataState } from '../../types/pilotis';
+import type { Employee, PilotisDataState } from '../../types/pilotis';
 import type { AiStore, StoredAiTurn } from '../../server/aiStore';
 
 function memoryStore(overrides: Partial<PilotisDataState> = {}) {
@@ -159,6 +159,19 @@ test('limita corpo e aplica rate limit por UID autenticado', async () => {
 test('modelo padrão é configurável no servidor', () => {
   assert.equal(getConfiguredGeminiModel(' '), DEFAULT_GEMINI_MODEL);
   assert.equal(getConfiguredGeminiModel('override'), 'override');
+});
+
+test('quantidade da equipe consulta cadastros reais e responde sem depender da seleção do Gemini', async () => {
+  const { store } = memoryStore({ employees: [{ id: 'emp', ownerUid: 'pilotis', name: 'Ana', role: 'Engenheira',
+    employmentType: 'CLT', currentProjectId: '' } as Employee] });
+  await withServer({ store, generateContent: async () => assert.fail('A contagem é calculada pelo servidor') }, async (call) => {
+    const response = await call('POST', 'pilotis', postBody({ question: 'Quantas pessoas há na equipe? Mostre em tabela.' }));
+    assert.equal(response.status, 200);
+    const { turn } = await response.json();
+    assert.equal(turn.answer.text, 'Há 1 pessoa cadastrada na equipe.');
+    assert.equal(turn.answer.presentation, 'table');
+    assert.deepEqual(turn.answer.facts[0].source.records, ['emp']);
+  });
 });
 
 test('resumo agendado exige a conta verificada e registra uma vez por semana com autoria do sistema', async () => {

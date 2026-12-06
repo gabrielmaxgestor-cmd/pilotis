@@ -29,7 +29,8 @@ service cloud.firestore {
         && incoming().weekly is bool && isValidStr(incoming().week, 10)
         && incoming().answer is map
         && incoming().answer.keys().hasAll(['text', 'facts', 'suggestions', 'guidance', 'consulted', 'explanation'])
-        && incoming().answer.keys().hasOnly(['text', 'facts', 'suggestions', 'guidance', 'consulted', 'explanation'])
+        && incoming().answer.keys().hasOnly(['text', 'facts', 'suggestions', 'guidance', 'consulted', 'explanation', 'presentation'])
+        && (!('presentation' in incoming().answer) || incoming().answer.presentation in ['text', 'list', 'table'])
         && isValidStr(incoming().answer.text, 20000)
         && incoming().answer.facts is list && incoming().answer.facts.size() <= 100
         && incoming().answer.suggestions is list && incoming().answer.suggestions.size() <= 3
