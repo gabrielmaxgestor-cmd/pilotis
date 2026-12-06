@@ -53,6 +53,8 @@ jobs:
       - run: npm test
       - run: node --test tests/integration.test.mjs
       - run: npm run build
+      - name: Conferir a inicialização da API compilada
+        run: node --experimental-strip-types scripts/checkServerBuild.mjs
       - name: Auditar dependências de produção
         if: ${{ !cancelled() }}
         run: |
