@@ -15,7 +15,7 @@ service cloud.firestore {
     // Session-authenticated REST access uses the same company boundary as the app.
     match /conversasIA/{uid}/mensagens/{id} {
       allow get: if isOwner(uid);
-      allow list: if isOwner(uid) && request.query.limit != null && request.query.limit <= 80;
+      allow list: if isBoundedList() && isOwner(uid) && request.query.limit <= 80;
       allow create: if isOwner(uid) && isValidId(id)
         && incoming().keys().hasOnly(['ownerUid', 'conversationId', 'mode', 'question', 'weekly', 'week',
           'answer', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy'])
