@@ -25,20 +25,23 @@ const panel = 'min-w-0 rounded-xl border border-[#E4E1DA] bg-white p-4 sm:p-5';
 const button = 'rounded-lg border border-[#E4E1DA] bg-white px-3 py-2 text-sm font-semibold text-[#1F3A5F] hover:bg-[#F0EEE9] focus-visible:ring-2 focus-visible:ring-[#1F3A5F] disabled:opacity-50';
 const primary = 'inline-flex items-center gap-2 rounded-lg bg-[#1F3A5F] px-4 py-2 text-sm font-semibold text-white focus-visible:ring-2 focus-visible:ring-[#1F3A5F] disabled:opacity-50';
 
-async function chatRequest(method: 'GET' | 'POST', signal?: AbortSignal, body?: object) {
+async function chatRequest(method: 'GET' | 'POST', signal?: AbortSignal, body?: object, refreshToken = false): Promise<{ turn?: AiTurn; turns?: AiTurn[]; error?: string; code?: string }> {
   const user = auth.currentUser;
   if (!user) throw new Error('Faça login novamente para consultar a IA Operacional.');
   const response = await fetch('/api/ai/chat', {
     method, signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(45_000)]) : AbortSignal.timeout(45_000), cache: 'no-store', headers: {
       ...(body ? { 'Content-Type': 'application/json' } : {}),
-      Authorization: 'Bearer ' + await user.getIdToken(),
+      Authorization: 'Bearer ' + await user.getIdToken(refreshToken),
     },
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
   if (!response.headers.get('content-type')?.includes('application/json')) {
     throw new Error('A API da IA não está disponível nesta publicação. Confira a função do servidor na Vercel.');
   }
-  const payload = await response.json().catch(() => ({})) as { turn?: AiTurn; turns?: AiTurn[]; error?: string };
+  const payload = await response.json().catch(() => ({})) as { turn?: AiTurn; turns?: AiTurn[]; error?: string; code?: string };
+  if (response.status === 401 && payload.code === 'token-expired' && !refreshToken) {
+    return chatRequest(method, signal, body, true);
+  }
   if (!response.ok) throw new Error(payload.error || 'Não foi possível acessar a IA Operacional.');
   return payload;
 }

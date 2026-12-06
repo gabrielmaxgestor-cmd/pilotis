@@ -225,8 +225,19 @@ export function createAiChatRouter(options: AiChatRouterOptions = {}): Router {
       res.locals.uid = companyOwner({ uid: decoded.uid, email: decoded.email });
       res.locals.actor = companyRole(decoded.email, getAuthorizedCompanyEmail(options.authorizedCompanyEmail));
       next();
-    } catch {
-      res.status(401).json({ error: 'Token Firebase inválido ou expirado.' });
+    } catch (error) {
+      const rawCode = (error as { code?: unknown } | null)?.code;
+      const code = typeof rawCode === 'string' && /^(auth|app)\/[a-z-]+$/.test(rawCode)
+        ? rawCode : error instanceof SyntaxError ? 'config/invalid-json' : 'config/firebase-verification';
+      const tokenFailure = ['auth/id-token-expired', 'auth/id-token-revoked', 'auth/invalid-id-token',
+        'auth/argument-error', 'auth/invalid-argument', 'auth/user-disabled', 'auth/user-not-found'].includes(code);
+      if (tokenFailure) {
+        res.status(401).json({ error: 'Sua sessão precisa ser renovada. Entre novamente.',
+          code: code === 'auth/id-token-expired' ? 'token-expired' : 'invalid-session' });
+        return;
+      }
+      console.error('Falha na verificação Firebase da IA.', { code });
+      res.status(503).json({ error: 'Não foi possível verificar o acesso à IA no servidor.' });
     }
   });
 

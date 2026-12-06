@@ -66,6 +66,23 @@ test('rejeita token e e-mail não verificados antes de ler qualquer dado', async
   assert.deepEqual(reads, []);
 });
 
+test('distingue sessão expirada de falha de credencial sem ler os dados nem expor o erro', async () => {
+  const { store, reads } = memoryStore();
+  for (const [code, status] of [['auth/id-token-expired', 401], ['auth/invalid-id-token', 401], ['app/invalid-credential', 503]]) {
+    await withServer({ store, verifyIdToken: async () => {
+      throw Object.assign(new Error('detalhe privado da credencial'), { code });
+    } }, async (call) => {
+      const response = await call('GET', 'pilotis');
+      assert.equal(response.status, status);
+      const result = await response.json();
+      assert.doesNotMatch(JSON.stringify(result), /detalhe privado/);
+      if (code === 'auth/id-token-expired') assert.equal(result.code, 'token-expired');
+      if (status === 503) assert.match(result.code, /^[a-f0-9-]{36}$/);
+    });
+  }
+  assert.deepEqual(reads, []);
+});
+
 test('banco vazio ignora contexto enviado pelo navegador, salva conversa e dispensa Gemini', async () => {
   const { store, reads } = memoryStore();
   await withServer({ store, generateContent: async () => { assert.fail('Gemini não deve ser chamado sem fatos'); } }, async (call) => {
