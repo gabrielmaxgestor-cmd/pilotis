@@ -9,6 +9,7 @@ import {
   signOut,
 } from 'firebase/auth';
 import { Button, Input, Note } from '../components/ui/PilotisUI';
+import { MaxtrixCredit } from '../components/ui/MaxtrixCredit';
 import { isAuthorizedCompanyEmail } from '../config/companyAuth';
 import type { AuthIssue, VerificationEmailResult } from '../hooks/useCurrentUser';
 import { auth } from '../lib/firebase';
@@ -162,26 +163,29 @@ export function LoginView({
 
   return (
     <div className="min-h-screen grid grid-cols-1 lg:grid-cols-2 bg-white">
-      <div className="bg-[#101828] text-white p-8 md:p-16 flex flex-col justify-center gap-6">
-        <div className="flex items-center gap-3.5">
-          <div className="w-14 h-14 rounded-xl bg-[#9A6212] text-white font-bold text-2xl grid place-items-center shrink-0">
-            P
+      <div className="bg-[#101828] text-white p-8 md:p-16 flex flex-col gap-10">
+        <div className="flex flex-1 flex-col justify-center gap-6">
+          <div className="flex items-center gap-3.5">
+            <div className="w-14 h-14 rounded-xl bg-[#9A6212] text-white font-bold text-2xl grid place-items-center shrink-0">
+              P
+            </div>
+            <div>
+              <strong className="block text-2xl font-bold tracking-tight">Pilotis</strong>
+              <span className="text-sm text-[#A8B0BF]">
+                Soluções Construtivas · Valença/RJ
+              </span>
+            </div>
           </div>
-          <div>
-            <strong className="block text-2xl font-bold tracking-tight">Pilotis</strong>
-            <span className="text-sm text-[#A8B0BF]">
-              Soluções Construtivas · Valença/RJ
-            </span>
-          </div>
+
+          <h1 className="text-3xl md:text-[40px] font-bold leading-[1.15] tracking-tight max-w-md">
+            Obras, caixa e equipe em um só lugar.
+          </h1>
+
+          <p className="text-base text-[#A8B0BF] max-w-md leading-relaxed">
+            Planeje cada etapa, acompanhe o fluxo de caixa e mantenha a empresa em conformidade, com dados reais e sempre atualizados.
+          </p>
         </div>
-
-        <h1 className="text-3xl md:text-[40px] font-bold leading-[1.15] tracking-tight max-w-md">
-          Obras, caixa e equipe em um só lugar.
-        </h1>
-
-        <p className="text-base text-[#A8B0BF] max-w-md leading-relaxed">
-          Planeje cada etapa, acompanhe o fluxo de caixa e mantenha a empresa em conformidade, com dados reais e sempre atualizados.
-        </p>
+        <MaxtrixCredit className="max-w-xl" />
       </div>
 
       <div className="flex items-center justify-center p-6 sm:p-8 md:p-16 bg-white">
