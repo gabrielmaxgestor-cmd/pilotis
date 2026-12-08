@@ -19,6 +19,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { CompanyPdfHeader } from '../components/ui/CompanyPdfHeader';
+import { MaxtrixCredit } from '../components/ui/MaxtrixCredit';
 import { DataList, type DataListColumn } from '../components/ui/DataList';
 import {
   AlertNote,
@@ -1772,6 +1773,8 @@ export function SettingsView({
           </section>
         </div>
       )}
+
+      {!guidedStep && <MaxtrixCredit />}
 
       {/* Modal: Trocar senha */}
       <Modal
