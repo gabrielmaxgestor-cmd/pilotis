@@ -3,7 +3,10 @@ service firebase.storage {
   match /b/{bucket}/o {
     function isCompany(uid) {
       return request.auth != null
-        && request.auth.token.email_verified == true
+        && (request.auth.token.email_verified == true
+          || (request.auth.uid == 'JW3UmeC6BPTeURYDsSxClvzXsXC3'
+            && request.auth.token.email.lower() == 'pilotissolucoesconstrutivas@gmail.com'
+            && request.time < timestamp.date(2026, 12, 18) + duration.value(3, 'h')))
         && request.auth.token.email is string
         && ((request.auth.token.email.lower() == 'gabrielmaxgestor@gmail.com' && request.auth.uid == uid)
           || (request.auth.token.email.lower() == 'pilotissolucoesconstrutivas@gmail.com' && uid == 'cXRaj2P6PGZZ3LrySShiidsZCtw1'));

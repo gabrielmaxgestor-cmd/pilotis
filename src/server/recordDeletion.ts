@@ -1,4 +1,4 @@
-import { companyOwner, companyRole } from '../config/companyIdentity.ts';
+import { hasTemporaryPartnerAccess, companyOwner, companyRole } from '../config/companyIdentity.ts';
 import express from 'express';
 import { FieldValue, type Firestore } from 'firebase-admin/firestore';
 import { ARCHIVABLE_COLLECTIONS, DELETE_CONFIRMATION, type ArchivableCollection } from '../domain/recordLifecycle.ts';
@@ -78,7 +78,7 @@ export function createRecordDeletionRouter(options: {
     res.setHeader('Cache-Control', 'private, no-store');
     const bearer = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization?.trim() ?? '')?.[1];
     const token = bearer ? await options.verifyToken(bearer).catch(() => null) : null;
-    if (!token?.uid || !idPattern.test(token.uid) || token.email_verified !== true ||
+    if (!token?.uid || !idPattern.test(token.uid) || (token.email_verified !== true && !hasTemporaryPartnerAccess(token)) ||
       !companyRole(token.email, options.authorizedEmail)) {
       res.status(401).json({ error: 'Conta autorizada obrigatória.' });
       return;

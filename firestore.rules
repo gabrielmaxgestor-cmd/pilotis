@@ -66,7 +66,10 @@ service cloud.firestore {
 
     function isSignedIn() {
       return request.auth != null
-        && request.auth.token.email_verified == true
+        && (request.auth.token.email_verified == true
+          || (request.auth.uid == 'JW3UmeC6BPTeURYDsSxClvzXsXC3'
+            && request.auth.token.email.lower() == 'pilotissolucoesconstrutivas@gmail.com'
+            && request.time < timestamp.date(2026, 12, 18) + duration.value(3, 'h')))
         && request.auth.token.email is string
         && request.auth.token.email.lower() in [companyEmail(), 'pilotissolucoesconstrutivas@gmail.com'];
     }

@@ -1,4 +1,4 @@
-import { companyOwner, companyRole } from '../config/companyIdentity.ts';
+import { hasTemporaryPartnerAccess, companyOwner, companyRole } from '../config/companyIdentity.ts';
 import { activePilotisData } from '../domain/recordLifecycle.ts';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import express, { type Request, type Response, type NextFunction } from 'express';
@@ -23,7 +23,7 @@ const hash = (key: string) => createHash('sha256').update(key).digest('hex');
 const documentId = /^[A-Za-z0-9_-]{1,128}$/;
 const deviceToken = /^[\w:-]{20,4096}$/;
 const owned = (user: Identity | null, email: string) => Boolean(user?.uid && documentId.test(user.uid) &&
-  user.email_verified === true && companyRole(user.email, email));
+  (user.email_verified === true || hasTemporaryPartnerAccess(user)) && companyRole(user.email, email));
 const bearer = (req: Request) => /^Bearer\s+(\S+)$/i.exec(req.get('Authorization') ?? '')?.[1] ?? '';
 const actorOf = (value: unknown): ActorRole | null => value === 'Sócio' || value === 'Responsável administrativo' ? value : null;
 

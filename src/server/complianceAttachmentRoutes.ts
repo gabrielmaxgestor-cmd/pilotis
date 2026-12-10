@@ -1,4 +1,4 @@
-import { companyOwner, companyRole } from '../config/companyIdentity.ts';
+import { hasTemporaryPartnerAccess, companyOwner, companyRole } from '../config/companyIdentity.ts';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { COMPLIANCE_ID, COMPLIANCE_MAX_BYTES, type ComplianceDraft } from '../domain/complianceAttachments.ts';
 import { ComplianceFileError, type ComplianceAttachmentStore } from './complianceAttachmentStore.ts';
@@ -60,7 +60,7 @@ export function createComplianceAttachmentRouter(options: Options) {
     res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
     const token = /^Bearer\s+(\S+)$/i.exec(req.get('Authorization')?.trim() ?? '')?.[1];
     const user = token ? await options.verifyToken(token).catch(() => null) : null;
-    if (!user?.uid || !COMPLIANCE_ID.test(user.uid) || user.email_verified !== true ||
+    if (!user?.uid || !COMPLIANCE_ID.test(user.uid) || (user.email_verified !== true && !hasTemporaryPartnerAccess(user)) ||
       !companyRole(user.email, options.authorizedEmail)) {
       res.status(401).json({ error: 'Conta da empresa obrigatória.' });
       return;

@@ -1,4 +1,4 @@
-import { companyOwner, companyRole } from './src/config/companyIdentity.ts';
+import { hasTemporaryPartnerAccess, companyOwner, companyRole } from './src/config/companyIdentity.ts';
 import { createPncpRouter } from './src/server/pncpRoutes.ts';
 import { monitoringRouter, reportIncident } from './src/server/monitoring.ts';
 import { getMessaging } from 'firebase-admin/messaging';
@@ -236,7 +236,7 @@ export function createAiChatRouter(options: AiChatRouterOptions = {}): Router {
     }
     try {
       const decoded = await verifyIdToken(token);
-      if (!decoded.uid || !/^[\w-]{1,128}$/.test(decoded.uid) || decoded.email_verified !== true
+      if (!decoded.uid || !/^[\w-]{1,128}$/.test(decoded.uid) || (decoded.email_verified !== true && !hasTemporaryPartnerAccess(decoded))
         || !companyRole(decoded.email, getAuthorizedCompanyEmail(options.authorizedCompanyEmail))) {
         res.status(401).json({ error: 'Usuário sem acesso à IA Operacional.' });
         return;
@@ -333,7 +333,7 @@ export function createApiApp(options: AiChatRouterOptions = {}): express.Express
     const token = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization ?? '')?.[1];
     try {
       const user = token && await (options.verifyIdToken ?? ((value) => getAuth(adminApp()).verifyIdToken(value)))(token);
-      if (!user || user.email_verified !== true || !companyRole(user.email, getAuthorizedCompanyEmail(options.authorizedCompanyEmail))) {
+      if (!user || (user.email_verified !== true && !hasTemporaryPartnerAccess(user)) || !companyRole(user.email, getAuthorizedCompanyEmail(options.authorizedCompanyEmail))) {
         res.sendStatus(401); return;
       }
       const code = reportIncident('forced');

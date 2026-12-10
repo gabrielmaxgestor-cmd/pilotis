@@ -1,4 +1,4 @@
-import { companyRole } from '../config/companyIdentity.ts';
+import { hasTemporaryPartnerAccess, companyRole } from '../config/companyIdentity.ts';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import {
   isPncpState, matchesPncpFilters, parsePncpFilters, pncpNoticeParts, PNCP_PAGE_LIMIT, validPncpValue,
@@ -91,7 +91,7 @@ export function createPncpRouter(options: Options) {
     res.set('Cache-Control', 'private, no-store');
     const token = /^Bearer\s+(\S+)$/i.exec(req.get('Authorization')?.trim() ?? '')?.[1];
     const user = token ? await options.verifyToken(token).catch(() => null) : null;
-    if (!user?.uid || user.email_verified !== true || !companyRole(user.email, options.authorizedEmail)) {
+    if (!user?.uid || (user.email_verified !== true && !hasTemporaryPartnerAccess(user)) || !companyRole(user.email, options.authorizedEmail)) {
       res.status(401).json({ error: 'Conta autorizada obrigatória.' });
       return;
     }

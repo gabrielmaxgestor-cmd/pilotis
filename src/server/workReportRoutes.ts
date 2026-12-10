@@ -1,4 +1,4 @@
-import { companyOwner, companyRole } from '../config/companyIdentity.ts';
+import { hasTemporaryPartnerAccess, companyOwner, companyRole } from '../config/companyIdentity.ts';
 import { randomBytes } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { isValidISODate } from '../domain/formatters.ts';
@@ -83,7 +83,7 @@ export function createWorkReportRouter(options: Options) {
   router.use('/projects/:projectId', (req, res, next) => void (async () => {
     const token = /^Bearer\s+(\S+)$/i.exec(req.get('Authorization')?.trim() ?? '')?.[1];
     const user = token ? await options.verifyToken(token).catch(() => null) : null;
-    if (!user?.uid || !reportIdPattern.test(user.uid) || user.email_verified !== true ||
+    if (!user?.uid || !reportIdPattern.test(user.uid) || (user.email_verified !== true && !hasTemporaryPartnerAccess(user)) ||
       !companyRole(user.email, options.authorizedEmail)) {
       res.status(401).json({ error: 'Conta autorizada obrigatória.' });
       return;

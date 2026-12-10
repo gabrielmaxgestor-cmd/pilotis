@@ -6,6 +6,7 @@ import {
   type User,
 } from 'firebase/auth';
 import { isAuthorizedCompanyEmail } from '../config/companyAuth';
+import { hasTemporaryPartnerAccess } from '../config/companyIdentity';
 import { auth } from '../lib/firebase';
 
 export type AuthIssue = 'unauthorized_email' | 'email_not_verified' | null;
@@ -43,7 +44,7 @@ export function useCurrentUser(): CurrentUserState {
         return;
       }
 
-      if (!firebaseUser.emailVerified) {
+      if (!firebaseUser.emailVerified && !hasTemporaryPartnerAccess(firebaseUser)) {
         setUser(firebaseUser);
         setAuthIssue('email_not_verified');
         setLoading(false);
@@ -73,7 +74,7 @@ export function useCurrentUser(): CurrentUserState {
     if (
       refreshed &&
       isAuthorizedCompanyEmail(refreshed.email) &&
-      refreshed.emailVerified
+      (refreshed.emailVerified || hasTemporaryPartnerAccess(refreshed))
     ) {
       // Firestore evaluates the verification claim in the ID token.
       await refreshed.getIdToken(true);
@@ -103,7 +104,7 @@ export function useCurrentUser(): CurrentUserState {
   }, [reloadUser]);
 
   const isAuthorized = Boolean(
-    user && isAuthorizedCompanyEmail(user.email) && user.emailVerified,
+    user && isAuthorizedCompanyEmail(user.email) && (user.emailVerified || hasTemporaryPartnerAccess(user)),
   );
 
   return {
