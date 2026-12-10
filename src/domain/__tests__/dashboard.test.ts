@@ -51,6 +51,22 @@ test('banco vazio não tem valores para KPIs, projeção ou carteira', () => {
   assert.deepEqual([empty.projection, empty.work, empty.alerts, empty.coverage], [[], [], [], []]);
 });
 
+test('lançamentos retroativos atualizam o caixa e a previsão sem repetir o saldo anterior', () => {
+  const historico = data({ transactions: [
+    transaction('receita anterior', { date: '2025-12-18', dueDate: '2025-12-18', amount: 1200 }),
+    transaction('pagamento anterior', { entryKind: 'expense', status: 'Pago', amount: 200, date: '2026-10-31', dueDate: '2026-10-31' }),
+    transaction('recebimento deste mês', { amount: 100 }),
+    transaction('conta em aberto', { entryKind: 'expense', status: 'A vencer', isForecast: true, amount: 150, date: '2026-09-10', dueDate: '2026-09-10' }),
+  ] });
+  const painel = calcularPainelDashboard(historico, today);
+  assert.equal(painel.metrics.saldoRealizadoCaixa, 1100);
+  assert.equal(painel.metrics.resultadoMes, 100);
+  const [atual, seguinte] = calcularPrevisaoCaixa(historico, 2, today).meses;
+  assert.equal(atual.saidasPrevistas, 150);
+  assert.equal(atual.saldoProjetado, 950);
+  assert.equal(seguinte.saldoProjetado, 950);
+});
+
 test('os KPIs reagem aos registros e a projeção preserva os saldos do Financeiro', () => {
   const base = data({
     transactions: [

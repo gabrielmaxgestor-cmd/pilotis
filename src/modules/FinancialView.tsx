@@ -1791,15 +1791,24 @@ export function FinancialView({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div className="flex flex-col gap-1.5">
-              <label htmlFor="tx-date" className="text-[13px] font-semibold text-[#14181F]">Data / Vencimento</label>
+              <label htmlFor="tx-date" className="text-[13px] font-semibold text-[#14181F]">
+                {txIsForecast && txKind !== 'loan' ? 'Data de vencimento' : 'Data da movimentação'}
+              </label>
               <input
                 id="tx-date"
                 type="date"
+                aria-describedby="tx-date-help"
+                max={txIsForecast && txKind !== 'loan' ? undefined : todayStr}
                 required
                 value={txDate}
                 onChange={(e) => setTxDate(e.target.value)}
                 className="rounded-lg border border-[#E4E1DA] px-3.5 py-2.5 text-sm"
               />
+              <p id="tx-date-help" className="text-xs text-[#424D5D]">
+                {txIsForecast && txKind !== 'loan'
+                  ? 'Use o vencimento original, mesmo que já tenha passado. A pendência entra na previsão de caixa.'
+                  : 'Use a data em que o dinheiro entrou ou saiu. Movimentações anteriores também compõem o saldo atual.'}
+              </p>
             </div>
 
             <div className="flex flex-col gap-1.5">
