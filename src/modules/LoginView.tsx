@@ -163,15 +163,13 @@ export function LoginView({
 
   return (
     <div className="min-h-screen grid grid-cols-1 lg:grid-cols-2 bg-white">
-      <div className="bg-[#101828] text-white p-8 md:p-16 flex flex-col gap-10">
+      <div className="bg-sidebar text-white p-8 md:p-16 flex flex-col gap-10">
         <div className="flex flex-1 flex-col justify-center gap-6">
           <div className="flex items-center gap-3.5">
-            <div className="w-14 h-14 rounded-xl bg-[#9A6212] text-white font-bold text-2xl grid place-items-center shrink-0">
-              P
-            </div>
+            <img src="/pilotis-branco.svg" alt="" width="56" height="55" className="shrink-0" />
             <div>
               <strong className="block text-2xl font-bold tracking-tight">Pilotis</strong>
-              <span className="text-sm text-[#A8B0BF]">
+              <span className="text-sm text-[#F4F3EF]">
                 Soluções Construtivas · Valença/RJ
               </span>
             </div>
@@ -181,7 +179,7 @@ export function LoginView({
             Obras, caixa e equipe em um só lugar.
           </h1>
 
-          <p className="text-base text-[#A8B0BF] max-w-md leading-relaxed">
+          <p className="text-base text-[#F4F3EF] max-w-md leading-relaxed">
             Planeje cada etapa, acompanhe o fluxo de caixa e mantenha a empresa em conformidade, com dados reais e sempre atualizados.
           </p>
         </div>
@@ -284,7 +282,7 @@ export function LoginView({
                 setResetSent(false);
                 setResetError(null);
               }}
-              className="text-sm font-semibold text-[#1F3A5F] hover:underline self-center cursor-pointer py-1"
+              className="text-sm font-semibold text-[#002D18] hover:underline self-center cursor-pointer py-1"
             >
               Voltar para o login
             </button>
@@ -375,7 +373,7 @@ export function LoginView({
                   type="checkbox"
                   checked={keepConnected}
                   onChange={(e) => setKeepConnected(e.target.checked)}
-                  className="w-4 h-4 rounded border-[#E4E1DA] accent-[#1F3A5F] cursor-pointer"
+                  className="w-4 h-4 rounded border-[#E4E1DA] accent-[#002D18] cursor-pointer"
                 />
                 <span>Manter conectado</span>
               </label>
@@ -388,7 +386,7 @@ export function LoginView({
                   setResetError(null);
                   setMode('forgot');
                 }}
-                className="text-sm font-semibold text-[#1F3A5F] hover:underline cursor-pointer"
+                className="text-sm font-semibold text-[#002D18] hover:underline cursor-pointer"
               >
                 Esqueci a senha
               </button>

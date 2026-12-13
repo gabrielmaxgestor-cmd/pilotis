@@ -5,7 +5,7 @@ import { formatDateBR } from '../domain/formatters';
 import { planningTodayISO } from '../domain/pilotisAdapters';
 import { reportMonth, REPORT_PHOTO_LIMIT, type ClientApproval, type ReportPhotoSelection, type WorkReportRecord } from '../domain/workReport';
 import { readDailyLogPhoto } from '../services/dailyLogPhotos';
-import { reportLogoJpeg, workReportRequest } from '../services/workReportService';
+import { workReportRequest } from '../services/workReportService';
 import type { DailyLog, PilotisDataState, Project } from '../types/pilotis';
 
 const field = 'min-w-0 w-full rounded-lg border border-[#E4E1DA] bg-white p-2.5 text-sm font-normal focus-visible:ring-2 focus-visible:ring-[#1F3A5F]';
@@ -58,8 +58,7 @@ function ReportCreator({ project, data, onClose, onCreated }: {
       if (!period || saving) return;
       setSaving(true); setError('');
       try {
-        const logoJpeg = await reportLogoJpeg(data.settings?.pdfShowLogo === false ? undefined : data.settings?.logoDataUrl);
-        const response = await workReportRequest(project.id, '', { actor, month, photos, photosAuthorized: authorized, logoJpeg });
+        const response = await workReportRequest(project.id, '', { actor, month, photos, photosAuthorized: authorized });
         onCreated(await response.json() as WorkReportRecord);
       } catch (error) { setError(errorText(error)); }
       finally { setSaving(false); }

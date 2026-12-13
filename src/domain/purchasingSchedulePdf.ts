@@ -1,5 +1,5 @@
 import { formatDateBR } from './formatters';
-import { createPdfDocument, pdfText } from './pdfDocument';
+import { createBrandedTextPdf } from './brandedPdf';
 import type { CustomerMaterialRow } from './customerMaterials';
 
 export function formatMaterialQuantity(quantity: number | null, unit: string) {
@@ -37,21 +37,5 @@ export function createPurchasingSchedulePdf(input: {
     return wrapped;
   });
 
-  const objects = [
-    '<< /Type /Catalog /Pages 2 0 R >>', '',
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>',
-  ];
-  const pageIds: string[] = [];
-  for (let start = 0; start < lines.length; start += 49) {
-    const page = objects.length + 1;
-    pageIds.push(page + ' 0 R');
-    const stream = 'BT /F1 11 Tf 14 TL 44 787 Td\n' +
-      lines.slice(start, start + 49).map((line) => '<' + pdfText(line, true) + '> Tj T*').join('\n') + '\nET\n';
-    objects.push(
-      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents ' + (page + 1) + ' 0 R >>',
-      '<< /Length ' + stream.length + ' >>\nstream\n' + stream + 'endstream',
-    );
-  }
-  objects[1] = '<< /Type /Pages /Kids [' + pageIds.join(' ') + '] /Count ' + pageIds.length + ' >>';
-  return createPdfDocument(objects);
+  return createBrandedTextPdf('Cronograma de compras do cliente', 'Anexo contratual', lines.slice(1));
 }

@@ -1,5 +1,5 @@
 export const GETTING_STARTED_STEPS = [
-  { id: 'company', title: 'Empresa e logo', why: 'Identifica sua empresa nos contratos, relatórios e documentos.' },
+  { id: 'company', title: 'Dados da empresa', why: 'Identifica sua empresa nos contratos, relatórios e documentos.' },
   { id: 'access', title: 'E-mail e senha', why: 'Confirme a conta de acesso e defina uma senha que sua empresa controla.' },
   { id: 'charges', title: 'Encargos', why: 'Permite calcular o custo completo da equipe e enviar a folha ao Financeiro.' },
   { id: 'goals', title: 'Margem e caixa mínimo', why: 'Define a referência de rentabilidade e os alertas de falta de caixa.' },

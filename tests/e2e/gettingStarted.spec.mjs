@@ -28,8 +28,7 @@ test('empresa nova configura dados reais, pula, retoma e chega ao Dashboard', as
     await expect(heading('Primeiros passos')).toBeVisible({ timeout: 90_000 });
     await page.locator('#set-name').fill(companyName);
     await page.locator('#set-email').fill('contato@empresa.example');
-    const logo = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a1ioAAAAASUVORK5CYII=', 'base64');
-    await page.locator('input[type=file]').setInputFiles({ name: 'logo.png', mimeType: 'image/png', buffer: logo });
+    await expect(page.getByText('Identidade visual dos PDFs')).toHaveCount(0);
     await button('Salvar alterações').click();
     await expect(heading('2. E-mail e senha')).toBeVisible({ timeout: 60_000 });
     await button('Trocar senha').click();
@@ -73,7 +72,6 @@ test('empresa nova configura dados reais, pula, retoma e chega ao Dashboard', as
     const saved = await settings();
     expect(saved).toMatchObject({ companyName, email: 'contato@empresa.example', targetMarginPct: 25, cashMinimum: 5000, taxParamsEffectiveDate: '', inssRate: 0,
       gettingStarted: { skipped: ['charges'], finished: true } });
-    expect(saved.logoDataUrl).toMatch(/^data:image\//);
     const movements = await db.collection('transactions').where('ownerUid', '==', uid).get();
     expect(movements.docs.map((row) => row.data())).toMatchObject([{ amount: 8000, source: 'planilha' }]);
     expect((await db.collection('employees').where('ownerUid', '==', uid).get()).size).toBe(1);

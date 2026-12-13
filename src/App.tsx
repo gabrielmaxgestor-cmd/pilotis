@@ -324,9 +324,6 @@ function AuthenticatedShell({
         mobileOpen={mobileMenuOpen}
         onMobileClose={closeMobileMenu}
         active={route}
-        companyName={data.settings?.companyName || 'Pilotis'}
-        logoDataUrl={data.settings?.logoDataUrl}
-        accentColor={data.settings?.accentColor}
         onSelect={(key) => navigateTo(key)}
         onLogout={() => void onLogout()}
       />

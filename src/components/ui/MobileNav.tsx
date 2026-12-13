@@ -14,17 +14,17 @@ export function MobileTopBar({
   onSearch?: () => void;
 }) {
   return (
-    <header className="md:hidden sticky top-0 z-30 bg-white border-b border-[#E4E1DA] px-4 h-[54px] flex items-center justify-between gap-3 no-print">
+    <header className="md:hidden sticky top-0 z-30 bg-sidebar text-white pilotis-dark-focus border-b border-[#164532] px-4 h-[64px] flex items-center justify-between gap-3 no-print">
       <div className="flex items-center gap-2.5 min-w-0">
         <button
           type="button"
           onClick={onGoHome}
           aria-label="Ir para o início"
-          className="w-[30px] h-[30px] rounded-[8px] bg-[#9A6212] text-white font-bold text-sm grid place-items-center shrink-0 cursor-pointer"
+          className="w-12 h-12 grid place-items-center shrink-0 cursor-pointer"
         >
-          P
+          <img src="/pilotis-branco.svg" alt="" width="48" height="47" />
         </button>
-        <span className="text-[17px] font-bold text-[#14181F] truncate">
+        <span className="text-[17px] font-bold text-white truncate">
           {title}
         </span>
       </div>

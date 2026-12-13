@@ -148,7 +148,7 @@ export function createWorkReportStore(db: Firestore, storage: ReadStoragePhoto, 
     },
 
     async generate(uid: string, actor: ActorRole, projectId: string, month: string,
-      selected: ReportPhotoSelection[], logoJpeg: string, authorized: boolean) {
+      selected: ReportPhotoSelection[], _logoJpeg: string, authorized: boolean) {
       const today = planningTodayISO(new Date(now()));
       const period = reportMonth(month, today);
       if (!period || selected.length > REPORT_PHOTO_LIMIT || (selected.length && !authorized)) {
@@ -171,12 +171,7 @@ export function createWorkReportStore(db: Firestore, storage: ReadStoragePhoto, 
       const report = buildWorkReport({ project, settings, stages: stages.filter((row) => row.ownerUid === uid),
         materials: materials.filter((row) => row.ownerUid === uid),
         progressHistory: progressHistory.filter((row) => row.ownerUid === uid), approvals: pending, month, today });
-      let logo: ReturnType<typeof prepareReportJpeg> | undefined;
-      if (settings?.logoDataUrl && settings.pdfShowLogo !== false) {
-        try { logo = prepareReportJpeg(Buffer.from(logoJpeg, 'base64')); }
-        catch { throw new WorkReportError(422, 'A logo da empresa está indisponível. Confira a imagem em Configurações.'); }
-      }
-      const pdf = createWorkReportPdf(report, photos, logo);
+      const pdf = createWorkReportPdf(report, photos);
       const chunkCount = Math.ceil(pdf.length / CHUNK_BYTES);
       if (chunkCount > MAX_CHUNKS) throw new WorkReportError(422, 'O PDF ficou grande demais. Selecione menos fotos.');
       const pdfRef = ref.collection('workReports').doc();

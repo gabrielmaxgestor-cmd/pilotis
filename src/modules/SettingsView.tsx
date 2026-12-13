@@ -13,12 +13,9 @@ import {
 import {
   Download,
   FileSpreadsheet,
-  ImagePlus,
   KeyRound,
-  Trash2,
   Upload,
 } from 'lucide-react';
-import { CompanyPdfHeader } from '../components/ui/CompanyPdfHeader';
 import { MaxtrixCredit } from '../components/ui/MaxtrixCredit';
 import { DataList, type DataListColumn } from '../components/ui/DataList';
 import {
@@ -42,7 +39,6 @@ import {
 } from '../services/pilotisService';
 import type {
   AuditLog,
-  CompanySettings,
   FinancialTransaction,
   PilotisDataState,
   TransactionKind,
@@ -60,10 +56,8 @@ import {
   exportBackupJson,
   exportBackupWorkbookXlsx,
   exportTransactionsCsv,
-  normalizeHexColor,
   parseCsvText,
   parseSpreadsheetFile,
-  rasterizeLogoToDataUrl,
   type ColumnMapping,
   type ImportPreviewRow,
   type ParsedSheetData,
@@ -78,13 +72,6 @@ const SETTINGS_TABS = [
   'Encargos e meta',
   'Importar dados',
   'Segurança e auditoria',
-];
-
-const ACCENT_PRESETS = [
-  { hex: '#9A6212', label: 'Bronze Pilotis' },
-  { hex: '#1F3A5F', label: 'Azul marinho' },
-  { hex: '#1D6849', label: 'Verde obra' },
-  { hex: '#8A5200', label: 'Âmbar escuro' },
 ];
 
 export function SettingsView({
@@ -149,13 +136,6 @@ export function SettingsView({
   const [city, setCity] = useState(data.settings?.city || (guidedStep ? '' : 'Valença · RJ'));
   const [email, setEmail] = useState(data.settings?.email || companyEmail || '');
   const [phone, setPhone] = useState(data.settings?.phone || '');
-  const [accentColor, setAccentColor] = useState(
-    normalizeHexColor(data.settings?.accentColor, '#9A6212')
-  );
-  const [logoDataUrl, setLogoDataUrl] = useState(data.settings?.logoDataUrl || '');
-  const [pdfShowLogo, setPdfShowLogo] = useState(data.settings?.pdfShowLogo ?? true);
-  const [popPdfHeader, setPopPdfHeader] = useState(data.settings?.popPdfHeader ?? '');
-  const [popPdfFooter, setPopPdfFooter] = useState(data.settings?.popPdfFooter ?? '');
   const companyActor = useActor();
 
   // Tax parameters & margin target form
@@ -188,11 +168,6 @@ export function SettingsView({
       setCity(data.settings.city || (guidedStep ? '' : 'Valença · RJ'));
       setEmail(data.settings.email || companyEmail || '');
       setPhone(data.settings.phone || '');
-      setAccentColor(normalizeHexColor(data.settings.accentColor, '#9A6212'));
-      setLogoDataUrl(data.settings.logoDataUrl || '');
-      setPdfShowLogo(data.settings.pdfShowLogo ?? true);
-      setPopPdfHeader(data.settings.popPdfHeader ?? '');
-      setPopPdfFooter(data.settings.popPdfFooter ?? '');
 
       setInssRate(data.settings.inssRate ? String(data.settings.inssRate) : '');
       setFgtsRate(data.settings.fgtsRate ? String(data.settings.fgtsRate) : '');
@@ -235,77 +210,11 @@ export function SettingsView({
   const [passwordBusy, setPasswordBusy] = useState(false);
   useEffect(() => { onGuidedBusy?.(saving || passwordBusy); return () => onGuidedBusy?.(false); }, [saving, passwordBusy, onGuidedBusy]);
 
-  const previewSettings: CompanySettings = useMemo(
-    () => ({
-      id: uid,
-      ownerUid: uid,
-      companyName: companyName || 'Pilotis Soluções Construtivas',
-      cnpj,
-      fiscalAddress,
-      city,
-      email,
-      phone,
-      accentColor,
-      logoDataUrl,
-      pdfShowLogo,
-      inssRate: Number(inssRate) || 0,
-      fgtsRate: Number(fgtsRate) || 0,
-      vacationRate: Number(vacationRate) || 0,
-      thirteenthRate: Number(thirteenthRate) || 0,
-      targetMarginPct: Number(targetMarginPct) || 0,
-      taxParamsEffectiveDate: taxEffectiveDate,
-      taxParamsSource: taxSource,
-      createdBy: companyActor,
-      updatedBy: companyActor,
-    }),
-    [
-      uid,
-      companyName,
-      cnpj,
-      fiscalAddress,
-      city,
-      email,
-      phone,
-      accentColor,
-      logoDataUrl,
-      pdfShowLogo,
-      inssRate,
-      fgtsRate,
-      vacationRate,
-      thirteenthRate,
-      targetMarginPct,
-      taxEffectiveDate,
-      taxSource,
-      companyActor,
-    ]
-  );
-
   const totalChargePct =
     (Number(inssRate) || 0) +
     (Number(fgtsRate) || 0) +
     (Number(vacationRate) || 0) +
     (Number(thirteenthRate) || 0);
-
-  async function handleLogoUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    try {
-      const processed = await rasterizeLogoToDataUrl(file);
-      setLogoDataUrl(processed);
-      setFeedback({
-        tone: 'info',
-        title: 'Logo carregada na pré-visualização',
-        text: 'Clique em “Salvar alterações” para gravar a logo e aplicá-la nos contratos, POPs e PDFs.',
-      });
-    } catch (err) {
-      setFeedback({
-        tone: 'bad',
-        title: 'Não foi possível carregar a logo',
-        text: err instanceof Error ? err.message : 'Formato de imagem inválido.',
-      });
-    }
-  }
 
   async function handleSaveCompany(e: React.FormEvent) {
     e.preventDefault();
@@ -326,16 +235,11 @@ export function SettingsView({
         city: clampStr(city, 80),
         email: clampStr(email, 120),
         phone: clampStr(phone, 40),
-        accentColor: normalizeHexColor(accentColor, '#9A6212'),
-        logoDataUrl: clampStr(logoDataUrl, 200000),
-        pdfShowLogo,
-        popPdfHeader: clampStr(popPdfHeader, 120),
-        popPdfFooter: clampStr(popPdfFooter, 120),
       });
       setFeedback({
         tone: 'ok',
         title: 'Dados da empresa salvos',
-        text: 'Nome, logo e cor de destaque atualizados para contratos, POPs e relatórios em PDF.',
+        text: 'Dados cadastrais atualizados.',
       });
       onGuidedSave?.();
     } catch (error) {
@@ -683,7 +587,7 @@ export function SettingsView({
 
       {/* 1. Dados da empresa e identidade visual */}
       {guidedStep === 'access' && <Card title="E-mail e senha do acesso">
-        <p className="text-sm mb-3">E-mail de acesso: <strong>{companyEmail || auth.currentUser?.email}</strong>. O e-mail de contato da empresa pode ser alterado no passo Empresa e logo.</p>
+        <p className="text-sm mb-3">E-mail de acesso: <strong>{companyEmail || auth.currentUser?.email}</strong>. O e-mail de contato da empresa pode ser alterado no passo Dados da empresa.</p>
         <Button type="button" variant="secondary" onClick={() => { setPasswordError(null); setPasswordModalOpen(true); }}>Trocar senha</Button>
         <Button type="button" className="ml-2" onClick={onGuidedSave}>Confirmar acesso e continuar</Button>
       </Card>}
@@ -707,7 +611,7 @@ export function SettingsView({
       {tab === 'Dados da empresa' && (
         <form
           onSubmit={handleSaveCompany}
-          className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start"
+          className="grid max-w-3xl gap-4"
         >
           <section className="lg:col-span-2 bg-white border border-[#E4E1DA] rounded-[12px] p-5 flex flex-col gap-4">
             <h2 className="text-base font-bold text-[#14181F]">
@@ -804,117 +708,6 @@ export function SettingsView({
             </div>
           </section>
 
-          <section className="bg-white border border-[#E4E1DA] rounded-[12px] p-5 flex flex-col gap-4">
-            <h2 className="text-base font-bold text-[#14181F]">
-              Identidade visual dos PDFs
-            </h2>
-            <p className="text-xs text-[#5B6472]">
-              Aplicada automaticamente nos contratos, POPs e relatórios de DRE em PDF.
-            </p>
-
-            {/* Live PDF Header Preview */}
-            <div className="border border-[#E4E1DA] rounded-[12px] p-4 bg-[#F6F5F2]">
-              <CompanyPdfHeader
-                settings={previewSettings}
-                subtitle="Prévia do cabeçalho em contratos e POPs"
-              />
-            </div>
-
-            {/* Logo Upload */}
-            <div className="flex flex-col gap-2">
-              <span className="text-[13px] font-semibold text-[#14181F]">
-                Logo da empresa
-              </span>
-              <div className="flex flex-wrap items-center gap-2">
-                <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-[8px] border border-[#E4E1DA] bg-white text-xs font-semibold text-[#14181F] hover:bg-[#F0EEE9] cursor-pointer">
-                  <ImagePlus className="w-4 h-4 text-[#1F3A5F]" />
-                  <span>{logoDataUrl ? 'Trocar logo' : 'Enviar imagem da logo'}</span>
-                  <input
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp,image/svg+xml"
-                    onChange={handleLogoUpload}
-                    className="sr-only"
-                  />
-                </label>
-                {logoDataUrl && (
-                  <button
-                    type="button"
-                    onClick={() => setLogoDataUrl('')}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[8px] border border-[#E4E1DA] text-xs font-semibold text-[#B42318] hover:bg-[#FDECEA] cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" /> Remover logo
-                  </button>
-                )}
-              </div>
-              <span className="text-xs text-[#5B6472]">
-                PNG, JPG ou WebP (redimensionada automaticamente para impressão nítida).
-              </span>
-            </div>
-
-            {/* Accent Color Picker */}
-            <div className="flex flex-col gap-2 pt-2 border-t border-[#E4E1DA]">
-              <div className="flex items-center justify-between gap-2">
-                <label htmlFor="set-accent" className="text-[13px] font-semibold text-[#14181F]">
-                  Cor de destaque
-                </label>
-                <span className="text-xs font-mono text-[#5B6472]">{accentColor}</span>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  id="set-accent"
-                  type="color"
-                  value={accentColor}
-                  onChange={(e) => setAccentColor(e.target.value.toUpperCase())}
-                  className="w-10 h-9 rounded-[8px] border border-[#E4E1DA] cursor-pointer bg-white p-0.5"
-                />
-                {ACCENT_PRESETS.map((preset) => {
-                  const selected = accentColor.toUpperCase() === preset.hex;
-                  return (
-                    <button
-                      key={preset.hex}
-                      type="button"
-                      onClick={() => setAccentColor(preset.hex)}
-                      title={preset.label}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[8px] border text-xs font-medium cursor-pointer ${
-                        selected
-                          ? 'border-[#1F3A5F] bg-[#E6EEFB] text-[#1F3A5F]'
-                          : 'border-[#E4E1DA] bg-white text-[#5B6472] hover:bg-[#F0EEE9]'
-                      }`}
-                    >
-                      <span
-                        className="w-3 h-3 rounded-full shrink-0"
-                        style={{ backgroundColor: preset.hex }}
-                        aria-hidden="true"
-                      />
-                      <span>{preset.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <label className="flex items-center gap-2 text-sm text-[#14181F] cursor-pointer pt-2 border-t border-[#E4E1DA]">
-              <input
-                type="checkbox"
-                checked={pdfShowLogo}
-                onChange={(e) => setPdfShowLogo(e.target.checked)}
-                className="w-4 h-4 rounded border-[#E4E1DA]"
-              />
-              Incluir logo ou emblema no cabeçalho de contratos, POPs e relatórios
-            </label>
-            {!guidedStep && <><label className="grid gap-1 text-sm font-semibold">
-              Cabeçalho do PDF dos POPs
-              <input className="rounded-lg border border-[#E4E1DA] px-3 py-2 text-sm font-normal focus-visible:ring-2 focus-visible:ring-[#1F3A5F]"
-                value={popPdfHeader} maxLength={120} onChange={(event) => setPopPdfHeader(event.target.value)}
-                placeholder="Procedimento Operacional Padrão" />
-            </label>
-            <label className="grid gap-1 text-sm font-semibold">
-              Rodapé do PDF dos POPs
-              <input className="rounded-lg border border-[#E4E1DA] px-3 py-2 text-sm font-normal focus-visible:ring-2 focus-visible:ring-[#1F3A5F]"
-                value={popPdfFooter} maxLength={120} onChange={(event) => setPopPdfFooter(event.target.value)} />
-            </label></>}
-          </section>
         </form>
       )}
 
@@ -1021,7 +814,7 @@ export function SettingsView({
       {tab === 'Encargos e meta' && (
         <form
           onSubmit={handleSaveParameters}
-          className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start"
+          className="grid max-w-3xl gap-4"
         >
           <section className="lg:col-span-2 bg-white border border-[#E4E1DA] rounded-[12px] p-5 flex flex-col gap-4">
             <div className="flex flex-wrap items-center justify-between gap-2">

@@ -9,20 +9,20 @@
 }
 
 :root {
-  --bg-app: #F6F5F2;
+  --bg-app: #F4F3EF;
   --bg-surface: #FFFFFF;
   --bg-subtle: #F0EEE9;
-  --bg-sidebar: #101828;
-  --bg-sidebar-active: #1D2A44;
+  --bg-sidebar: #002D18;
+  --bg-sidebar-active: #164532;
   --text-primary: #14181F;
   --text-secondary: #5B6472;
   --text-inverse: #FFFFFF;
-  --text-on-dark-muted: #A8B0BF;
+  --text-on-dark-muted: #F4F3EF;
   --border-default: #E4E1DA;
-  --brand-primary: #1F3A5F;
-  --brand-primary-hover: #182E4C;
-  --brand-accent: #9A6212;
-  --brand-accent-soft: #F6E7CC;
+  --brand-primary: #002D18;
+  --brand-primary-hover: #082819;
+  --brand-accent: #215638;
+  --brand-accent-soft: #9BC9AA;
   --status-success: #1D6849;
   --status-success-bg: #E3F4EC;
   --status-warning: #8A5200;
@@ -37,20 +37,20 @@
 }
 
 @theme {
-  --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-sans: "Montserrat", Arial, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 
-  --color-app: #F6F5F2;
+  --color-app: #F4F3EF;
   --color-surface: #FFFFFF;
   --color-subtle: #F0EEE9;
-  --color-sidebar: #101828;
-  --color-sidebar-active: #1D2A44;
+  --color-sidebar: #002D18;
+  --color-sidebar-active: #164532;
   --color-ink: #14181F;
   --color-ink-secondary: #5B6472;
   --color-line: #E4E1DA;
-  --color-primary: #1F3A5F;
-  --color-bronze: #9A6212;
-  --color-bronze-soft: #F6E7CC;
+  --color-primary: #002D18;
+  --color-bronze: #215638;
+  --color-bronze-soft: #9BC9AA;
   --color-success: #1D6849;
   --color-success-bg: #E3F4EC;
   --color-warning: #8A5200;
@@ -67,11 +67,11 @@
 
 @layer base {
   html {
-    font-family: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-family: "Montserrat", Arial, sans-serif;
   }
 
   body {
-    font-family: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-family: "Montserrat", Arial, sans-serif;
     background-color: var(--bg-app);
     color: var(--text-primary);
     font-size: 14px;
@@ -86,7 +86,7 @@
 
 /* Dark navigation and form controls need visible outlines on their own backgrounds. */
 .pilotis-dark-focus :focus-visible {
-  outline-color: #F6E7CC;
+  outline-color: #9BC9AA;
 }
 .pilotis-data-row:focus-within {
   outline: 2px solid var(--brand-primary);
@@ -142,4 +142,26 @@
     box-shadow: none !important;
     padding: 0 !important;
   }
+}
+
+@media print {
+  @page { size: A4; margin: 16mm; }
+  body:has(.print-sheet) :not(:has(.print-sheet), .print-sheet, .print-sheet *) {
+    display: none !important;
+  }
+  body :has(.print-sheet) {
+    position: static !important;
+    display: block !important;
+    overflow: visible !important;
+    height: auto !important;
+    max-height: none !important;
+    width: auto !important;
+    padding: 0 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+  }
+  .print-sheet { color: #080808; font-family: Montserrat, Arial, sans-serif; }
+  .print-sheet tr, .print-sheet img { break-inside: avoid; }
+  .print-sheet thead { display: table-header-group; }
+  .print-sheet h2, .print-sheet h3 { break-after: avoid; }
 }

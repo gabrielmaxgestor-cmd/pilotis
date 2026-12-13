@@ -36,20 +36,20 @@ test('não aceita critérios repetidos nem anexo que ultrapassa o total permitid
   }), /5 MB/);
 });
 
-test('o PDF contém identidade, cabeçalho e rodapé em todas as páginas, com imagem opcional', () => {
+test('o PDF contém identidade, cabeçalho e rodapé em todas as páginas, com a marca oficial', () => {
   const settings = {
     companyName: 'Identidade teste', accentColor: '#1255A0', popPdfHeader: 'Cabeçalho de teste',
-    popPdfFooter: 'Rodapé de teste', pdfShowLogo: true,
+    popPdfFooter: 'Rodapé de teste', pdfShowLogo: false,
   } as CompanySettings;
   const pdf = new TextDecoder().decode(createPopPdf(
     { ...pop, steps: Array.from({ length: 20 }, (_, index) => index + ' ' + 'Passo. '.repeat(40)) },
-    settings, '2026-11-25', { bytes: new Uint8Array([255, 216, 255, 217]), width: 1, height: 1 },
+    settings, '2026-11-25',
   ));
   assert.ok(pdf.startsWith('%PDF-1.4'));
   assert.match(pdf, /\/Subtype \/Image/);
-  assert.match(pdf, /0\.071 0\.333 0\.627 RG/);
-  assert.ok(pdf.includes(Buffer.from(settings.popPdfHeader!, 'latin1').toString('hex')));
-  assert.ok(pdf.includes(Buffer.from(settings.popPdfFooter!, 'latin1').toString('hex')));
+  assert.match(pdf, /0 0\.1765 0\.0941 RG/);
+  assert.ok(!pdf.includes(Buffer.from(settings.popPdfHeader!, 'latin1').toString('hex')));
+  assert.ok(!pdf.includes(Buffer.from(settings.popPdfFooter!, 'latin1').toString('hex')));
   assert.ok(pdf.includes(Buffer.from('v1.3 · Publicação 25/11/2026', 'latin1').toString('hex')));
   assert.equal((pdf.match(/\/Logo Do/g) ?? []).length, (pdf.match(/\/Type \/Page\b/g) ?? []).length);
   assert.ok((pdf.match(/\/Type \/Page\b/g) ?? []).length > 1);

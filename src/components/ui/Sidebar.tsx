@@ -37,29 +37,15 @@ export const NAV_ITEMS: Array<{
   { key: 'compliance', label: 'Conformidade', icon: ShieldCheck },
 ];
 
-function logoTextColor(background: string) {
-  const [red, green, blue] = background.slice(1).match(/.{2}/g)!.map((channel) => {
-    const value = Number.parseInt(channel, 16) / 255;
-    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-  });
-  return (0.2126 * red + 0.7152 * green + 0.0722 * blue) > 0.179 ? '#000000' : '#FFFFFF';
-}
-
 export function Sidebar({
   active,
   onSelect,
-  companyName,
-  logoDataUrl,
-  accentColor,
   onLogout,
   mobileOpen = false,
   onMobileClose,
 }: {
   active: AppRouteKey;
   onSelect: (key: AppRouteKey) => void;
-  companyName?: string;
-  logoDataUrl?: string;
-  accentColor?: string;
   onLogout: () => void;
   mobileOpen?: boolean;
   onMobileClose?: () => void;
@@ -107,9 +93,6 @@ export function Sidebar({
     { title: 'Gestão', keys: ['clients', 'financial', 'reports', 'team'] },
     { title: 'Operacional', keys: ['planning', 'pops', 'compliance'] },
   ];
-  const brandColor = accentColor && /^#[0-9a-fA-F]{6}$/.test(accentColor) ? accentColor : '#9A6212';
-  const hasLogo = Boolean(logoDataUrl && logoDataUrl.startsWith('data:image/'));
-
   return (
     <>
     {mobileOpen && <div className="fixed inset-0 z-40 bg-black/40 md:hidden no-print" aria-hidden="true" onClick={onMobileClose} />}
@@ -117,37 +100,20 @@ export function Sidebar({
       ref={menuRef}
       role={mobileOpen ? 'dialog' : undefined}
       aria-modal={mobileOpen || undefined}
-      className={`${mobileOpen ? 'flex' : 'hidden'} md:flex fixed md:sticky left-0 top-0 z-50 md:z-auto self-start h-dvh flex-col pilotis-dark-focus shrink-0 bg-[#101828] py-4 pb-[max(1rem,env(safe-area-inset-bottom))] no-print ${collapsed ? 'w-[68px] px-2' : 'w-[min(300px,85vw)] md:w-[248px] px-4'}`}
+      className={`${mobileOpen ? 'flex' : 'hidden'} md:flex fixed md:sticky left-0 top-0 z-50 md:z-auto self-start h-dvh flex-col pilotis-dark-focus shrink-0 bg-sidebar py-4 pb-[max(1rem,env(safe-area-inset-bottom))] no-print ${collapsed ? 'w-[76px] px-2' : 'w-[min(300px,85vw)] md:w-[248px] px-4'}`}
       aria-label="Navegação principal"
     >
       <div className="min-h-0 flex flex-1 flex-col">
         <button title="Ir para Hoje"
           type="button"
           onClick={() => { onSelect('today'); onMobileClose?.(); }}
-          className="flex items-center gap-3 px-2 mb-6 w-full text-left rounded-[8px] cursor-pointer"
+          className="flex items-center gap-3 px-0.5 mb-6 w-full text-left rounded-[8px] cursor-pointer"
         >
-          {hasLogo ? (
-            <img
-              src={logoDataUrl}
-              alt={companyName || 'Logo da empresa'}
-              className="w-9 h-9 rounded-[8px] object-contain bg-white p-0.5 shrink-0"
-            />
-          ) : (
-            <div
-              className="w-9 h-9 rounded-[8px] text-white font-bold text-lg grid place-items-center shrink-0"
-              style={{ backgroundColor: brandColor, color: logoTextColor(brandColor) }}
-            >
-              {(companyName?.trim().charAt(0) || 'P').toUpperCase()}
-            </div>
-          )}
-          <div className={collapsed ? 'sr-only' : 'min-w-0'}>
-            <strong className="block text-white text-base font-bold leading-tight truncate">
-              {companyName || 'Pilotis'}
-            </strong>
-            <span className="block text-[#A8B0BF] text-[11px] truncate">
-              Soluções Construtivas
-            </span>
-          </div>
+          <img src="/pilotis-branco.svg" alt="Pilotis" width="56" height="55" className="w-14 h-auto shrink-0" />
+          {!collapsed && <span className="text-[#F4F3EF]">
+            <strong className="block text-base leading-tight">Pilotis</strong>
+            <span className="block text-xs">Soluções Construtivas</span>
+          </span>}
         </button>
 
         <nav className="pilotis-sidebar-scroll min-h-0 min-w-0 overflow-x-hidden overflow-y-auto pb-8" aria-label="Módulos do sistema">
@@ -157,7 +123,7 @@ export function Sidebar({
                 aria-controls={`sidebar-group-${index}`}
                 onClick={() => setClosedGroups((previous) => previous.includes(group.title)
                   ? previous.filter((title) => title !== group.title) : [...previous, group.title])}
-                className="flex w-full items-center gap-1.5 rounded px-3 py-2 text-left text-xs font-semibold text-[#A8B0BF] hover:text-white cursor-pointer">
+                className="flex w-full items-center gap-1.5 rounded px-3 py-2 text-left text-xs font-semibold text-[#F4F3EF] hover:text-white cursor-pointer">
                 {group.title}
                 <ChevronDown aria-hidden="true" size={13} className={`shrink-0 transition-transform ${closedGroups.includes(group.title) ? '-rotate-90' : ''}`} />
               </button>
@@ -175,14 +141,13 @@ export function Sidebar({
                 onClick={() => { onSelect(item.key); onMobileClose?.(); }}
                 className={`relative flex min-w-0 w-full items-center gap-3 px-3 py-2.5 min-h-[42px] rounded-[8px] text-sm font-medium text-left transition-colors cursor-pointer ${
                   isActive
-                    ? 'bg-[#1D2A44] text-white font-semibold'
-                    : 'text-[#A8B0BF] hover:text-white hover:bg-[#1D2A44]/50'
+                    ? 'bg-sidebar-active text-white font-semibold'
+                    : 'text-[#F4F3EF] hover:text-white hover:bg-sidebar-active/50'
                 }`}
               >
                 {isActive && (
                   <span
-                    className="absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-5 rounded-r"
-                    style={{ backgroundColor: brandColor }}
+                    className="absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-5 bg-[#9BC9AA] rounded-r"
                     aria-hidden="true"
                   />
                 )}
@@ -195,7 +160,7 @@ export function Sidebar({
       </div>
 
       <div className="shrink-0 flex flex-col gap-1 pt-2">
-        <button type="button" aria-expanded={!collapsed} aria-label={collapsed ? 'Abrir navegação' : 'Fechar navegação'} title={collapsed ? 'Abrir navegação' : 'Fechar navegação'} onClick={mobileOpen ? onMobileClose : toggle} className="absolute right-0 bottom-[112px] flex h-11 w-9 items-center justify-center rounded-l-md bg-[#101828] text-[#A8B0BF] hover:text-white hover:bg-[#1D2A44] cursor-pointer">
+        <button type="button" aria-expanded={!collapsed} aria-label={collapsed ? 'Abrir navegação' : 'Fechar navegação'} title={collapsed ? 'Abrir navegação' : 'Fechar navegação'} onClick={mobileOpen ? onMobileClose : toggle} className="absolute right-0 bottom-[112px] flex h-11 w-9 items-center justify-center rounded-l-md bg-sidebar text-[#F4F3EF] hover:text-white hover:bg-sidebar-active cursor-pointer">
           {collapsed ? <ChevronRight size={17} aria-hidden="true" /> : <ChevronLeft size={17} aria-hidden="true" />}
         </button>
         <button
@@ -205,13 +170,13 @@ export function Sidebar({
           onClick={() => { onSelect('settings'); onMobileClose?.(); }}
           className={`relative flex items-center gap-3 px-3 py-2.5 min-h-[42px] rounded-[8px] text-sm font-medium text-left transition-colors cursor-pointer ${
             active === 'settings'
-              ? 'bg-[#1D2A44] text-white font-semibold'
-              : 'text-[#A8B0BF] hover:text-white hover:bg-[#1D2A44]/50'
+              ? 'bg-sidebar-active text-white font-semibold'
+              : 'text-[#F4F3EF] hover:text-white hover:bg-sidebar-active/50'
           }`}
         >
           {active === 'settings' && (
             <span
-              className="absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-5 bg-[#9A6212] rounded-r"
+              className="absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-5 bg-[#9BC9AA] rounded-r"
               aria-hidden="true"
             />
           )}
@@ -222,7 +187,7 @@ export function Sidebar({
         <button
           type="button"
           aria-label="Sair" title="Sair" onClick={onLogout}
-          className="flex items-center gap-3 px-3 py-2.5 min-h-[42px] rounded-[8px] text-sm font-medium text-[#A8B0BF] hover:text-white hover:bg-[#1D2A44]/50 text-left transition-colors cursor-pointer"
+          className="flex items-center gap-3 px-3 py-2.5 min-h-[42px] rounded-[8px] text-sm font-medium text-[#F4F3EF] hover:text-white hover:bg-sidebar-active/50 text-left transition-colors cursor-pointer"
         >
           <LogOut className="w-5 h-5 shrink-0" strokeWidth={1.85} />
           {!collapsed && <span>Sair</span>}

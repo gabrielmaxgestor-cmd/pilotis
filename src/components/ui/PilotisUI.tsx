@@ -32,10 +32,10 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 const BUTTON_VARIANT_STYLES: Record<ButtonVariant, string> = {
   primary:
-    'bg-[#1F3A5F] text-white border border-[#1F3A5F] hover:bg-[#182E4C] active:bg-[#14253D]',
+    'bg-[#002D18] text-white border border-[#002D18] hover:bg-[#123F2A] active:bg-[#082819]',
   secondary:
     'bg-white text-[#14181F] border border-[#E4E1DA] hover:bg-[#F0EEE9] active:bg-[#E4E1DA]',
-  text: 'bg-transparent text-[#1F3A5F] border border-transparent hover:bg-[#E6EEFB]/60 active:bg-[#E6EEFB]',
+  text: 'bg-transparent text-[#002D18] border border-transparent hover:bg-[#E6EEFB]/60 active:bg-[#E6EEFB]',
 };
 
 const BUTTON_SIZE_STYLES: Record<ButtonSize, string> = {
@@ -287,7 +287,7 @@ export function PageHeader({
           className="hidden lg:flex items-center gap-2 bg-white border border-[#E4E1DA] rounded-full py-1.5 px-3 text-[13px] font-medium text-[#14181F] whitespace-nowrap shrink-0"
           title={companyEmail || 'Acesso único da empresa'}
         >
-          <span className="w-7 h-7 rounded-full bg-[#1F3A5F] text-white grid place-items-center text-xs font-bold">
+          <span className="w-7 h-7 rounded-full bg-[#002D18] text-white grid place-items-center text-xs font-bold">
             P
           </span>
           <span>Pilotis · acesso da empresa</span>
@@ -336,7 +336,7 @@ export function Tabs({
             }}
             className={`pb-2.5 min-h-[40px] text-sm whitespace-nowrap shrink-0 border-b-[3px] -mb-px transition-colors cursor-pointer ${
               isActive
-                ? 'border-[#9A6212] text-[#1F3A5F] font-semibold'
+                ? 'border-[#002D18] text-[#002D18] font-semibold'
                 : 'border-transparent text-[#5B6472] font-medium hover:text-[#14181F]'
             }`}
           >
@@ -411,7 +411,7 @@ export function ScrollableChips({
             onClick={() => onChange(item)}
             className={`flex-none rounded-full px-3.5 py-2 min-h-[38px] text-[13px] font-semibold whitespace-nowrap border transition-colors cursor-pointer ${
               isActive
-                ? 'bg-[#1F3A5F] text-white border-[#1F3A5F]'
+                ? 'bg-[#002D18] text-white border-[#002D18]'
                 : 'bg-white text-[#5B6472] border-[#E4E1DA] hover:text-[#14181F] hover:bg-[#F0EEE9]'
             }`}
           >
@@ -613,7 +613,7 @@ export function Select({
 export type ProgressTone = 'primary' | 'bronze' | 'success' | 'warning' | 'danger';
 
 const PROGRESS_TONE_CLASSES: Record<ProgressTone, string> = {
-  primary: 'bg-[#1F3A5F]',
+  primary: 'bg-[#002D18]',
   bronze: 'bg-[#9A6212]',
   success: 'bg-[#1D6849]',
   warning: 'bg-[#8A5200]',

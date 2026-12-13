@@ -76,7 +76,7 @@ export function buildWorkReport(input: {
   return {
     title: reportText(project.name),
     company: reportText(settings?.companyName?.trim() || 'Pilotis'),
-    accent: /^#[\da-f]{6}$/i.test(settings?.accentColor ?? '') ? settings.accentColor : '#9A6212',
+    accent: '#002D18',
     period: month.slice(5) + '/' + month.slice(0, 4),
     snapshotDate: formatDateBR(today),
     progressDate: formatDateBR(currentMonth ? today : history[0]?.date),

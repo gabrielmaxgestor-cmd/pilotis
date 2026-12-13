@@ -1,3 +1,5 @@
+import { pdfGreen, placePdfLogo } from '../domain/brandedPdf.ts';
+import { pdfLogoObject } from '../domain/pilotisPdfLogo.ts';
 import { createPdfDocument, pdfText } from '../domain/pdfDocument.ts';
 import { formatDateBR } from '../domain/formatters.ts';
 import { reportText, type WorkReport } from '../domain/workReport.ts';
@@ -58,7 +60,7 @@ function wrap(value: string, size: number, maxWidth = BODY_WIDTH) {
   return [...lines, line];
 }
 
-export function createWorkReportPdf(report: WorkReport, photos: WorkReportPhoto[], logo?: Jpeg) {
+export function createWorkReportPdf(report: WorkReport, photos: WorkReportPhoto[]) {
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R /ViewerPreferences << /DisplayDocTitle true >> /Lang (pt-BR) >>', '',
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
@@ -68,7 +70,7 @@ export function createWorkReportPdf(report: WorkReport, photos: WorkReportPhoto[
   const pages: { ops: string[]; images: string[] }[] = [];
   let current: typeof pages[number];
   let y = 0;
-  const color = (report.accent.match(/\w{2}/g) ?? []).map((c) => (parseInt(c, 16) / 255).toFixed(4)).join(' ');
+  const color = pdfGreen;
 
   function imageObject(image: Jpeg) {
     const stream = image.bytes.toString('hex') + '>\n';
@@ -77,7 +79,7 @@ export function createWorkReportPdf(report: WorkReport, photos: WorkReportPhoto[
       ' /Filter [/ASCIIHexDecode /DCTDecode] /Length ' + stream.length + ' >>\nstream\n' + stream + 'endstream');
     return objects.length;
   }
-  const logoId = logo ? imageObject(logo) : 0;
+  const logoId = objects.push(pdfLogoObject);
   function text(value: string, x: number, vertical: number, size = 11, bold = false) {
     current.ops.push('BT 0.12 0.17 0.24 rg /' + (bold ? 'F2' : 'F1') + ' ' + size + ' Tf ' + x + ' ' +
       vertical + ' Td <' + pdfText(value, true) + '> Tj ET');
@@ -95,8 +97,9 @@ export function createWorkReportPdf(report: WorkReport, photos: WorkReportPhoto[
   function newPage(first = false) {
     current = { ops: [color + ' rg 0 829 595 13 re f'], images: [] };
     pages.push(current);
-    if (logo) placeImage(logo, logoId, LEFT, 802, 68, 40);
-    const brandX = logo ? LEFT + 84 : LEFT;
+    current.images.push('/Logo ' + logoId + ' 0 R');
+    current.ops.push(placePdfLogo(LEFT, 757));
+    const brandX = LEFT + 76;
     const brandLines = wrap(report.company, 11, PAGE_WIDTH - LEFT - brandX);
     brandLines.slice(0, 2).forEach((line, i) => text(line, brandX, 798 - i * 13, 11, true));
     text('Relatório de andamento da obra', brandX, 767, 15, true);

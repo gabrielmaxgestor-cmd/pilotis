@@ -1,4 +1,4 @@
-import { createPdfDocument, pdfText } from './pdfDocument';
+import { createBrandedTextPdf } from './brandedPdf';
 import { formatBRL, formatDateBR } from './formatters';
 import type { ParcelaGerada } from './orcamentos';
 
@@ -56,25 +56,5 @@ export function createContractPdf(input: ContractPdfInput): Uint8Array {
     'Assinaturas: ________________________________________________',
   ].flatMap(wrapLine);
 
-  const objects = [
-    '<< /Type /Catalog /Pages 2 0 R >>',
-    '',
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>',
-  ];
-  const pageIds: string[] = [];
-  for (let start = 0; start < lines.length; start += 49) {
-    const pageId = objects.length + 1;
-    pageIds.push(pageId + ' 0 R');
-    const content = 'BT /F1 11 Tf 14 TL 44 787 Td\n' +
-      lines.slice(start, start + 49).map((line) => '<' + pdfText(line) + '> Tj T*').join('\n') +
-      '\nET\n';
-    objects.push(
-      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents ' +
-        (pageId + 1) + ' 0 R >>',
-      '<< /Length ' + content.length + ' >>\nstream\n' + content + 'endstream',
-    );
-  }
-  objects[1] = '<< /Type /Pages /Kids [' + pageIds.join(' ') + '] /Count ' + pageIds.length + ' >>';
-
-  return createPdfDocument(objects);
+  return createBrandedTextPdf(lines[0], lines[1], lines.slice(3), true);
 }

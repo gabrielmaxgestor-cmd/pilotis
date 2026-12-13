@@ -1,6 +1,6 @@
 import type { HistoryTable } from '../domain/historyReportTables';
 import { historyCell } from '../domain/historyReportTables';
-import { createPdfDocument, pdfText } from '../domain/pdfDocument';
+import { createBrandedTextPdf } from '../domain/brandedPdf';
 import { accountingWorkbookSheets } from './accountingPackageFiles';
 
 function wrap(text: string) {
@@ -24,26 +24,7 @@ export function createHistoryReportPdf(title: string, company: string, date: str
       ]) : ['Sem dados', '']),
     ]),
   ];
-  const objects = [
-    '<< /Type /Catalog /Pages 2 0 R /Lang (pt-BR) >>', '',
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>',
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>',
-  ];
-  const pages: string[] = [];
-  const pageCount = Math.ceil(lines.length / 46);
-  const text = (line: string) => '<' + pdfText(line, true) + '> Tj T*';
-  for (let i = 0; i < pageCount; i++) {
-    const page = objects.length + 1;
-    pages.push(page + ' 0 R');
-    const header = [company.slice(0, 90), title, date + ' · ' + (i + 1) + '/' + pageCount];
-    const stream = '0.12 0.23 0.37 rg 0 826 595 16 re f\nBT /F2 12 Tf 16 TL 40 797 Td\n' +
-      header.map(text).join('\n') + '\nET\nBT /F1 9 Tf 14 TL 40 734 Td\n' +
-      lines.slice(i * 46, (i + 1) * 46).map(text).join('\n') + '\nET\n';
-    objects.push('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ' + (page + 1) + ' 0 R >>',
-      '<< /Length ' + stream.length + ' >>\nstream\n' + stream + 'endstream');
-  }
-  objects[1] = '<< /Type /Pages /Kids [' + pages.join(' ') + '] /Count ' + pages.length + ' >>';
-  return createPdfDocument(objects);
+  return createBrandedTextPdf(title, date, [...wrap(company), '', ...lines]);
 }
 
 export async function downloadHistoryWorkbook(filename: string, title: string, date: string, note: string, tables: HistoryTable[]) {
