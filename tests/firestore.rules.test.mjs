@@ -10,7 +10,7 @@ test('usa o mesmo e-mail para autorizar o frontend, o backend e o acesso aos dad
     '../src/config/companyIdentity.ts': /ADMIN_EMAIL = '([^']+)'/,
     '../server.ts': /process\.env\.VITE_COMPANY_EMAIL\s*\?\?\s*'([^']+)'/,
     '../firestore.rules': /function companyEmail\(\)\s*\{\s*return '([^']+)'/,
-    '../storage.rules': /token\.email\.lower\(\)\s*==\s*'([^']+)'/,
+    '../storage.rules': /token\.email\.lower\(\)\s*==\s*'([^']+)'\s*&&\s*request\.auth\.uid\s*==\s*uid/,
     '../Dockerfile': /^ARG VITE_COMPANY_EMAIL=(.+)$/m,
     '../.env.example': /^VITE_COMPANY_EMAIL="([^"]+)"$/m,
   };
