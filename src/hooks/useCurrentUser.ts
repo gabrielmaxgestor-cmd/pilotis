@@ -5,11 +5,11 @@ import {
   signOut,
   type User,
 } from 'firebase/auth';
-import { isAuthorizedCompanyEmail } from '../config/companyAuth';
+import { hasRegisteredLogin, isAuthorizedCompanyEmail } from '../config/companyAuth';
 import { hasTemporaryPartnerAccess } from '../config/companyIdentity';
 import { auth } from '../lib/firebase';
 
-export type AuthIssue = 'unauthorized_email' | 'email_not_verified' | null;
+export type AuthIssue = 'unauthorized_email' | 'email_not_verified' | 'pending_access' | null;
 export type VerificationEmailResult = 'sent' | 'already-verified';
 
 export interface CurrentUserState {
@@ -28,7 +28,8 @@ export function useCurrentUser(): CurrentUserState {
   const [authIssue, setAuthIssue] = useState<AuthIssue>(null);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
+    let active = true;
+    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       if (!firebaseUser) {
         setUser(null);
         setAuthIssue(null);
@@ -36,7 +37,9 @@ export function useCurrentUser(): CurrentUserState {
         return;
       }
 
-      if (!isAuthorizedCompanyEmail(firebaseUser.email)) {
+      const registered = await hasRegisteredLogin(firebaseUser).catch(() => false);
+      if (!active || firebaseUser !== auth.currentUser) return;
+      if (!registered) {
         setUser(firebaseUser);
         setAuthIssue('unauthorized_email');
         setLoading(false);
@@ -52,11 +55,11 @@ export function useCurrentUser(): CurrentUserState {
       }
 
       setUser(firebaseUser);
-      setAuthIssue(null);
+      setAuthIssue(isAuthorizedCompanyEmail(firebaseUser.email) ? null : 'pending_access');
       setLoading(false);
     });
 
-    return () => unsubscribe();
+    return () => { active = false; unsubscribe(); };
   }, []);
 
   const logout = useCallback(async () => {
@@ -67,20 +70,19 @@ export function useCurrentUser(): CurrentUserState {
 
   const reloadUser = useCallback(async (): Promise<boolean> => {
     const session = auth.currentUser;
-    if (!session || !isAuthorizedCompanyEmail(session.email)) return false;
+    if (!session || !(await hasRegisteredLogin(session))) return false;
     await session.reload();
     const refreshed = auth.currentUser;
     if (refreshed?.uid !== session.uid) return false;
     if (
       refreshed &&
-      isAuthorizedCompanyEmail(refreshed.email) &&
       (refreshed.emailVerified || hasTemporaryPartnerAccess(refreshed))
     ) {
       // Firestore evaluates the verification claim in the ID token.
       await refreshed.getIdToken(true);
-      if (auth.currentUser?.uid !== refreshed.uid) return false;
+      if (!(await hasRegisteredLogin(refreshed)) || auth.currentUser?.uid !== refreshed.uid) return false;
       setUser(refreshed);
-      setAuthIssue(null);
+      setAuthIssue(isAuthorizedCompanyEmail(refreshed.email) ? null : 'pending_access');
       return true;
     }
     if (refreshed && !refreshed.emailVerified) {
@@ -91,12 +93,12 @@ export function useCurrentUser(): CurrentUserState {
 
   const resendVerificationEmail = useCallback(async (): Promise<VerificationEmailResult> => {
     const before = auth.currentUser;
-    if (!before || !isAuthorizedCompanyEmail(before.email)) {
+    if (!before || !(await hasRegisteredLogin(before))) {
       throw new Error('Entre com a conta autorizada para solicitar a verificação.');
     }
     if (await reloadUser()) return 'already-verified';
     const current = auth.currentUser;
-    if (!current || current.uid !== before.uid || !isAuthorizedCompanyEmail(current.email)) {
+    if (!current || current.uid !== before.uid || !(await hasRegisteredLogin(current))) {
       throw new Error('A sessão mudou. Entre novamente para solicitar a verificação.');
     }
     await sendEmailVerification(current);

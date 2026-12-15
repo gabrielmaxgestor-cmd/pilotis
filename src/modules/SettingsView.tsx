@@ -1,6 +1,8 @@
 import { useActor } from '../hooks/useActor';
 import type { GettingStartedStep } from '../domain/gettingStarted';
 import { cashWarningPolicy, MAX_CASH_MINIMUM, MAX_CASH_WARNING_MONTHS, validCashMinimum, validCashWarningMonths } from '../domain/cashWarnings';
+import { isPilotisPartner } from '../config/companyIdentity';
+import { CompanyUsers } from './CompanyUsers';
 import { NoticeSettings } from './NoticeSettings';
 import { invoiceAlertDays, safeInvoiceUrl } from '../domain/receiptInvoices';
 import { whatsappTemplates, WHATSAPP_MODELS, WHATSAPP_MODEL_KEYS, WHATSAPP_TEMPLATE_LIMIT } from '../domain/whatsapp';
@@ -74,6 +76,8 @@ const SETTINGS_TABS = [
   'Segurança e auditoria',
 ];
 
+const PARTNER_TABS = [SETTINGS_TABS[0], 'Usuários', ...SETTINGS_TABS.slice(1)];
+
 export function SettingsView({
   uid,
   data,
@@ -93,8 +97,10 @@ export function SettingsView({
   onGuidedBusy?: (busy: boolean) => void;
   onOpenGettingStarted?: () => void;
 }) {
+  const canRegister = !guidedStep && isPilotisPartner(auth.currentUser);
+  const tabs = canRegister ? PARTNER_TABS : SETTINGS_TABS;
   const [tab, setTab] = useState(
-    initialTab && (guidedStep || SETTINGS_TABS.includes(initialTab)) ? initialTab : 'Dados da empresa'
+    initialTab && (guidedStep || tabs.includes(initialTab)) ? initialTab : 'Dados da empresa'
   );
   const [saving, setSaving] = useState(false);
   const { minimum, monthsAhead } = cashWarningPolicy(data.settings);
@@ -122,10 +128,10 @@ export function SettingsView({
   } | null>(null);
 
   useEffect(() => {
-    if (initialTab && SETTINGS_TABS.includes(initialTab)) {
+    if (initialTab && tabs.includes(initialTab)) {
       setTab(initialTab);
     }
-  }, [initialTab]);
+  }, [initialTab, tabs]);
 
   // Company identity & branding form
   const [companyName, setCompanyName] = useState(
@@ -462,7 +468,7 @@ export function SettingsView({
       await logSecurityAudit(
         uid,
         passwordActor,
-        'Senha de acesso único da empresa alterada',
+        'Senha da conta alterada',
         'Credencial anterior',
         'Nova senha definida'
       );
@@ -473,7 +479,7 @@ export function SettingsView({
       setFeedback({
         tone: 'ok',
         title: 'Senha alterada com sucesso',
-        text: 'A nova senha já está ativa para o acesso único da empresa e a alteração foi registrada na auditoria.',
+        text: 'A nova senha já está ativa na sua conta e a alteração foi registrada na auditoria.',
       });
     } catch (err) {
       const code = (err as { code?: string })?.code || '';
@@ -574,16 +580,18 @@ export function SettingsView({
 
       {/* Desktop Tabs + Mobile ScrollableChips */}
       {!guidedStep && <><div className="hidden md:block">
-        <Tabs items={SETTINGS_TABS} active={tab} onChange={setTab} />
+        <Tabs items={tabs} active={tab} onChange={setTab} />
       </div>
       <div className="sticky top-[54px] z-20 bg-[#F6F5F2] py-2 md:hidden">
         <ScrollableChips
-          items={SETTINGS_TABS}
+          items={tabs}
           active={tab}
           onChange={setTab}
           ariaLabel="Seções de configurações"
         />
       </div></>}
+
+      {canRegister && tab === 'Usuários' && <CompanyUsers uid={uid} />}
 
       {/* 1. Dados da empresa e identidade visual */}
       {guidedStep === 'access' && <Card title="E-mail e senha do acesso">
@@ -1573,7 +1581,7 @@ export function SettingsView({
       <Modal
         open={passwordModalOpen}
         onClose={() => setPasswordModalOpen(false)}
-        title="Trocar senha do acesso único"
+        title="Trocar senha da minha conta"
         subtitle="Exige confirmação da senha atual e registra o evento na auditoria."
       >
         <form onSubmit={handleChangePassword} className="flex flex-col gap-4">

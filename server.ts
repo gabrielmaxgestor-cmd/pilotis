@@ -1,3 +1,4 @@
+import { createCompanyUsersRouter } from './src/server/companyUsers.ts';
 import { hasTemporaryPartnerAccess, companyOwner, companyRole } from './src/config/companyIdentity.ts';
 import { createPncpRouter } from './src/server/pncpRoutes.ts';
 import { monitoringRouter, reportIncident } from './src/server/monitoring.ts';
@@ -355,6 +356,7 @@ export function createApiApp(options: AiChatRouterOptions = {}): express.Express
     });
     next();
   });
+  app.use('/api/company-users', createCompanyUsersRouter(() => getAuth(adminApp())));
   app.use('/api/ai/chat', createAiChatRouter(options));
   app.use('/api/pncp', createPncpRouter({
     authorizedEmail: getAuthorizedCompanyEmail(options.authorizedCompanyEmail),

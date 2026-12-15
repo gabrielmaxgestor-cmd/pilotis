@@ -6,11 +6,9 @@ import {
   sendPasswordResetEmail,
   setPersistence,
   signInWithEmailAndPassword,
-  signOut,
 } from 'firebase/auth';
 import { Button, Input, Note } from '../components/ui/PilotisUI';
 import { MaxtrixCredit } from '../components/ui/MaxtrixCredit';
-import { isAuthorizedCompanyEmail } from '../config/companyAuth';
 import type { AuthIssue, VerificationEmailResult } from '../hooks/useCurrentUser';
 import { auth } from '../lib/firebase';
 
@@ -71,18 +69,7 @@ export function LoginView({
         keepConnected ? browserLocalPersistence : browserSessionPersistence,
       );
 
-      const credential = await signInWithEmailAndPassword(
-        auth,
-        normalizedEmail,
-        password,
-      );
-
-      if (!isAuthorizedCompanyEmail(credential.user.email)) {
-        await signOut(auth);
-        setFieldError(true);
-        setLoginError('Confira os dados e tente de novo ou use “Esqueci a senha”.');
-        return;
-      }
+      await signInWithEmailAndPassword(auth, normalizedEmail, password);
     } catch {
       setFieldError(true);
       setLoginError('Confira os dados e tente de novo ou use “Esqueci a senha”.');
@@ -103,9 +90,7 @@ export function LoginView({
     setResetError(null);
 
     try {
-      if (isAuthorizedCompanyEmail(targetEmail)) {
-        await sendPasswordResetEmail(auth, targetEmail);
-      }
+      await sendPasswordResetEmail(auth, targetEmail);
       setResetSent(true);
     } catch {
       // Exibe confirmação neutra sem vazar existência de conta, exceto falha de rede óbvia
@@ -187,14 +172,22 @@ export function LoginView({
       </div>
 
       <div className="flex items-center justify-center p-6 sm:p-8 md:p-16 bg-white">
-        {authIssue === 'email_not_verified' ? (
+        {authIssue === 'pending_access' ? (
+          <div className="w-full max-w-[400px] flex flex-col gap-5">
+            <h2 className="text-2xl font-bold text-[#14181F]">Conta confirmada</h2>
+            <p className="text-sm text-[#5B6472] break-words">
+              Você entrou com <strong>{currentUserEmail}</strong>. O acesso aos dados da Pilotis aguarda a definição de permissões.
+            </p>
+            <Button variant="secondary" fullWidth onClick={() => onLogout?.()}>Sair da conta</Button>
+          </div>
+        ) : authIssue === 'email_not_verified' ? (
           <div className="w-full max-w-[400px] flex flex-col gap-5">
             <div>
               <h2 className="text-2xl md:text-[28px] font-bold text-[#14181F]">
-                Confirmar e-mail da empresa
+                Confirmar e-mail de acesso
               </h2>
               <p className="text-sm text-[#5B6472] mt-1">
-                Por segurança, o banco de dados exige que o e-mail único da empresa esteja verificado.
+                Solicite o link de verificação, abra a mensagem e confirme seu e-mail. Depois volte aqui para entrar.
               </p>
             </div>
 
@@ -223,7 +216,7 @@ export function LoginView({
                 disabled={loading}
                 onClick={handleResendVerification}
               >
-                Reenviar e-mail de verificação
+                {verifyFeedback?.tone === 'info' ? 'Reenviar e-mail de verificação' : 'Enviar e-mail de verificação'}
               </Button>
               <Button
                 variant="text"
@@ -246,7 +239,7 @@ export function LoginView({
                 Recuperar senha
               </h2>
               <p className="text-sm text-[#5B6472] mt-1">
-                Enviaremos um link de redefinição para o e-mail da empresa.
+                Enviaremos um link de redefinição para o seu e-mail de acesso.
               </p>
             </div>
 
@@ -258,7 +251,7 @@ export function LoginView({
 
             <Input
               id="reset-company-email"
-              label="E-mail da empresa"
+              label="E-mail de acesso"
               type="email"
               autoComplete="email"
               placeholder="pilotis@empresa.com.br"
@@ -298,7 +291,7 @@ export function LoginView({
                 Entrar no sistema
               </h2>
               <p className="text-sm text-[#5B6472] mt-1">
-                Acesso único da empresa Pilotis
+                Use o e-mail e a senha da sua conta Pilotis.
               </p>
             </div>
 

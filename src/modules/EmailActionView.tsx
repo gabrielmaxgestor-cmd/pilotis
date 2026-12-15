@@ -61,7 +61,10 @@ export function EmailActionView({ action, onCheckSession }: { action: EmailActio
     try {
       await submitEmailAction(action, {
         inspect: (code) => checkActionCode(auth, code),
-        isAllowedEmail: isAuthorizedCompanyEmail,
+        // O Firebase já conferiu o código e o endereço de destino. A sessão
+        // exige autorização própria, inclusive após confirmar ou redefinir a senha.
+        isAllowedEmail: (email) => action.mode === 'verifyEmail' || action.mode === 'resetPassword'
+          ? Boolean(email) : isAuthorizedCompanyEmail(email),
         apply: (code) => applyActionCode(auth, code),
         reset: (code, newPassword) => confirmPasswordReset(auth, code, newPassword),
       }, password);
