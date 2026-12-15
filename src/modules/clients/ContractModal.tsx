@@ -41,7 +41,9 @@ const SIGN_STATUS_OPTIONS: ContractSignStatus[] = [
   'Assinado pelas partes',
 ];
 
+import { ContractDocuments } from './ContractDocuments';
 export function ContractModal({
+  installments = [],
   open,
   onClose,
   quote,
@@ -57,6 +59,7 @@ export function ContractModal({
   onNavigateToPlanning,
   onNavigateToReceivables,
 }: {
+  installments?: import('../../types/pilotis').Installment[];
   open: boolean;
   onClose: () => void;
   quote: Quote | null;
@@ -518,9 +521,7 @@ export function ContractModal({
                     Baixar PDF da confirmação
                   </Button>
                 )}
-                <Button variant={linkedProject?.contractPdf ? 'secondary' : 'primary'} fullWidth onClick={() => window.print()}>
-                    Imprimir / Salvar PDF
-                  </Button>
+                <ContractDocuments key={quote.id} quote={quote} project={linkedProject} settings={settings} installments={installments} addenda={parsedAddenda} />
 
                   {linkedProject && purchaseRows.length > 0 && <PurchasingScheduleButton rows={purchaseRows}
                     projectId={linkedProject.id} projectName={linkedProject.name} companyName={settings?.companyName} contractCode={quote.code} />}

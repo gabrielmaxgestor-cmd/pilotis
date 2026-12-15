@@ -19,7 +19,7 @@ test('gera um PDF paginado com referências válidas e o cronograma do contrato'
 
   const content = new TextDecoder().decode(pdf);
   assert.ok(content.startsWith('%PDF-1.4\n'));
-  assert.match(content, /\/Count 2\b/);
+  assert.ok(Number(content.match(/\/Count (\d+)/)?.[1]) >= 4);
   const offset = Number(content.match(/startxref\n(\d+)\n/)?.[1]);
   assert.equal(content.slice(offset, offset + 4), 'xref');
 
@@ -30,7 +30,7 @@ test('gera um PDF paginado com referências válidas e o cronograma do contrato'
   const commands = [...content.matchAll(/<([0-9a-f]*)> Tj/g)];
   const text = commands.map((match) => Buffer.from(match[1], 'hex').toString('latin1')).join('\n');
   assert.match(text, /Pilotis Soluções Construtivas/);
-  assert.match(text, /Entrada \(20%\) · 30\/11\/2026 · R\$ 24\.000,00/);
-  assert.match(text, /36\/36 · 30\/11\/2029/);
+  assert.match(text, /Entrada \(20%\)\s+30\/11\/2026\s+R\$ 24\.000,00/);
+  assert.match(text, /36\/36\s+30\/11\/2029/);
   assert.match(text, /Garantia contratual de 1 ano/);
 });

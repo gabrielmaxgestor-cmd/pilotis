@@ -822,6 +822,7 @@ export async function confirmQuoteAndGenerateProject(
       const settingsSnap = await tx.get(doc(db, 'companySettings', uid));
       const contractPdf = Bytes.fromUint8Array(createContractPdf({
         code: quoteData.code,
+        companyDetails: [settingsSnap.data()?.cnpj,settingsSnap.data()?.fiscalAddress,settingsSnap.data()?.city].filter(Boolean).join(' · '),
         companyName: settingsSnap.data()?.companyName || 'Pilotis Soluções Construtivas',
         clientName: resolvedClientName,
         projectName: quoteData.title,

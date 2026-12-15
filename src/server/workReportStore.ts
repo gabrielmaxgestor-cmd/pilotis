@@ -148,7 +148,7 @@ export function createWorkReportStore(db: Firestore, storage: ReadStoragePhoto, 
     },
 
     async generate(uid: string, actor: ActorRole, projectId: string, month: string,
-      selected: ReportPhotoSelection[], _logoJpeg: string, authorized: boolean) {
+      selected: ReportPhotoSelection[], _logoJpeg: string, authorized: boolean, diaryIds:string[] = []) {
       const today = planningTodayISO(new Date(now()));
       const period = reportMonth(month, today);
       if (!period || selected.length > REPORT_PHOTO_LIMIT || (selected.length && !authorized)) {
@@ -156,11 +156,11 @@ export function createWorkReportStore(db: Firestore, storage: ReadStoragePhoto, 
       }
       const { ref, project } = await projectFor(uid, projectId);
       const scoped = (name: string) => db.collection(name).where('projectId', '==', projectId);
-      const logIds = [...new Set(selected.map((photo) => photo.logId))];
+      const logIds = [...new Set([...diaryIds,...selected.map((photo) => photo.logId)])];
       const [settingsSnap, stages, materials, progressHistory, pending, logSnaps] = await Promise.all([
         db.collection('companySettings').doc(uid).get(),
         readPages<ProjectStage>(scoped('stages')), readPages<CustomerMaterial>(scoped('customerMaterials')),
-        period.next > today ? Promise.resolve([]) : readPages<ScheduleProgress>(scoped('scheduleProgress')),
+        readPages<ScheduleProgress>(scoped('scheduleProgress')),
         approvals(ref.collection('clientApprovals')),
         logIds.length ? db.getAll(...logIds.map((id) => db.collection('dailyLogs').doc(id))) : Promise.resolve([]),
       ]);
@@ -168,7 +168,13 @@ export function createWorkReportStore(db: Firestore, storage: ReadStoragePhoto, 
       const settings = settingsSnap.data() as CompanySettings | undefined;
       const photos = await Promise.all(selected.map((photo) => actualPhoto(db, storage, uid, projectId,
         photo, byLog, period.first, period.cutoff)));
-      const report = buildWorkReport({ project, settings, stages: stages.filter((row) => row.ownerUid === uid),
+      const diary=[...new Set(diaryIds)].map(key=>{
+        const d=byLog.get(key);
+        if(!d || d.ownerUid!==uid || d.projectId!==projectId || !isValidISODate(d.date) || d.date<period.first || d.date>period.cutoff)
+          throw new WorkReportError(400,'Confira a obra e o mês dos registros selecionados.');
+        return d;
+      });
+      const report = buildWorkReport({ diary, project, settings, stages: stages.filter((row) => row.ownerUid === uid),
         materials: materials.filter((row) => row.ownerUid === uid),
         progressHistory: progressHistory.filter((row) => row.ownerUid === uid), approvals: pending, month, today });
       const pdf = createWorkReportPdf(report, photos);

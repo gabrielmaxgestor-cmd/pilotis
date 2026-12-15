@@ -1,7 +1,7 @@
 import { addDaysISO, addMonthsISO, formatDateBR, isValidISODate } from './formatters';
 import { weeksToCalendarDays } from './customerMaterials';
 import { calcularCurvaSObra, getProjectSchedule } from './pilotisAdapters';
-import type { CompanySettings, CustomerMaterial, Project, ProjectStage, ScheduleProgress } from '../types/pilotis';
+import type { DailyLog, CompanySettings, CustomerMaterial, Project, ProjectStage, ScheduleProgress } from '../types/pilotis';
 
 export const REPORT_PHOTO_LIMIT = 8;
 export const REPORT_SHARE_DAYS = 30;
@@ -44,6 +44,7 @@ export function reportText(value: string) {
 }
 
 export function buildWorkReport(input: {
+  diary?: DailyLog[];
   project: Project;
   settings?: Pick<CompanySettings, 'companyName' | 'accentColor'>;
   stages: ProjectStage[];
@@ -73,7 +74,25 @@ export function buildWorkReport(input: {
     return { name: reportText(stage.name), date: isValidISODate(project.startDate) && detail
       ? addDaysISO(project.startDate, weeksToCalendarDays(detail.inicioMaisCedo)) : null };
   }).sort((a, b) => (a.date ?? '9999').localeCompare(b.date ?? '9999') || a.name.localeCompare(b.name, 'pt-BR'));
+  const prior=history.find(h=>h.date<period.first);
+  const before=(prior && prior.date>=addMonthsISO(period.first,-1)?prior.progressPct:null) ?? (project.startDate>=period.first && project.startDate<=period.cutoff?0:null);
+  const cutoffSchedule=getProjectSchedule(project,projectStages,period.cutoff,materials);
+  const curve=calcularCurvaSObra(projectStages,cutoffSchedule.referenceWeek,undefined,false,cutoffSchedule.criticalPath);
   return {
+    before, priorDate:before===null?null:prior?.date, cutoff:period.cutoff,
+    measured:currentMonth || Boolean(history[0]?.date>=period.first),
+    planned:curve.possuiDados && cutoffSchedule.todayWeek!==null?curve.progressoPlanejadoPct:null,
+    priorStages:projectStages.filter(s=>s.status==='Concluída'&&isValidISODate(s.completedDate)&&s.completedDate<period.first)
+      .sort((a,b)=>a.completedDate.localeCompare(b.completedDate)).map(s=>[s.completedDate,reportText(s.name)]),
+    stages:projectStages.map(s=>{
+      const start=isValidISODate(project.startDate)?addDaysISO(project.startDate,weeksToCalendarDays(s.baselineStartWeek??s.startWeek)):null;
+      const finish=start?addDaysISO(start,weeksToCalendarDays(s.baselineDurationWeeks??s.durationWeeks)):null;
+      const done=s.status==='Concluída'&&isValidISODate(s.completedDate)&&s.completedDate<=period.cutoff;
+      return [reportText(s.wbsCode+' · '+s.name),formatDateBR(start),formatDateBR(finish),
+        done?'Concluída em '+formatDateBR(s.completedDate):currentMonth?s.status+' · '+s.progressPct+'%':'Sem conclusão datada'];
+    }),
+    diary:(input.diary||[]).filter(d=>d.projectId===project.id&&d.date>=period.first&&d.date<=period.cutoff)
+      .sort((a,b)=>a.date.localeCompare(b.date)).map(d=>[formatDateBR(d.date)+' · '+d.presentCount+' pessoas · '+reportText(d.weather),reportText(d.activities),reportText(d.occurrences)]),
     title: reportText(project.name),
     company: reportText(settings?.companyName?.trim() || 'Pilotis'),
     accent: '#002D18',

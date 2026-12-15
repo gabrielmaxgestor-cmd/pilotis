@@ -6,6 +6,8 @@ import { FinancialBatchBar, type SettlementChoice } from './financial/FinancialB
 import { MAX_CASH_WARNING_MONTHS } from '../domain/cashWarnings';
 import { InvoiceReceiptActions, InvoiceReceiptDialog } from '../components/ui/InvoiceReceiptDialog';
 import { getInvoiceReceipts, pendingInvoiceReceipts, sumPendingInvoices, type InvoiceReceipt } from '../domain/complianceWorkflows';
+import { financialPdf, drePdf } from '../domain/managementPdf';
+import { savePdf } from '../domain/reportLayout';
 import { AccountingPackageView } from './financial/AccountingPackageView';
 import { installmentWhatsAppContext } from '../domain/whatsapp';
 import { formatTimestampBR } from '../domain/formatters';
@@ -805,6 +807,8 @@ export function FinancialView({
         companyEmail={companyEmail}
         actions={
           <>
+            <button type="button" className="rounded-lg bg-[#002D18] px-4 py-2 text-sm font-semibold text-white"
+              disabled={accountingLoadState!=='ready'} onClick={()=>savePdf(financialPdf(data,todayStr),'financeiro-'+todayStr)}>Relatório financeiro PDF</button>
             <button type="button" onClick={() => setQuickOpen(true)} title="Alt+L" aria-keyshortcuts="Alt+L"
               className="rounded-lg bg-[#1F3A5F] px-4 py-2.5 text-sm font-semibold text-white">Lançamento rápido</button>
             <button
@@ -1488,7 +1492,7 @@ export function FinancialView({
                 />
                 <button
                   type="button"
-                  onClick={() => window.print()}
+                  onClick={() => savePdf(drePdf(data,activeDreProject,todayStr),'dre-'+activeDreProject.id)}
                   className="px-4 py-2 rounded-lg border border-[#E4E1DA] bg-white text-sm font-semibold text-[#14181F] hover:bg-[#F0EEE9] cursor-pointer no-print"
                 >
                   Exportar PDF

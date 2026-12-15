@@ -28,13 +28,14 @@ export function accountingWorkbookSheets(tables: AccountingTable[]): Sheet<File 
   }));
 }
 
-export async function createAccountingArchive(tables: AccountingTable[]) {
+export async function createAccountingArchive(tables: AccountingTable[], report?:Uint8Array) {
   const [{ default: writeXlsxFile }, { zipSync, strToU8 }] = await Promise.all([
     import('write-excel-file/browser'), import('fflate'),
   ]);
   const workbook = await writeXlsxFile(accountingWorkbookSheets(tables)).toBlob();
   const files: Record<string, Uint8Array> = { 'pacote-para-o-contador.xlsx': new Uint8Array(await workbook.arrayBuffer()) };
   for (const table of tables) files['csv/' + table.fileName] = strToU8(accountingCsv(table));
+  if(report) files['conferencia-contabil.pdf']=report;
   const archive = zipSync(files);
   return new Blob([archive.slice().buffer as ArrayBuffer], { type: 'application/zip' });
 }

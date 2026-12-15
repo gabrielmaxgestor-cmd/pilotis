@@ -33,12 +33,13 @@ export function HistoryReportsView({ data, companyEmail, loadState = 'ready' }: 
     if (exporting || loadState !== 'ready') return;
     setExporting(true); setError('');
     try {
-      const { createHistoryReportPdf, downloadHistoryWorkbook } = await import('../utils/historyReportFiles');
+      const { downloadHistoryWorkbook } = await import('../utils/historyReportFiles');
       const date = planningTodayISO();
       const filename = 'pilotis-' + filenames[active] + '-' + date + '.' + type;
       if (type === 'xlsx') await downloadHistoryWorkbook(filename, active, formatDateBR(date), descriptions[active], tables);
       else {
-        const pdf = createHistoryReportPdf(active, data.settings?.companyName || 'Pilotis', formatDateBR(date), descriptions[active], tables);
+        const { marginsPdf, funnelPdf } = await import('../domain/managementPdf');
+        const pdf = active === 'Funil' ? funnelPdf(data,formatDateBR(date)) : marginsPdf(data,active === 'Margens por tipo',formatDateBR(date));
         const url = URL.createObjectURL(new Blob([new Uint8Array(pdf).buffer], { type: 'application/pdf' }));
         const link = document.createElement('a');
         link.href = url; link.download = filename;

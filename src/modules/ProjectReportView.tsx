@@ -40,6 +40,7 @@ function ReportCreator({ project, data, onClose, onCreated }: {
   const today = planningTodayISO();
   const [month, setMonth] = useState(today.slice(0, 7));
   const actor = useActor();
+  const [diaryIds,setDiaryIds]=useState<string[]>([]);
   const [logId, setLogId] = useState('');
   const [photos, setPhotos] = useState<ReportPhotoSelection[]>([]);
   const [authorized, setAuthorized] = useState(false);
@@ -58,16 +59,24 @@ function ReportCreator({ project, data, onClose, onCreated }: {
       if (!period || saving) return;
       setSaving(true); setError('');
       try {
-        const response = await workReportRequest(project.id, '', { actor, month, photos, photosAuthorized: authorized });
+        const response = await workReportRequest(project.id, '', { actor, month, photos, diaryIds, photosAuthorized: authorized });
         onCreated(await response.json() as WorkReportRecord);
       } catch (error) { setError(errorText(error)); }
       finally { setSaving(false); }
     }}>
       <label className={label}>Mês do relatório
         <input type="month" required max={today.slice(0, 7)} value={month} className={field} onChange={(event) => {
-          setMonth(event.target.value); setLogId(''); setPhotos([]); setAuthorized(false);
+          setMonth(event.target.value); setDiaryIds([]); setLogId(''); setPhotos([]); setAuthorized(false);
         }} />
       </label>
+      <details><summary className="cursor-pointer font-semibold">Diário para o cliente · {diaryIds.length} registro(s)</summary>
+        <p className="my-2 text-sm">Selecione somente atividades e ocorrências revisadas para divulgação, sem valores ou informações internas.</p>
+        {period && data.dailyLogs.filter(d=>d.projectId===project.id && d.date>=period.first && d.date<=period.cutoff).map(d=>
+          <label key={d.id} className="block border-b py-2 text-sm">
+            <input type="checkbox" checked={diaryIds.includes(d.id)} onChange={ev=>setDiaryIds(ev.target.checked?[...diaryIds,d.id]:diaryIds.filter(x=>x!==d.id))}/>
+            {' '}{formatDateBR(d.date)} · {d.presentCount} pessoas · {d.weather} · {d.activities} · {d.occurrences}
+          </label>)}
+      </details>
       <fieldset className="grid min-w-0 gap-3 rounded-lg border border-[#E4E1DA] p-3">
         <legend className="px-1 text-sm font-semibold">Fotos do diário · {photos.length}/{REPORT_PHOTO_LIMIT}</legend>
         {logs.length ? <label className={label}>Registro do diário

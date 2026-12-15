@@ -33,7 +33,15 @@ export function AccountingPackageView({ uid, data, loadState = 'ready' }: {
       try {
         const { createAccountingArchive, downloadAccountingArchive } = await import('../../utils/accountingPackageFiles');
         const result = buildAccountingPackage(data, { start, end }, { actor, generatedAt: stamp.format(new Date()) }, today);
-        const archive = await createAccountingArchive(result.sheets);
+        const { accountingPdf }=await import('../../domain/managementPdf');
+        const pdf=accountingPdf(result.sheets);
+        if((event.nativeEvent as SubmitEvent).submitter?.getAttribute('value')==='pdf'){
+          const { savePdf }=await import('../../domain/reportLayout');
+          await recordAccountingPackageExport(uid,actor,start,end);
+          savePdf(pdf,'conferencia-'+start+'-'+end);
+          setFeedback({tone:'ok',text:'Conferência gerada e registrada na auditoria.'});return;
+        }
+        const archive = await createAccountingArchive(result.sheets,pdf);
         await recordAccountingPackageExport(uid, actor, start, end);
         downloadAccountingArchive(archive, 'pacote-para-o-contador-' + start + '-a-' + end + '.zip');
         setFeedback({ tone: 'ok', text: result.hasData ? 'Pacote gerado e registrado na auditoria.' :
@@ -42,7 +50,7 @@ export function AccountingPackageView({ uid, data, loadState = 'ready' }: {
         setFeedback({ tone: 'bad', text: 'Não foi possível gerar o pacote e registrar a exportação. Confira a conexão e tente novamente.' });
       } finally { setBusy(false); }
     }}>
-      <p className="text-sm text-[#424D5D]">Baixe uma planilha Excel e os CSVs equivalentes de lançamentos, parcelas recebidas, notas fiscais, folha e encargos, tributos e dívidas.</p>
+      <p className="text-sm text-[#424D5D]">Baixe a conferência PDF, uma planilha Excel e os CSVs equivalentes de lançamentos, parcelas recebidas, notas fiscais, folha e encargos, tributos e dívidas.</p>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="grid min-w-0 gap-1 text-sm font-semibold">Início do período
           <input type="date" className={field} required value={start} max={end || undefined}
@@ -62,6 +70,7 @@ export function AccountingPackageView({ uid, data, loadState = 'ready' }: {
       <Button type="submit" className="justify-self-start" disabled={busy || loadState !== 'ready'}>
         {busy ? 'Gerando pacote…' : 'Gerar pacote (.zip)'}
       </Button>
+      <Button type="submit" value="pdf" variant="secondary" disabled={busy || loadState !== 'ready'}>Conferência contábil PDF</Button>
     </form>
   </Card>;
 }

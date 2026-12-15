@@ -61,7 +61,7 @@ test('o dashboard aponta o atraso e o PDF apresenta a data necessária e a prome
   const { materials } = getProjectSchedule(project, stages, today, items);
   const content = new TextDecoder().decode(createPurchasingSchedulePdf({ companyName: 'Pilotis', projectName: project.name, date: today, rows: materials.rows }));
   assert.match(content, /^%PDF-1\.4/);
-  assert.ok(content.includes(pdfText('Necessária: 28/11/2026 | Prometida: 02/12/2026 | Situação: Atrasado')));
+  for (const label of ['28/11/2026','02/12/2026','Atrasado','Impacto','ENTREGA ATÉ']) assert.ok(content.includes(pdfText(label)));
 });
 
 test('o modelo vincula etapas compatíveis e deixa as quantidades e promessas a confirmar', () => {

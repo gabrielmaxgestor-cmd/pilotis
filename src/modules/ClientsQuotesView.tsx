@@ -2088,6 +2088,7 @@ export function ClientsQuotesView({
         open={Boolean(contractModalQuoteId)}
         onClose={() => setContractModalQuoteId(null)}
         quote={contractQuote}
+        installments={data.installments}
         wonQuotes={wonQuotes}
         onSelectQuoteId={(id) => setContractModalQuoteId(id)}
         settings={data.settings}

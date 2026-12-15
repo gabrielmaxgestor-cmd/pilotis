@@ -112,9 +112,9 @@ export function createWorkReportRouter(options: Options) {
     res.sendStatus(204);
   }));
   router.post(projectPath, express.json({ limit: '200kb' }), route(async (req, res) => {
-    const { month, photos, logoJpeg = '', photosAuthorized } = req.body ?? {};
+    const { month, photos, diaryIds = [], logoJpeg = '', photosAuthorized } = req.body ?? {};
     const actor = registeredBy(res.locals.actor);
-    if (typeof month !== 'string' || !/^\d{4}-\d{2}$/.test(month) || !Array.isArray(photos) || photos.length > REPORT_PHOTO_LIMIT ||
+    if (!Array.isArray(diaryIds) || diaryIds.length>100 || typeof month !== 'string' || !/^\d{4}-\d{2}$/.test(month) || !Array.isArray(photos) || photos.length > REPORT_PHOTO_LIMIT ||
       typeof logoJpeg !== 'string' || logoJpeg.length > 170_000 || !/^[A-Za-z0-9+/]*={0,2}$/.test(logoJpeg)) {
       throw new WorkReportError(400, 'Confira o mês, a logo e a seleção de fotos.');
     }
@@ -128,7 +128,7 @@ export function createWorkReportRouter(options: Options) {
       throw new WorkReportError(400, 'Selecione cada foto apenas uma vez.');
     }
     const created = await options.store().generate(res.locals.uid, actor, res.locals.projectId,
-      month, selected, logoJpeg, photosAuthorized === true);
+      month, selected, logoJpeg, photosAuthorized === true, diaryIds.map((value:unknown)=>id(value)));
     res.status(201).json(created);
   }));
   router.get(projectPath + '/:reportId/pdf', route(async (req, res) => {
